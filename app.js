@@ -1,0 +1,163 @@
+// Consilium site: theme toggle, release download links, entrance animation.
+// Public repo with the website and release downloads (the source repo is private).
+const REPO = 'Nuclominus/consilium-app';
+
+// Theme: same localStorage key as the app, so the choice feels shared.
+// syncImages is a hoisted function declared below; it reads `lang`, set before any click.
+const root = document.documentElement;
+document.getElementById('theme').addEventListener('click', () => {
+  const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  root.dataset.theme = next;
+  try { localStorage.setItem('consilium-theme', next); } catch { /* private mode */ }
+  syncImages();
+});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
+  let saved = null;
+  try { saved = localStorage.getItem('consilium-theme'); } catch { /* ignore */ }
+  if (!saved) root.dataset.theme = e.matches ? 'dark' : 'light';
+  syncImages();
+});
+
+// Screenshots: one folder per language, a "-dark" twin of each file for the dark theme.
+function syncImages() {
+  const dark = root.dataset.theme === 'dark' ? '-dark' : '';
+  document.querySelectorAll('img[src*="img/uk/"], img[src*="img/en/"]').forEach((img) => {
+    const src = img.getAttribute('src').replace(/img\/(uk|en)\/([a-z-]+?)(-dark)?\.webp$/, (_, _l, name) => `img/${lang}/${name}${dark}.webp`);
+    if (src !== img.getAttribute('src')) img.setAttribute('src', src);
+  });
+}
+
+// Language. Ukrainian texts live in the HTML; English ones are here, by data-i18n key.
+// Images have one folder per language (img/uk, img/en) with the same file names.
+const EN = {
+  'brand': 'Consilium',
+  'brand-home': 'Consilium, back to top',
+  'lang-switch': 'Українська версія',
+  'theme': 'Switch theme',
+  'top-soon': 'Soon',
+  'hero-title': 'Let AI agents argue it out for\u00a0you',
+  'hero-lead': 'Claude, Gemini and GPT research your question in different roles and critique each other. You get the summary.',
+  'hero-soon': 'Coming soon for macOS',
+  'hero-meta': 'Apple Silicon · your subscriptions or API keys',
+  'alt-home': 'Consilium home screen with a question in the input',
+  'spaces-kicker': 'Spaces and @',
+  'spaces-title': 'Mention a project right in\u00a0the question',
+  'spaces-text': 'Every project folder becomes a space. Type @ and pick a space: it turns into a chip in the text, and the agents get its files as context.',
+  'alt-mention': 'Mentioning the payments-service space with @ in the question',
+  'lib-kicker': 'Librarian',
+  'lib-title': 'Context gathered before\u00a0the start',
+  'lib-text': 'The librarian looks through the space and picks only the files that matter, within a limit. Every participant gets the same pack, and you see the list and approve it.',
+  'alt-librarian': 'The librarian gathered context; the file list waits for approval',
+  'sc-kicker': 'Scenarios and line-up',
+  'sc-title': 'Choose who argues and how',
+  'sc-text': 'A ready panel or your own line-up: a role and a model for each participant. Next to it: the scenario, the depth, critique rounds and who researches the question in advance.',
+  'alt-panel': 'Participants and models menu',
+  'alt-scenario': 'Scenario menu with depth, Deep Research and critique rounds',
+  'new': 'New',
+  'dr-kicker': 'Deep Research',
+  'dr-title': 'Research first, then argue',
+  'dr-text': 'Before the first round the chosen participants search and read sources on their own. Each writes a dossier with links, so the discussion rests on facts, not on the model\u2019s memory.',
+  'alt-research': 'Three participants run Deep Research in parallel',
+  'db-kicker': 'Debate',
+  'db-title': 'See who searches and writes what',
+  'db-text': 'Rounds run live. Between them you can add a clarification, and everyone takes it into account.',
+  'alt-debate': 'Participants take positions live in the first round',
+  'rp-kicker': 'Report',
+  'rp-title': 'The answer first, details after',
+  'rp-text': 'The moderator checks the arguments and writes a short answer. Next to it you see how confident each participant is and who changed their mind.',
+  'alt-answer': 'The consilium\u2019s short answer and the participants\u2019 positions',
+  'alt-confidence': 'How the participants\u2019 confidence changed',
+  'ch-kicker': 'Charts and tables',
+  'ch-title': 'The numbers at a glance',
+  'ch-text': 'Reports and dossiers draw charts and tables from the data the participants found. Each dossier opens in its own window with contents, sources and research steps.',
+  'alt-dossier': 'A participant\u2019s dossier with a chart, sources and research steps',
+  'mcp-kicker': 'Calls from other agents',
+  'mcp-title': 'Your agent can call a consilium',
+  'mcp-text': 'Claude Code, Codex or Gemini CLI connect over MCP: they start a consilium in the scenario they need, send clarifications and get the report back. You turn the permission on, and the session shows up in the app.',
+  'alt-mcp': 'Settings for calls from other agents with the Claude Code command',
+  'ex-kicker': 'Export',
+  'ex-title': 'Take the report with\u00a0you',
+  'ex-text': 'Save the report as Markdown or PDF with its charts, or take the whole session as a .zip: the report, the dossiers and the discussion.',
+  'alt-export': 'Report export menu: Markdown, PDF and .zip',
+  'band-title': 'Try it on your own question',
+  'band-text': 'The first public release is on its way.',
+  'band-btn': 'Follow on GitHub',
+  'footer': 'Runs locally on your Mac. Claude, Gemini and GPT are trademarks of their respective owners.',
+};
+const UK = {};
+const ATTRS = ['alt', 'aria-label'];
+let lang = root.lang === 'en' ? 'en' : 'uk';
+const tr = (key) => (lang === 'en' ? EN[key] : UK[key]);
+
+function applyLang() {
+  root.lang = lang;
+  document.querySelectorAll('[data-i18n]').forEach((el) => {
+    const key = el.dataset.i18n;
+    if (!(key in UK)) UK[key] = el.textContent;
+    const text = tr(key);
+    if (text != null) el.textContent = text;
+  });
+  for (const attr of ATTRS) {
+    document.querySelectorAll(`[data-i18n-${attr}]`).forEach((el) => {
+      const key = `${attr}:${el.getAttribute(`data-i18n-${attr}`)}`;
+      if (!(key in UK)) UK[key] = el.getAttribute(attr);
+      const text = lang === 'en' ? EN[el.getAttribute(`data-i18n-${attr}`)] : UK[key];
+      if (text != null) el.setAttribute(attr, text);
+    });
+  }
+  syncImages();
+  document.getElementById('lang').textContent = lang === 'en' ? 'UA' : 'EN';
+  document.title = lang === 'en' ? 'Consilium: a round table for Claude, Gemini and GPT' : TITLE_UK;
+  if (release) showRelease(release);
+  root.classList.remove('i18n-pending');
+}
+const TITLE_UK = document.title;
+document.getElementById('lang').addEventListener('click', () => {
+  lang = lang === 'en' ? 'uk' : 'en';
+  try { localStorage.setItem('consilium-lang', lang); } catch { /* private mode */ }
+  applyLang();
+});
+
+// Latest release. Until the app is signed by Apple there is no public release:
+// the page then keeps its "coming soon" state from the HTML. Once a release with a
+// .dmg exists, the buttons turn into direct downloads with version and size.
+const mb = (bytes) => `${Math.round(bytes / 1048576)} ${lang === 'en' ? 'MB' : 'МБ'}`;
+const date = (iso) => new Date(iso).toLocaleDateString(lang === 'en' ? 'en-US' : 'uk-UA', { day: 'numeric', month: 'long', year: 'numeric' });
+let release = null;
+
+function showRelease({ rel, dmg }) {
+  const en = lang === 'en';
+  const version = rel.tag_name.replace(/^v/, '');
+  document.querySelectorAll('[data-dl="dmg"]').forEach((a) => {
+    a.href = dmg.browser_download_url;
+    a.title = `${dmg.name} · ${mb(dmg.size)}`;
+    a.textContent = a.hasAttribute('data-soon') ? (en ? 'Download .dmg' : 'Завантажити .dmg') : a.classList.contains('small') ? (en ? 'Download' : 'Завантажити') : en ? 'Download for macOS' : 'Завантажити для macOS';
+  });
+  document.querySelectorAll('[data-release-version]').forEach((el) => {
+    el.textContent = `${en ? 'Version' : 'Версія'} ${version} · ${date(rel.published_at)} · ${mb(dmg.size)} · Apple Silicon`;
+  });
+  document.querySelectorAll('[data-release-meta]').forEach((el) => {
+    el.textContent = `${version} · Apple Silicon · ${en ? 'your subscriptions or API keys' : 'ваші підписки або API-ключі'}`;
+  });
+}
+
+fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } })
+  .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+  .then((rel) => {
+    const dmg = rel.assets.find((a) => a.name.endsWith('.dmg'));
+    if (!dmg) return;
+    release = { rel, dmg };
+    showRelease(release);
+  })
+  .catch(() => { /* no release yet: keep the coming-soon state */ });
+
+applyLang();
+
+// Gentle entrance for sections below the fold.
+if ('IntersectionObserver' in window) {
+  const els = document.querySelectorAll('.row-media, .row-text, .band');
+  const io = new IntersectionObserver((entries) => {
+    for (const e of entries) if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
+  }, { rootMargin: '0px 0px -8% 0px' });
+  els.forEach((el) => { el.classList.add('reveal'); io.observe(el); });
+}
