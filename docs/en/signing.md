@@ -1,0 +1,111 @@
+# Signing and notarizing the macOS app
+
+[Українська](../uk/signing.md) · **English**
+
+Signing is optional. Without the variables below, `npm run desktop:dist` and
+`npm run desktop:dist:dev` build an ad-hoc signed app, as before: it runs, but Gatekeeper
+asks for right-click → Open on first launch.
+
+The configs live in `desktop/electron-builder.cjs` (release) and
+`desktop/electron-builder.dev.cjs` (dev, which extends the release one). Entitlements for the
+hardened runtime are in `desktop/entitlements.mac.plist`.
+
+## What turns it on
+
+| Variables | Result |
+| --- | --- |
+| none | ad-hoc signature, no hardened runtime, no notarization |
+| `CONSILIUM_SIGN=1`, or `CSC_LINK`, or `CSC_NAME` | Developer ID signature with hardened runtime |
+| the above plus notarization credentials (below) | signed, notarized and stapled |
+
+- `CONSILIUM_SIGN=1` uses the "Developer ID Application" certificate from the login keychain.
+- `CSC_NAME` picks a certificate by name, e.g. `Developer ID Application: Jane Doe (TEAMID)`.
+- `CSC_LINK` is a path, URL or base64 of an exported `.p12`; `CSC_KEY_PASSWORD` is its password.
+
+## One-time setup
+
+1. **Certificate.** Only the Account Holder of the team can create a Developer ID certificate.
+   In Xcode → Settings → Accounts → (team) → Manage Certificates → `+` → Developer ID
+   Application. Or on developer.apple.com → Certificates → `+` → Developer ID Application, with
+   a CSR from Keychain Access → Certificate Assistant → Request a Certificate From a
+   Certificate Authority.
+2. **Intermediate certificates.** A certificate only counts as valid when its issuer is in
+   the keychain. Install these from https://www.apple.com/certificateauthority/ by
+   double-clicking them:
+   - Worldwide Developer Relations - G3 (issues "Apple Development" certificates)
+   - Developer ID - G2 (issues "Developer ID Application" certificates)
+3. **Check.** `security find-identity -v -p codesigning` must list
+   `Developer ID Application: … (TEAMID)` among the valid identities.
+4. **Notarization credentials.** App-specific password from appleid.apple.com → Sign-In and
+   Security → App-Specific Passwords. Team ID from developer.apple.com → Membership details.
+
+Notarization credentials, any one of:
+
+- `APPLE_KEYCHAIN_PROFILE`: a profile saved once with `notarytool` (best for local builds,
+  the password stays in the keychain);
+- `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` (used in CI);
+- `APPLE_API_KEY`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` (App Store Connect API key).
+
+## Local build
+
+Save the notarization credentials once; `notarytool` asks for the app-specific password:
+
+```bash
+xcrun notarytool store-credentials consilium --apple-id you@example.com --team-id TEAMID
+```
+
+Then build:
+
+```bash
+CONSILIUM_SIGN=1 APPLE_KEYCHAIN_PROFILE=consilium npm run desktop:dist:dev
+```
+
+Notarization uploads the app to Apple and usually takes a few minutes.
+
+Verify the result:
+
+```bash
+codesign --verify --deep --strict --verbose=2 "release-dev/mac-arm64/Consilium Dev.app"
+spctl -a -vv "release-dev/mac-arm64/Consilium Dev.app"
+```
+
+`spctl` should print `accepted` and `source=Notarized Developer ID`.
+
+## CI (release.yml)
+
+Export the Developer ID certificate with its private key from Keychain Access as a `.p12`,
+then add repository secrets:
+
+- `CSC_LINK`: `base64 -i DeveloperID.p12 | pbcopy`, pasted as the value
+- `CSC_KEY_PASSWORD`: the `.p12` password
+- `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`: as above
+
+`scripts/set-signing-secrets.sh DeveloperID.p12` sets `CSC_LINK`, `CSC_KEY_PASSWORD` and
+`APPLE_APP_SPECIFIC_PASSWORD`, asking for the two passwords in the terminal.
+
+With `CSC_LINK` unset the workflow builds unsigned, exactly as before. With all five set, the
+release is signed and notarized, and its notes drop the right-click → Open hint.
+
+## Troubleshooting
+
+- **"This operation can only be performed by the Account Holder."** Xcode is not treating you
+  as the team owner. Check developer.apple.com → Account: accept any pending Program License
+  Agreement banner, make sure Membership shows Active, and that your role is Account Holder.
+  A freshly paid membership can take up to 48 hours to settle. Then remove and re-add the
+  Apple ID in Xcode → Settings → Accounts.
+- **"0 valid identities found" while a certificate is in the keychain.** The intermediate
+  certificate is missing or expired; install the ones from step 2.
+- **The app crashes at start after signing.** An entitlement is missing; compare
+  `codesign -d --entitlements - <app>` with `desktop/entitlements.mac.plist`.
+
+## Releasing
+
+`npm run release` tags the current `develop` as `v<version from package.json>` and pushes the
+tag; release.yml then builds, signs, notarizes and publishes. Bump the version through a pull
+request first.
+
+With the repository variable `PUBLISH_SOURCE=true` (Settings → Secrets and variables →
+Actions → Variables) the workflow also pushes the source code to `Nuclominus/consilium-app`
+as one commit per release, made with `git archive`. Paths marked `export-ignore` in
+`.gitattributes` (workflows, git hooks, `CLAUDE.md`) stay out. Signing secrets never leave
+this repository. `RELEASES_TOKEN` needs Contents read/write on `consilium-app`.

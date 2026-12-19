@@ -1,0 +1,17 @@
+#!/bin/sh
+# MCP server (stdio) for AI agents: start a consilium in the Consilium app and get the report.
+#   claude mcp add consilium -- "/Applications/Consilium.app/Contents/Resources/app.asar.unpacked/bin/consilium-mcp"
+# Inside the app bundle it runs on the app's own Electron in Node mode, so no Node install is needed.
+here=$(cd "$(dirname "$0")" && pwd)
+resources=$(cd "$here/../.." && pwd)
+if [ -f "$resources/app.asar" ] && [ -x "$resources/../MacOS/Consilium" ]; then
+  ELECTRON_RUN_AS_NODE=1 exec "$resources/../MacOS/Consilium" "$resources/app.asar/dist/mcp/main.js" "$@"
+fi
+if [ -f "$resources/app.asar" ] && [ -x "$resources/../MacOS/Consilium Dev" ]; then
+  # Same files as desktop/main.mjs gives the dev build, so this bridge talks to Consilium Dev.
+  config="${CONSILIUM_CONFIG_DIR:-$HOME/.config/consilium}"
+  export CONSILIUM_AGENT_API="${CONSILIUM_AGENT_API:-$config/agent-api-dev.json}"
+  export CONSILIUM_CONNECTIONS="${CONSILIUM_CONNECTIONS:-$config/connections-dev.json}"
+  ELECTRON_RUN_AS_NODE=1 exec "$resources/../MacOS/Consilium Dev" "$resources/app.asar/dist/mcp/main.js" "$@"
+fi
+exec node "$here/../dist/mcp/main.js" "$@"

@@ -1,0 +1,9 @@
+# Shortest end-to-end check: two participants, one critique round.
+name: Smoke
+language: auto
+rounds: { critique: 1, early_stop: false }
+turn_timeout: 180
+moderator: { provider: claude, fallback: gemini }
+participants:
+  - { id: analyst, provider: claude, model: sonnet, role: analyst }
+  - { id: skeptic, provider: gemini, role: skeptic }

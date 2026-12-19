@@ -1,0 +1,8 @@
+name: Дебати
+scenario: debate
+language: auto
+rounds: { critique: 2, early_stop: true }
+moderator: { provider: claude, fallback: gemini }
+participants:
+  - { id: pro, provider: claude, model: sonnet, role: advocate, stance: pro }
+  - { id: con, provider: gemini, role: advocate, stance: con }

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 280" width="960" height="280" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, Helvetica, Arial, sans-serif">
+  <defs>
+    <radialGradient id="g1" cx="0.72" cy="0" r="0.75"><stop offset="0" stop-color="#2e78aa" stop-opacity=".6"/><stop offset="1" stop-color="#2e78aa" stop-opacity="0"/></radialGradient>
+    <radialGradient id="g2" cx="1" cy="1" r="0.6"><stop offset="0" stop-color="#14968c" stop-opacity=".4"/><stop offset="1" stop-color="#14968c" stop-opacity="0"/></radialGradient>
+    <clipPath id="c"><rect width="960" height="280" rx="20"/></clipPath>
+  </defs>
+  <g clip-path="url(#c)">
+    <rect width="960" height="280" fill="#0b121c"/>
+    <rect width="960" height="280" fill="url(#g1)"/>
+    <rect width="960" height="280" fill="url(#g2)"/>
+  </g>
+  <text x="56" y="86" font-size="14" font-weight="700" letter-spacing="2.4" fill="#5fd4c4">CONSILIUM</text>
+  <text x="56" y="140" font-size="40" font-weight="700" fill="#e6edf5">Хай ШІ‑агенти</text>
+  <text x="56" y="188" font-size="40" font-weight="700" fill="#e6edf5">посперечаються за вас</text>
+  <text x="56" y="228" font-size="17" fill="#c0ccda">Claude · Gemini · GPT за одним круглим столом. Локально, на ваших підписках.</text>
+  <g transform="translate(800 142) scale(3.5) translate(-32 -32)">
+    <circle cx="32" cy="32" r="22" fill="none" stroke="#2a3a50" stroke-width="1.6"/>
+    <path d="M32 10 L51.05 43 L12.95 43 Z" fill="none" stroke="#5fd4c4" stroke-opacity=".45" stroke-width=".6" stroke-dasharray="1.6 1.6"/>
+    <circle cx="32" cy="10" r="6.5" fill="#6f9bff"/>
+    <circle cx="51.05" cy="43" r="6.5" fill="#f0965a"/>
+    <circle cx="12.95" cy="43" r="6.5" fill="#b48cf0"/>
+    <circle cx="32" cy="32" r="5" fill="#5fd4c4"/>
+  </g>
+</svg>

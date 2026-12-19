@@ -1,0 +1,174 @@
+import { copyFile, mkdir, stat } from "node:fs/promises";
+import path from "node:path";
+import type { AgentFactory } from "../agents/factory.js";
+import { checkScenario, ConfigError, loadPanel, loadRole, USER_DIR, type ConfigDirs } from "../config/load.js";
+import { PanelSchema, type Depth, type Panel, type ParticipantSpec, type Role, type Scenario } from "../config/schema.js";
+import { prepareMaterials, type Material } from "../materials/materials.js";
+import { runConsilium, type ConsiliumResult, type ProgressEvent, type StopControl } from "../orchestrator/orchestrator.js";
+import type { ProjectIndex } from "../project/indexer.js";
+import { buildPack, type ProjectPack } from "../project/pack.js";
+import type { Selection } from "../project/selection.js";
+import { appendLedger } from "../usage/ledger.js";
+import { renderReport } from "./report.js";
+import { createSessionDir, saveSession, writeDossierFiles } from "./store.js";
+
+export const LEDGER = path.join(USER_DIR, "ledger.jsonl");
+
+/** What a person asks for, from the CLI or the web UI. */
+export interface SessionRequest {
+  question: string;
+  panel: string;
+  scenario?: string;
+  files?: string[];
+  /** Uploaded files or folders (web UI): absolute path plus the name the person sees. */
+  uploaded?: { path: string; label: string }[];
+  urls?: string[];
+  rounds?: number;
+  language?: string;
+  transport?: "acp" | "headless";
+  /** Model per participant id; "@moderator" sets the moderator's. */
+  models?: Record<string, string>;
+  /** Replaces the panel's participants (the panel menu's own line-up). */
+  participants?: ParticipantSpec[];
+  /** Show which model wrote which answer during critique; anonymous by default. */
+  anonymous?: boolean;
+  depth?: Depth;
+  /** The moderator may stop the discussion early; replaces the panel's choice (a scenario can still force it). */
+  earlyStop?: boolean;
+  /** Participant ids that run a Deep Research turn before round 1 ("all" for everyone); replaces the panel's choice. */
+  research?: string[];
+  /** Earlier sessions whose reports the participants get as context. */
+  previous?: { id: string; report: string; question: string }[];
+  /** Reviewed project context: copied into materials/project/ so every participant reads the same pack. */
+  project?: { index: ProjectIndex; selection: Selection; budgetKb?: number; agentNotes?: boolean; assets?: boolean };
+  /** The space this chat belongs to (web UI), kept in the transcript for grouping. */
+  space?: string;
+  /** Who started it from outside the app, e.g. "Claude Code" over MCP; absent for the person's own chats. */
+  requestedBy?: string;
+}
+
+/** One reviewed pack per space, built when the person approves the context. */
+export interface PackRequest {
+  /** Folder name under materials/project/. */
+  key: string;
+  index: ProjectIndex;
+  selection: Selection;
+  budgetKb?: number;
+  agentNotes?: boolean;
+  assets?: boolean;
+}
+
+export interface PreparedSession {
+  id: string;
+  dir: string;
+  question: string;
+  panel: Panel;
+  roles: Map<string, Role>;
+  scenario?: Scenario;
+  materials: Material[];
+  packs: ProjectPack[];
+  space?: string;
+  requestedBy?: string;
+}
+
+/** Loads the panel, creates the session folder and copies the materials into it. */
+export async function prepareSession(req: SessionRequest, outDir: string, dirs?: ConfigDirs): Promise<PreparedSession> {
+  const { question } = req;
+  if (!question.trim()) throw new Error("question is empty");
+  const { panel, roles, scenario } = await loadPanel(req.panel, dirs, req.scenario);
+  if (req.participants) {
+    const checked = PanelSchema.safeParse({ ...panel, participants: req.participants });
+    if (!checked.success) throw new ConfigError(checked.error.issues.map((i) => i.message).join("; "));
+    panel.participants = checked.data.participants;
+    for (const p of panel.participants) if (!roles.has(p.role)) roles.set(p.role, await loadRole(p.role, dirs));
+    checkScenario(panel, scenario);
+  }
+  if (req.anonymous !== undefined) panel.anonymous_critique = req.anonymous;
+  if (req.depth) panel.depth = req.depth;
+  if (req.research) {
+    if (req.research.includes("all")) req = { ...req, research: panel.participants.map((p) => p.id) };
+    const research = req.research!;
+    const unknown = research.filter((id) => !panel.participants.some((p) => p.id === id));
+    if (unknown.length) throw new ConfigError(`no participant ${unknown.map((id) => `'${id}'`).join(", ")} in panel ${panel.name}`);
+    for (const p of panel.participants) p.deep_research = research.includes(p.id) || undefined;
+  }
+  if (req.rounds !== undefined) panel.rounds.critique = req.rounds;
+  if (req.earlyStop !== undefined) panel.rounds.early_stop = req.earlyStop;
+  if (req.language) panel.language = req.language;
+  if (req.transport) {
+    panel.transport = req.transport;
+    for (const p of panel.participants) p.transport = req.transport;
+  }
+  for (const [id, model] of Object.entries(req.models ?? {})) {
+    if (id === "@moderator") {
+      panel.moderator.model = model;
+      continue;
+    }
+    const seat = panel.participants.find((p) => p.id === id);
+    if (!seat) throw new Error(`no participant '${id}' in panel ${panel.name}`);
+    seat.model = model;
+  }
+  const dir = await createSessionDir(outDir, question);
+  const materials = await prepareMaterials(dir, { files: req.files ?? [], urls: req.urls ?? [], uploaded: req.uploaded });
+  if (req.previous?.length) {
+    const prevDir = path.join(dir, "materials", "previous-sessions");
+    await mkdir(prevDir, { recursive: true });
+    for (const p of req.previous) {
+      const dest = path.join(prevDir, `${p.id}.md`);
+      await copyFile(p.report, dest);
+      materials.push({ path: path.relative(dir, dest), source: `Попередня сесія: ${p.question}`, kind: "file", bytes: (await stat(dest)).size });
+    }
+  }
+  const packs: ProjectPack[] = [];
+  if (req.project) {
+    const built = await buildPack(dir, req.project.index, req.project.selection, { budgetKb: req.project.budgetKb, agentNotes: req.project.agentNotes, assets: req.project.assets });
+    packs.push(built.pack);
+    materials.push(...built.materials);
+  }
+  return { id: path.basename(dir), dir, question, panel, roles, scenario, materials, packs, ...(req.space ? { space: req.space } : {}), ...(req.requestedBy ? { requestedBy: req.requestedBy } : {}) };
+}
+
+/** Builds the reviewed packs into materials/project/<key>/ (one per space) and adds them to the materials. */
+export async function attachPacks(s: PreparedSession, packs: PackRequest[]): Promise<void> {
+  for (const p of packs) {
+    const built = await buildPack(s.dir, p.index, p.selection, { budgetKb: p.budgetKb, agentNotes: p.agentNotes, assets: p.assets, dir: `materials/project/${p.key}` });
+    s.packs.push(built.pack);
+    s.materials.push(...built.materials);
+  }
+}
+
+export interface RunHooks {
+  createAgent: AgentFactory;
+  onProgress?: (e: ProgressEvent) => void;
+  askUser?: (round: number) => Promise<string | undefined>;
+  /** Notes for the moderator only, taken just before the report. */
+  moderatorNotes?: () => string[];
+  stop?: StopControl;
+  /** Usage ledger file; null to skip. */
+  ledger?: string | null;
+}
+
+/** Runs the consilium and saves transcript.json, report.md and the usage ledger line. */
+export async function runSession(s: PreparedSession, hooks: RunHooks): Promise<{ result: ConsiliumResult; transcript: string; report: string }> {
+  const result = await runConsilium({
+    question: s.question,
+    panel: s.panel,
+    roles: s.roles,
+    scenario: s.scenario,
+    materials: s.materials,
+    workdir: s.dir,
+    createAgent: hooks.createAgent,
+    onProgress: hooks.onProgress,
+    askUser: hooks.askUser,
+    moderatorNotes: hooks.moderatorNotes,
+    stop: hooks.stop,
+  });
+  const record = { question: s.question, panel: s.panel, materials: s.materials, result, scenario: s.scenario?.id, ...(s.packs.length ? { packs: s.packs } : {}), ...(s.space ? { space: s.space } : {}), ...(s.requestedBy ? { requestedBy: s.requestedBy } : {}) };
+  // Dossier files first, so the report can point to them.
+  await writeDossierFiles(s.dir, record);
+  const report = renderReport({ question: s.question, panel: s.panel, materials: s.materials, result, scenario: s.scenario, packs: s.packs });
+  const files = await saveSession(s.dir, record, report);
+  const ledger = hooks.ledger === undefined ? LEDGER : hooks.ledger;
+  if (ledger) await appendLedger(ledger, s.id, result).catch(() => {});
+  return { result, ...files };
+}

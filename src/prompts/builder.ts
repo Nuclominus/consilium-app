@@ -1,0 +1,354 @@
+import type { Depth, Role, Scenario } from "../config/schema.js";
+import type { Material } from "../materials/materials.js";
+import type { Position } from "./position.js";
+import { TABLES_AND_CHARTS_RULES } from "../report/chart.js";
+import { REPORT_FORMAT_RULES, REPORT_SECTIONS } from "../report/format.js";
+import { DEEP_RESEARCH_METHOD } from "./deep-research.js";
+
+export interface SeatView {
+  /** Anonymous label, e.g. "A". */
+  label: string;
+  roleTitle: string;
+}
+
+export interface PeerPosition extends SeatView {
+  position: Position | null;
+  /** Raw answer text, used when the JSON could not be parsed. */
+  text: string;
+}
+
+/**
+ * Instructions are in English and materials are often in English too (code, docs),
+ * so a bare "same language as the question" gets lost. Spell out that every piece of
+ * prose, JSON string values included, follows the question's language.
+ */
+export function languageRule(language: string): string {
+  const target = language === "auto" ? "the same language as the question" : `this language: ${language}`;
+  return `Write all prose in ${target}, including every text value inside the JSON block. This holds even though these instructions are in English and the materials or other participants may use another language. Keep code, identifiers, file names and direct quotes as written.`;
+}
+
+const PACK_ROOT = "materials/project/";
+const PREVIOUS_DIR = "materials/previous-sessions/";
+
+function materialsBlock(all: Material[]): string {
+  const packFiles = all.filter((m) => m.path.startsWith(PACK_ROOT) && m.path.endsWith("/PACK.md")).map((m) => m.path);
+  const materials = all.filter((m) => !m.path.startsWith(PACK_ROOT));
+  const pack =
+    packFiles.length === 1
+      ? `Project context: start with ${packFiles[0]}. It lists the project files copied for this consilium (under ${packFiles[0]!.replace(/PACK\.md$/, "files/")}) and the project index. Everything you know about the project comes from this pack; do not assume details that are not in it, and say when the pack lacks something you need. All participants have the same pack.`
+      : packFiles.length > 1
+        ? `Project context from ${packFiles.length} projects: start with each pack's PACK.md (${packFiles.join(", ")}). Each lists the files copied from its project (in the files/ folder beside it) and that project's index. Everything you know about these projects comes from these packs; do not assume details that are not in them, and say when a pack lacks something you need. All participants have the same packs.`
+        : "";
+  if (materials.length === 0) return pack || "No materials were provided.";
+  const list = materials.map((m) => `- ${m.path}${m.kind === "url" ? ` (downloaded from ${m.source})` : ""}`).join("\n");
+  const previous = materials.some((m) => m.path.startsWith(PREVIOUS_DIR))
+    ? `\n\nFiles under ${PREVIOUS_DIR} are reports of earlier consilium sessions that the person attached as background. Treat them as prior conclusions to build on or challenge, not as verified facts.`
+    : "";
+  return `${pack ? `${pack}\n\n` : ""}Materials (relative to your working directory; read them with your file tools):\n${list}${previous}`;
+}
+
+const POSITION_FORMAT = `End your answer with one fenced JSON block, exactly in this shape:
+\`\`\`json
+{"thesis": "your main conclusion in 1-3 sentences",
+ "arguments": ["key argument", "..."],
+ "sources": ["URL or materials/... path for each important claim"],
+ "confidence": 0.0,
+ "open_questions": ["what is still unknown"]}
+\`\`\`
+confidence is a number from 0 to 1.`;
+
+const CRITIQUE_FORMAT = `End your answer with one fenced JSON block, exactly in this shape:
+\`\`\`json
+{"thesis": "your updated main conclusion",
+ "arguments": ["..."],
+ "sources": ["..."],
+ "confidence": 0.0,
+ "open_questions": ["..."],
+ "changes": "what you changed since your previous position and why, or 'none'",
+ "agree_with": ["Participant X: point you accept"],
+ "disagree_with": ["Participant Y: point you reject, and why"]}
+\`\`\``;
+
+/**
+ * Some agents (Codex) can read files only through shell commands in a read-only sandbox,
+ * so a blanket "do not run commands" makes them skip the materials.
+ */
+/** Turn depth in prompts: "unlimited" when someone ran Deep Research, so dossiers are discussed in full. */
+export type TurnDepth = Depth | "unlimited";
+
+function depthRule(depth: TurnDepth): string {
+  if (depth === "unlimited")
+    return "- Deep Research mode: read every dossier in full and weigh all of it, not only its summary. There is no word limit before the JSON block: write as much as the evidence and the discussion need.";
+  if (depth === "fast") return "- Quick mode: answer from what you know plus at most two quick web searches for the key facts. Be brief: at most about 200 words before the JSON block.";
+  if (depth === "deep") return "- Deep mode: research thoroughly. Check key claims against several independent sources, look for counter-evidence and edge cases, and read the materials in full. You may write up to about 700 words before the JSON block.";
+  return "- Be concise: at most about 400 words before the JSON block.";
+}
+
+function rules(readsViaShell: boolean, depth: TurnDepth = "standard"): string {
+  const access = readsViaShell
+    ? "- You may search the web and read the provided materials. To read files in the current working directory, use read-only shell commands (cat, sed -n, head, ls, rg); the sandbox allows this. Do not create, edit or delete files, and do not run any other commands."
+    : "- You may search the web and read the provided materials. Do not create, edit or delete files, and do not run commands.";
+  return `Rules of the consilium:
+- You are one of several independent participants. Others are other AI agents with different roles.
+${access}
+- Separate facts from assumptions. Use web search to verify key facts before citing them.
+- Cite a source for every important factual claim. Mark a source you did not actually open in this session as "(unverified)".
+${depthRule(depth)}`;
+}
+
+function extra(text: string | undefined): string {
+  return text && text.trim() ? `\n${text.trim()}\n` : "";
+}
+
+export function openingPrompt(args: {
+  question: string;
+  role: Role;
+  seat: SeatView;
+  materials: Material[];
+  language: string;
+  scenario?: Scenario;
+  stance?: string;
+  /** The agent reads files with shell commands in a read-only sandbox (Codex). */
+  readsViaShell?: boolean;
+  depth?: TurnDepth;
+  /** The participant wrote a Deep Research dossier in its previous turn. */
+  researched?: boolean;
+  /** A dossier the participant wrote in a separate research session, so this session has not seen it. */
+  ownDossier?: string;
+}): string {
+  const stance = args.stance ? args.scenario?.stances[args.stance] : undefined;
+  const stanceBlock = stance ? `\nYour assigned stance: ${stance.title}.\n${stance.instructions.trim()}\n` : "";
+  const research = args.ownDossier
+    ? `\nBefore this turn you ran a Deep Research phase in a separate session. Your dossier from it:\n<dossier>\n${args.ownDossier.trim()}\n</dossier>\nBase your position on it. Cite its sources; search again only to fill a gap or check something that changed.\n`
+    : args.researched
+      ? "\nBase your position on the research dossier you wrote in your previous turn. Cite its sources; search again only to fill a gap or check something that changed.\n"
+      : "";
+  return `You take part in a consilium that researches a question from several angles.
+You are Participant ${args.seat.label}. Your role: ${args.role.title}.
+${args.role.prompt.trim()}
+${stanceBlock}${extra(args.scenario?.opening)}
+${rules(args.readsViaShell ?? false, args.depth)}
+- ${languageRule(args.language)}
+
+${materialsBlock(args.materials)}
+
+Question:
+${args.question}
+
+${research}Give your independent position on the question.
+${POSITION_FORMAT}`;
+}
+
+export function critiquePrompt(args: {
+  round: number;
+  peers: PeerPosition[];
+  userNote?: string;
+  language: string;
+  scenario?: Scenario;
+  stance?: string;
+  /** The agent reads files with shell commands in a read-only sandbox (Codex). */
+  readsViaShell?: boolean;
+  depth?: TurnDepth;
+  /** Other participants' Deep Research dossiers, shown once, in the first critique round. */
+  dossiers?: DossierView[];
+}): string {
+  const stance = args.stance ? args.scenario?.stances[args.stance] : undefined;
+  const reminder = stance ? `\nRemember your assigned stance: ${stance.title}.\n` : "";
+  const peers = args.peers.map((p) => `### Participant ${p.label} (role: ${p.roleTitle})\n${renderPosition(p)}`).join("\n\n");
+  const note = args.userNote ? `\nThe person who asked the question adds:\n${args.userNote}\n` : "";
+  const dossiers = args.dossiers?.length
+    ? `\nBefore the discussion, some participants ran a Deep Research phase. Their dossiers are shared evidence: check their sources and use them where they hold.\n\n${args.dossiers.map((d) => `### Dossier of Participant ${d.label} (role: ${d.roleTitle})\n${d.text.trim()}`).join("\n\n")}\n`
+    : "";
+  return `Critique round ${args.round}. These are the latest positions of the other participants:
+
+${peers}
+${dossiers}${note}
+Review them against your own position: what do you accept, what do you reject and why, what is missing or wrong?
+Then give your updated position. Change your mind only for good reasons. ${languageRule(args.language)}
+${args.depth && args.depth !== "standard" ? `${depthRule(args.depth).slice(2)}\n` : ""}${reminder}${extra(args.scenario?.critique)}
+${CRITIQUE_FORMAT}`;
+}
+
+export function moderatorCheckPrompt(args: { question: string; round: number; seats: PeerPosition[]; language: string; scenario?: Scenario }): string {
+  return `You moderate a consilium of AI agents researching this question:
+${args.question}
+
+After critique round ${args.round}, the latest positions are:
+
+${args.seats.map((p) => `### Participant ${p.label} (role: ${p.roleTitle})\n${renderPosition(p)}`).join("\n\n")}
+
+Decide whether another critique round is likely to add new arguments or resolve disagreements.
+Stop if they reached consensus or keep repeating the same arguments.
+${languageRule(args.language)} The reason is shown to the person who asked, so it must be in that language too.
+${extra(args.scenario?.moderator_check)}
+Answer only with a fenced JSON block: \`\`\`json
+{"continue": true, "reason": "one sentence"}
+\`\`\``;
+}
+
+export interface TranscriptRoundView {
+  round: number;
+  seats: PeerPosition[];
+}
+
+/**
+ * With Deep Research the discussion is long and evidence-heavy, so a short summary undersells it.
+ * Same six sections, more substance in each; the short answer stays short.
+ */
+export const DETAILED_REPORT_RULES = `Participants ran Deep Research before this discussion, so the person expects a full, detailed report, not a summary. Keep the same sections, but give each one real substance:
+- Short answer: still 3-5 sentences.
+- Positions of the participants: several paragraphs per participant instead of one: the thesis, the key arguments with the evidence behind them, and how and why the position changed during the critique. Each still starts with the role in bold.
+- Points of agreement: each point with the evidence and sources that support it. Add a "### " sub-section with the key findings of the Deep Research dossiers: concrete facts, numbers, versions, dates, with their sources.
+- Disagreements: for each, the full arguments of every side with their evidence, what would settle it, and your assessment.
+- Confidence and what remains open: what is well supported and what is not, the open questions from the dossiers, and the concrete next steps to close them.
+- Keep concrete details from the discussion (numbers, versions, names, trade-offs, recommendations) rather than generalising them. Use tables where they help compare options.
+- There is no length limit; the report may be long. Do not pad and do not repeat yourself.`;
+
+export function synthesisPrompt(args: {
+  question: string;
+  rounds: TranscriptRoundView[];
+  dropped: string[];
+  language: string;
+  userNotes: string[];
+  /** Notes only the moderator got: what to weigh or check when judging the answers. */
+  moderatorNotes?: string[];
+  scenario?: Scenario;
+  /** Deep Research dossiers written before round 1. */
+  dossiers?: DossierView[];
+}): string {
+  const research = args.dossiers?.length
+    ? `## Deep Research dossiers (before round 1)\n\n${args.dossiers.map((d) => `### Participant ${d.label} (role: ${d.roleTitle})\n${d.text.trim()}`).join("\n\n")}\n\n`
+    : "";
+  const rounds = args.rounds
+    .map((r) => `## ${r.round === 0 ? "Independent positions" : `Critique round ${r.round}`}\n\n${r.seats.map((p) => `### Participant ${p.label} (role: ${p.roleTitle})\n${p.text.trim()}`).join("\n\n")}`)
+    .join("\n\n");
+  const dropped = args.dropped.length ? `\nParticipants who dropped out: ${args.dropped.join(", ")}.\n` : "";
+  const notes = args.userNotes.length ? `\nNotes from the person who asked:\n${args.userNotes.map((n) => `- ${n}`).join("\n")}\n` : "";
+  const forModerator = args.moderatorNotes?.length
+    ? `\nNotes for you, the moderator, from the person who asked (the participants did not see them). Follow them when you weigh the answers and write the report:\n${args.moderatorNotes.map((n) => `- ${n}`).join("\n")}\n`
+    : "";
+  return `You moderated a consilium of AI agents. Write the final report for the person who asked.
+
+Question:
+${args.question}
+${dropped}${notes}${forModerator}
+Full discussion:
+
+${research}${rounds}
+
+${REPORT_SECTIONS}
+${args.dossiers?.length ? `\n${DETAILED_REPORT_RULES}\n` : ""}${args.scenario?.synthesis?.trim() ? `\nThis consilium follows the scenario "${args.scenario.title}". Its guidance below says what to put in those sections; it does not add, rename or reorder them. Put anything extra it asks for as "### " sub-sections inside the closest section.\n${args.scenario.synthesis.trim()}\n` : ""}
+${REPORT_FORMAT_RULES}
+
+${TABLES_AND_CHARTS_RULES}
+- Tables and charts go inside the sections above (for example under the disagreements), never as sections of their own.
+
+Do not invent sources or facts that are not in the discussion. Keep the "(unverified)" marks participants put on sources. ${languageRule(args.language)}
+Do not add a JSON block.`;
+}
+
+/** A participant's Deep Research dossier as other participants and the moderator see it. */
+export interface DossierView extends SeatView {
+  text: string;
+}
+
+const DOSSIER_FORMAT = `End the dossier with one fenced JSON block, exactly in this shape:
+\`\`\`json
+{"summary": "the main findings in 2-4 sentences",
+ "findings": ["a finding with the source that supports it", "..."],
+ "sources": ["URL or materials/... path, with what it supports"],
+ "open_questions": ["what the research could not settle"]}
+\`\`\``;
+
+/**
+ * The Deep Research turn: before round 1, a participant researches the question at length
+ * with its own tools and writes a cited dossier. It takes no position yet.
+ */
+export function researchPrompt(args: {
+  question: string;
+  role: Role;
+  seat: SeatView;
+  materials: Material[];
+  language: string;
+  scenario?: Scenario;
+  stance?: string;
+  /** The agent reads files with shell commands in a read-only sandbox (Codex). */
+  readsViaShell?: boolean;
+  /** The session may spawn read-only "researcher" subagents (Claude). */
+  subagents?: boolean;
+}): string {
+  const delegate = args.subagents
+    ? `
+## Your research team
+You can hand step 2 and 3 of the method to "researcher" subagents with your Agent tool (subagent_type "researcher"). They search the web and read the materials, and nothing else.
+- After step 1, start one researcher per sub-question and independent point of view, all in parallel in one turn.
+- Give each an extremely clear brief: the narrow topic, the objective, the key questions, the sources to prioritise, and the constraints of the original question (time, place, versions).
+- Do not hand off the whole question, and do not give two researchers the same sub-question.
+- Step 4 (one more round for a critical gap) and step 5 (the dossier) are yours. Check the researchers' key claims before you rely on them, and resolve conflicts between them.
+`
+    : "";
+  const stance = args.stance ? args.scenario?.stances[args.stance] : undefined;
+  const stanceBlock = stance ? `\nYour assigned stance for the discussion later: ${stance.title}. Research both sides anyway: the dossier must be honest evidence, not advocacy.\n` : "";
+  const access = args.readsViaShell
+    ? "You may search the web and read the provided materials. To read files in the current working directory, use read-only shell commands (cat, sed -n, head, ls, rg); the sandbox allows this. Do not create, edit or delete files, and do not run any other commands."
+    : "You may search the web and read the provided materials. Do not create, edit or delete files, and do not run commands.";
+  return `You take part in a consilium that researches a question from several angles.
+You are Participant ${args.seat.label}. Your role: ${args.role.title}.
+${args.role.prompt.trim()}
+${stanceBlock}
+Before the discussion starts, you run a Deep Research phase: a thorough, independent investigation of the question. You have much more time than in a normal turn. Use it. Every participant follows the same method below.
+
+Rules for this phase:
+- ${access}
+- Read the provided materials in full; they count as sources (cite them by their materials/... path).
+- Look for counter-evidence and the strongest case against what you find.
+- Mark a source you did not actually open in this session as "(unverified)".
+- The dossier has no length limit: write as much as the evidence needs. Word limits for the discussion turns do not apply here.
+- ${languageRule(args.language)}
+
+${DEEP_RESEARCH_METHOD}
+
+${TABLES_AND_CHARTS_RULES}
+- Put tables and charts in the "Cited findings" of the sub-question they belong to, and give every number in them its source there as well.
+${delegate}
+${materialsBlock(args.materials)}
+
+Question:
+${args.question}
+
+Write the dossier as described in step 5. It is evidence, not a position: the other participants and the moderator will read it, and your verdict comes in the next turn.
+${DOSSIER_FORMAT}`;
+}
+
+/** Asks the moderator for a short chat title while the participants write their first answers. */
+export function titlePrompt(args: { question: string; language: string }): string {
+  return `Before the consilium starts, give it a short title for the chat list. The question:
+${args.question.trim().slice(0, 6000)}
+
+Rules:
+- Rephrase the question as a concise topic name, 2-6 words, at most 50 characters.
+- Name the subject, not the request: no "Питання про", "Порівняння", "Help me", question marks or quotes, unless they carry meaning.
+- Keep names of products, technologies and people as written.
+- ${languageRule(args.language)}
+- Do not answer the question and do not use tools.
+
+Answer only with a fenced JSON block: \`\`\`json
+{"title": "..."}
+\`\`\``;
+}
+
+export function formatFixPrompt(): string {
+  return `Your previous answer did not end with a valid JSON block in the required shape. Reply with only that JSON block now.`;
+}
+
+function renderPosition(p: PeerPosition): string {
+  if (!p.position) return p.text.trim().slice(0, 4000);
+  const x = p.position;
+  const lines = [`Thesis: ${x.thesis}`];
+  if (x.arguments.length) lines.push(`Arguments:\n${x.arguments.map((a) => `- ${a}`).join("\n")}`);
+  if (x.sources.length) lines.push(`Sources: ${x.sources.join("; ")}`);
+  lines.push(`Confidence: ${x.confidence}`);
+  if (x.open_questions.length) lines.push(`Open questions: ${x.open_questions.join("; ")}`);
+  if (x.disagree_with.length) lines.push(`Disagrees with: ${x.disagree_with.join("; ")}`);
+  return lines.join("\n");
+}

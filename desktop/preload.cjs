@@ -1,0 +1,41 @@
+// Runs in the sandboxed page before the web UI: the only bridge to the desktop.
+/* global require, process */
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- a sandboxed preload must be CommonJS
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
+
+contextBridge.exposeInMainWorld("consiliumHost", {
+  platform: process.platform,
+  /** The interface language, so the app's menu, dialogs and notifications follow the page. */
+  setLanguage: (lang) => ipcRenderer.send("consilium:lang", lang),
+  /** Native file/folder picker: absolute paths on this Mac. */
+  pickPaths: (opts) => ipcRenderer.invoke("consilium:pick", opts),
+  /** Saves the page as a PDF (the print stylesheet: the report alone) where the user chooses; resolves to the path or null. */
+  exportPdf: (name) => ipcRenderer.invoke("consilium:pdf", name),
+  /** Shows a session's folder in Finder, or a file inside it. */
+  revealSession: (id, file) => ipcRenderer.invoke("consilium:reveal", id, file),
+  /** Opens a Deep Research dossier in its own window. */
+  openDossier: (id, name) => ipcRenderer.invoke("consilium:dossier", id, name),
+  revealSpace: (id) => ipcRenderer.invoke("consilium:reveal-space", id),
+  /** Opens an onboarding install or sign-in command in Terminal. */
+  openTerminal: (command) => ipcRenderer.invoke("consilium:terminal", command),
+  /** The app asks the page to show another address (a notification was clicked, a menu item chosen). */
+  onNavigate: (listener) => {
+    const handler = (_event, pathname) => typeof pathname === "string" && pathname.startsWith("/") && listener(pathname);
+    ipcRenderer.on("consilium:navigate", handler);
+    return () => ipcRenderer.removeListener("consilium:navigate", handler);
+  },
+  /** The session list changed outside the page (an agent started a consilium over MCP). */
+  onSessionsChanged: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on("consilium:sessions-changed", handler);
+    return () => ipcRenderer.removeListener("consilium:sessions-changed", handler);
+  },
+  /** Path of a dropped file or folder, so it is read in place instead of uploaded. */
+  pathForFile: (file) => {
+    try {
+      return webUtils.getPathForFile(file) || null;
+    } catch {
+      return null;
+    }
+  },
+});

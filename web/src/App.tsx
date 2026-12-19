@@ -1,0 +1,196 @@
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { api } from "./api";
+import { host } from "./host";
+import { navigate, onLinkClick, useRoute } from "./router";
+import { useCurrentSpace } from "./spaces";
+import { withTransition } from "./motion";
+import { chatTitle } from "./model";
+import { isLive, type Meta, type SessionSummary, type Space, type SpacesInfo, type Usage } from "./types";
+import { Sidebar } from "./views/Sidebar";
+import { HomePage } from "./views/HomePage";
+import { SessionPage } from "./views/SessionPage";
+import { DossierPage } from "./views/DossierPage";
+import { Onboarding } from "./views/Onboarding";
+import { SpaceSettings } from "./views/SpaceSettings";
+import { t, useLang } from "./i18n";
+
+const SIDEBAR_KEY = "consilium-sidebar";
+
+/** How often idle limits are re-read; GPT and Gemini are asked live each time. */
+const USAGE_REFRESH_MS = 3 * 60_000;
+
+export function App() {
+  // Every view reads the language through t(); re-rendering from the root on a switch updates them all.
+  const lang = useLang();
+  const route = useRoute();
+  const [meta, setMeta] = useState<Meta | null>(null);
+  const [metaError, setMetaError] = useState<string | null>(null);
+  const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  /** Until the first answers arrive the sidebar and the home screen show placeholders, not empty states. */
+  const [sessionsReady, setSessionsReady] = useState(false);
+  const [spacesReady, setSpacesReady] = useState(false);
+  const [usageReady, setUsageReady] = useState(false);
+  const [usage, setUsage] = useState<Usage | null>(null);
+  const [spacesInfo, setSpacesInfo] = useState<SpacesInfo>({ spaces: [], budgets: [160, 320, 512, 1024, 2048], assetLimits: { files: 20, fileMb: 20, totalMb: 100 } });
+  const [spaceId, setSpaceId] = useCurrentSpace();
+  /** The settings window: a space, "new" to add one, or closed. */
+  const [settings, setSettings] = useState<Space | "new" | null>(null);
+  /** "New question with this report" from a session's menu: the home screen starts with it attached. */
+  const [followUp, setFollowUp] = useState<SessionSummary | null>(null);
+  const spaces = spacesInfo.spaces;
+  const space = spaces.find((s) => s.id === spaceId) ?? null;
+  const loadSpaces = useCallback(() => api.spaces().then(setSpacesInfo, () => {}).finally(() => setSpacesReady(true)), []);
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(SIDEBAR_KEY) === "rail";
+    } catch {
+      return false;
+    }
+  });
+  const collapse = (v: boolean) => {
+    setCollapsed(v);
+    try {
+      localStorage.setItem(SIDEBAR_KEY, v ? "rail" : "open");
+    } catch {
+      // Private mode: lasts until reload.
+    }
+  };
+
+  const refresh = useCallback(() => {
+    api.sessions().then(setSessions, () => {}).finally(() => setSessionsReady(true));
+    api.usage().then(setUsage, () => {}).finally(() => setUsageReady(true));
+  }, []);
+
+  useEffect(() => {
+    api.meta().then(setMeta, (e: Error) => setMetaError(e.message));
+    void loadSpaces();
+    refresh();
+  }, [refresh]);
+
+  // First run: show the setup steps once, from the start screen.
+  const askedSetup = useRef(false);
+  useEffect(() => {
+    if (askedSetup.current) return;
+    askedSetup.current = true;
+    void api.setup().then((s) => {
+      if (!s.onboarded && location.pathname === "/") navigate("/welcome");
+    }, () => {});
+  }, []);
+
+  // The desktop app sends the page elsewhere, e.g. to a report when its notification is clicked.
+  useEffect(
+    () =>
+      host.onNavigate?.((to) => {
+        refresh();
+        navigate(to);
+      }),
+    [refresh],
+  );
+
+  // An agent started a consilium or added a space over MCP: show it now, not at the next poll.
+  useEffect(
+    () =>
+      host.onSessionsChanged?.(() => {
+        refresh();
+        void loadSpaces();
+      }),
+    [refresh, loadSpaces],
+  );
+
+  // Limits change while the app sits idle: re-read them every few minutes and on return to the window.
+  useEffect(() => {
+    let last = Date.now();
+    const reload = () => {
+      // Focus and visibility fire together; GPT and Gemini are asked live, so not twice.
+      if (document.visibilityState !== "visible" || Date.now() - last < 20_000) return;
+      last = Date.now();
+      api.usage().then(setUsage, () => {});
+    };
+    const timer = setInterval(reload, USAGE_REFRESH_MS);
+    window.addEventListener("focus", reload);
+    document.addEventListener("visibilitychange", reload);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", reload);
+      document.removeEventListener("visibilitychange", reload);
+    };
+  }, []);
+
+  // Keep the list fresh while something runs.
+  useEffect(() => {
+    if (!sessions.some((s) => isLive(s.status))) return;
+    const t = setInterval(refresh, 5000);
+    return () => clearInterval(t);
+  }, [sessions, refresh]);
+
+  useEffect(() => {
+    const current = route.page === "session" ? sessions.find((s) => s.id === route.id) : undefined;
+    document.title = route.page === "welcome" ? `${t("Consilium")} · ${t("settings")}` : route.page === "new" ? t("Consilium") : `${current ? chatTitle(current, 60) : t("Session")} · ${t("Consilium")}`;
+  }, [route, sessions, lang]);
+
+  // The dossier window (or tab) shows only the dossier: main.tsx renders it without the app around it.
+  if (route.page === "dossier") return <DossierPage id={route.id} name={route.name} />;
+
+  if (route.page === "welcome")
+    return (
+      <div onClick={onLinkClick}>
+        <Onboarding onDone={refresh} />
+      </div>
+    );
+
+  return (
+    <div class="app" onClick={onLinkClick}>
+      <Sidebar
+        sessions={sessions}
+        usage={usage}
+        loading={{ sessions: !sessionsReady || !spacesReady, space: !!spaceId && !spacesReady, usage: !usageReady }}
+        currentId={route.page === "session" ? route.id : null}
+        collapsed={collapsed}
+        onCollapse={collapse}
+        spaces={spaces}
+        space={space}
+        onSpace={(id) => {
+          // Switching spaces on the home screen morphs the title, hint and starters in place.
+          withTransition(() => {
+            setSpaceId(id);
+            navigate("/");
+          }, route.page === "new" ? "space" : "page");
+        }}
+        onSettings={setSettings}
+        onSessionsChanged={(removed) => {
+          refresh();
+          if (removed && route.page === "session" && route.id === removed) navigate("/");
+        }}
+        onSessionAction={(s) => {
+          setFollowUp(s);
+          withTransition(() => {
+            setSpaceId(s.space && spaces.some((x) => x.id === s.space) ? s.space : null);
+            navigate("/");
+          }, "page");
+        }}
+      />
+      <main class="main">
+        {route.page === "new" ? (
+          <HomePage meta={meta} metaError={metaError} onStarted={refresh} onMetaChanged={() => api.meta().then(setMeta)} spaces={spaces} space={space} spacePending={!!spaceId && !spacesReady} onSettings={setSettings} followUp={followUp} onFollowUpTaken={() => setFollowUp(null)} usage={usage} />
+        ) : (
+          <SessionPage key={route.id} id={route.id} tab={route.tab} meta={meta} spaces={spaces} onChanged={refresh} />
+        )}
+      </main>
+      {settings && (
+        <SpaceSettings
+          info={spacesInfo}
+          space={settings === "new" ? null : settings}
+          onClose={() => setSettings(null)}
+          onSaved={(s) => {
+            setSpacesInfo((info) => ({ ...info, spaces: info.spaces.some((x) => x.id === s.id) ? info.spaces.map((x) => (x.id === s.id ? s : x)) : [...info.spaces, s] }));
+            if (settings === "new") setSpaceId(s.id);
+          }}
+          onRemoved={(id) => {
+            setSpacesInfo((info) => ({ ...info, spaces: info.spaces.filter((x) => x.id !== id) }));
+            if (spaceId === id) setSpaceId(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}

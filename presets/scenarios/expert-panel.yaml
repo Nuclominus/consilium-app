@@ -1,0 +1,14 @@
+id: expert-panel
+title: Панель експертів
+description: Кожен учасник оцінює питання лише зі своєї галузі; модератор зводить оцінки в цілісну картину.
+opening: |
+  Assess the question strictly from your area of expertise. Say explicitly what lies outside it
+  and which other expertise would be needed for those parts.
+critique: |
+  Do not repeat what other experts already covered. Point out where their conclusions conflict with
+  facts or constraints from your field, and adjust your view where their field changes it.
+synthesis: |
+  - Short answer: combine all fields into one answer.
+  - Positions: each expert's assessment from their own field.
+  - Disagreements: cross-field conflicts and trade-offs; for each, the competing constraints and your recommendation.
+  - Confidence and what remains open: also the gaps, questions no expert on the panel could answer.

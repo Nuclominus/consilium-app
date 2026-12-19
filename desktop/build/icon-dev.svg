@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a312b"/><stop offset="1" stop-color="#151916"/></linearGradient><clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath></defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#g)"/>
+  <g transform="translate(512 512) scale(9.2) translate(-32 -32)">
+    <circle cx="32" cy="32" r="22" fill="none" stroke="#eef0ea" stroke-width="3"/>
+    <circle cx="32" cy="10" r="6.5" fill="#3b6fd8"/>
+    <circle cx="51.05" cy="43" r="6.5" fill="#c8642a"/>
+    <circle cx="12.95" cy="43" r="6.5" fill="#7a4fb8"/>
+    <circle cx="32" cy="32" r="5" fill="#2c5e3f"/>
+  </g>
+  <!-- Dev build: amber corner ribbon with "DEV". -->
+  <g clip-path="url(#tile)">
+    <g transform="translate(790 790) rotate(-45)">
+      <rect x="-420" y="-58" width="840" height="116" fill="#f2b233"/>
+      <text x="0" y="0" dy="0.35em" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-weight="800" font-size="84" letter-spacing="10" fill="#1b1e1b">DEV</text>
+    </g>
+  </g>
+</svg>

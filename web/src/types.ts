@@ -1,0 +1,294 @@
+// Mirrors the server's JSON (src/server/*). Kept separate so the browser build has no Node types.
+
+export type ProviderId = "claude" | "gemini" | "gpt";
+
+export interface Position {
+  thesis: string;
+  arguments: string[];
+  sources: string[];
+  confidence: number;
+  open_questions: string[];
+  changes?: string;
+  agree_with: string[];
+  disagree_with: string[];
+}
+
+export interface Seat {
+  id: string;
+  label: string;
+  provider: ProviderId;
+  model?: string;
+  /** The model that actually answered, when the agent told it. */
+  usedModel?: string;
+  role: { id: string; title: string };
+  stance?: string;
+  transport: string;
+  deepResearch?: boolean;
+}
+
+export type ProgressEvent =
+  | { type: "starting"; seats: Seat[]; moderator: { provider: ProviderId; model?: string; usedModel?: string } }
+  | { type: "agent_started"; seat: string; ok: boolean; error?: string }
+  | { type: "research_start"; seats: string[] }
+  | { type: "research_team"; seat: string }
+  | { type: "researched"; seat: string; ok: boolean; durationMs: number; text: string; summary: string; sources: string[]; error?: string }
+  | { type: "model"; seat: string; model: string }
+  | { type: "round_start"; round: number }
+  | { type: "thinking"; seat: string; round: number }
+  | { type: "tool"; seat: string; title: string; kind: string }
+  | { type: "answered"; seat: string; round: number; thesis: string; confidence?: number; durationMs: number; text: string; position: Position | null }
+  | { type: "retry"; seat: string; attempt: number; reason: string; delayMs: number }
+  | { type: "dropped"; seat: string; reason: string }
+  | { type: "moderator_check"; round: number; continue: boolean; reason: string }
+  | { type: "title"; text: string }
+  | { type: "synthesis_start"; moderator: string }
+  | { type: "user_note"; round: number; text: string; to?: "moderator" }
+  | { type: "stopped"; round: number; summarize: boolean }
+  | { type: "report"; text: string }
+  | { type: "done" }
+  | { type: "saved" }
+  | { type: "failed"; error: string }
+  | { type: "context_start"; spaces: { id: string; name: string; selection: "librarian" | "keyword"; budgetKb: number; assets: boolean }[] }
+  | { type: "context_progress"; space: string; stage: "indexing" | "selecting"; files?: number }
+  | { type: "context_ready"; space: string; preview: ContextDraft }
+  | { type: "context_failed"; space: string; error: string }
+  | { type: "context_review" }
+  | { type: "context_approved"; packs: { space: string; name: string; entries: number; bytes: number; assetBytes: number; budgetKb: number }[] }
+  | { type: "context_skipped" };
+
+export interface LoggedEvent {
+  seq: number;
+  at: string;
+  event: ProgressEvent;
+}
+
+/** preparing: librarians at work; review: the context waits for the person's approval. */
+export type SessionStatus = "preparing" | "review" | "running" | "done" | "failed" | "stopped";
+
+export const isLive = (s: SessionStatus) => s === "preparing" || s === "review" || s === "running";
+export type Depth = "fast" | "standard" | "deep";
+
+export interface SessionSummary {
+  id: string;
+  question: string;
+  /** Short title the moderator wrote from the question (newer sessions). */
+  title?: string;
+  panelName: string;
+  scenario?: string;
+  status: SessionStatus;
+  startedAt: string;
+  finishedAt?: string;
+  hasReport: boolean;
+  space?: string;
+  /** An outside agent that started it over MCP, e.g. "Claude Code". */
+  requestedBy?: string;
+  pinned?: boolean;
+  /** At least one participant ran Deep Research before the discussion. */
+  deepResearch?: boolean;
+}
+
+export interface PanelParticipant {
+  id: string;
+  provider: ProviderId;
+  model?: string;
+  role: string;
+  roleTitle?: string;
+  stance?: string;
+  /** Runs Deep Research before round 1. */
+  deep_research?: boolean;
+}
+
+export interface SessionDetail extends SessionSummary {
+  panel: {
+    name: string;
+    scenario: string;
+    language: string;
+    rounds: { critique: number; early_stop: boolean };
+    moderator: { provider: ProviderId; model?: string; fallback?: ProviderId };
+    participants: PanelParticipant[];
+    anonymous_critique?: boolean;
+    depth?: Depth;
+    /** Seconds a Deep Research turn may take. */
+    research_timeout?: number;
+  };
+  materials: { name: string; source: string }[];
+  events: LoggedEvent[];
+  report: string | null;
+  reportMd: boolean;
+  dropped: { seat: string; reason: string }[];
+  analysis: PositionAnalysis;
+  /** Deep Research dossiers whose files are still in the session's research/ folder. */
+  research?: ResearchEntry[];
+  /** The moderator is writing the report again (dev builds). */
+  regenerating?: boolean;
+  /** Why the last report regeneration failed; the old report stays. */
+  regenerateError?: string;
+}
+
+/** A dossier as the report lists it (src/server/sessions.ts). */
+export interface ResearchEntry {
+  seat: string;
+  /** File name inside research/; the dossier's id in the API and in its window's address. */
+  name: string;
+  durationMs: number;
+  sources: number;
+  summary: string;
+}
+
+/** One dossier for its own window. */
+export interface ResearchDossier extends ResearchEntry {
+  question: string;
+  markdown: string;
+  sourceList: string[];
+  steps: string[];
+}
+
+/** Computed by the server (src/session/analysis.ts). */
+export interface PositionAnalysis {
+  rounds: number[];
+  confidence: Record<string, (number | null)[]>;
+  agreement: Record<string, Record<string, { agree: number; disagree: number }>>;
+  theses: Record<string, { round: number; thesis: string; changes?: string }[]>;
+  mostMoved?: { seat: string; delta: number };
+}
+
+export interface MetaPanel {
+  id: string;
+  name: string;
+  scenario: string;
+  language: string;
+  rounds: { critique: number; early_stop: boolean };
+  transport: string;
+  moderator: { provider: ProviderId; model?: string; fallback?: ProviderId };
+  anonymousCritique: boolean;
+  depth: Depth;
+  participants: (PanelParticipant & { roleTitle: string; roleSummary: string })[];
+}
+
+export interface MetaRole {
+  id: string;
+  title: string;
+  summary: string;
+  prompt: string;
+  /** builtin: shipped; user: the person's own; override: the person's copy of a shipped role. */
+  source: "builtin" | "user" | "override";
+}
+
+export interface Meta {
+  panels: MetaPanel[];
+  scenarios: { id: string; title: string; description: string; requiresStances: string[]; stances: Record<string, string>; /** Set when the scenario forces early stop on or off. */ earlyStop?: boolean }[];
+  roles: MetaRole[];
+  /** Developer tools are on (the "Consilium Dev" build). */
+  devTools?: boolean;
+}
+
+export interface Usage {
+  month: string;
+  providers: { provider: string; sessions: number; turns: number; failedTurns: number; minutes: number }[];
+  rateLimits: { provider: string; at: string; fiveHour?: { percent: number; resetsAt?: string }; sevenDay?: { percent: number; resetsAt?: string } }[];
+}
+
+export interface AgentStatus {
+  provider: ProviderId;
+  label: string;
+  product: string;
+  plan: string;
+  installed: boolean;
+  version?: string;
+  signedIn: boolean | null;
+  ready: boolean;
+  detail?: string;
+  install: string;
+  installNote: string;
+  login: string;
+  loginNote: string;
+  mode: ConnectionMode;
+  keySource: "saved" | "keychain" | "env" | null;
+  keyTail?: string;
+  keyEncrypted: boolean;
+  canEncrypt: boolean;
+  keyEnv: string[];
+  keyPage: string;
+  apiDefaultModel: string;
+}
+
+export type ConnectionMode = "subscription" | "api";
+
+export interface SetupStatus {
+  agents: AgentStatus[];
+  node: string | null;
+  onboarded: boolean;
+  sessionsDir: string;
+  sessionsDirChangeable: boolean;
+  /** Outside agents may start a consilium over MCP (`consilium mcp`). */
+  allowAgents: boolean;
+  /** The bridge script MCP clients run; null when this server has no agent access. */
+  agentBridge: { command: string } | null;
+}
+
+export interface ProviderModels {
+  provider: string;
+  models: { id: string; name: string; description?: string }[];
+  current: string | null;
+  error?: string;
+}
+
+export interface ProjectPeek {
+  name: string;
+  root: string;
+  git: { commit: string; branch: string | null; dirty: boolean } | null;
+  files: number;
+  readmes: number;
+  docs: number;
+  manifests: string[];
+  agentNotes: string[];
+}
+
+export interface PackItem {
+  path: string;
+  lines?: { from: number; to: number };
+  reason: string;
+  by: "librarian" | "keyword" | "person" | "agent";
+  bytes: number;
+  /** An image or PDF: copied as is, outside the text budget. */
+  asset?: boolean;
+}
+
+/** Answer of POST /api/context/prepare: what the librarian chose, waiting for the person's review. */
+export interface ContextDraft {
+  id: string;
+  project: { name: string; root: string; commit: string | null; branch: string | null; dirty: boolean; files: number; truncated: boolean };
+  selection: "librarian" | "keyword";
+  fallbackReason?: string;
+  summary: string;
+  items: PackItem[];
+  notIncluded: { path: string; reason: string }[];
+  agentNotes: { enabled: boolean; files: { path: string; bytes: number }[] };
+  budgetKb: number;
+  assets?: { enabled: boolean; maxFiles: number; fileMb: number; totalMb: number };
+}
+
+/** A project folder added to Consilium: chats are grouped by it, and it has its own librarian. */
+export interface Space {
+  id: string;
+  name: string;
+  path: string;
+  selection: "librarian" | "keyword";
+  budgetKb: number;
+  assets: boolean;
+  agentNotes: boolean;
+  createdAt: string;
+}
+
+export interface SpacesInfo {
+  spaces: Space[];
+  budgets: number[];
+  assetLimits: { files: number; fileMb: number; totalMb: number };
+}
+
+export interface ReviewItem {
+  path: string;
+  lines?: { from: number; to: number };
+  reason?: string;
+}
+

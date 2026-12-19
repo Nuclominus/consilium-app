@@ -1,0 +1,44 @@
+# 1. Getting started
+
+[← Contents](README.md) · [Українська](../../uk/user/01-getting-started.md)
+
+## Installing
+
+Download the `.dmg` from the [releases page](https://github.com/Nuclominus/consilium-app/releases), open it and drag Consilium into Applications. The app runs on Macs with Apple Silicon.
+
+## First launch
+
+On first launch Consilium walks you through a short setup. You can open it again at any time: menu **File › Agent settings** or the "Agent settings" button in the sidebar.
+
+1. **Welcome.** A short note on how a consilium works.
+2. **Agent check.** Consilium looks for the agents' CLIs on your computer and checks that you are signed in. Two ready agents are enough to work.
+3. **Install.** For missing agents it shows the install command. Consilium installs nothing by itself: copy the command or press "Open in Terminal", then "Check again".
+4. **Connection.** For each agent choose **Subscription** or **API key**. The "Sign in" button opens the subscription sign-in in the CLI itself, so Consilium never sees your passwords.
+5. **Sessions folder.** Where consilia are stored (`~/Documents/Consilium` by default).
+6. **Agent permissions.** Agents only think, search the web and read the materials you give them.
+7. **Calls from other agents.** Whether Claude Code, Codex and other agents may call a consilium themselves (see [section 8](08-agents-mcp.md)).
+8. **Trial consilium.** A demo that spends no limits, or a short real question.
+
+You can skip the install and connection steps and come back to them later.
+
+<img src="img/onboarding-check.webp" width="640" alt="The Agent check step: Claude, Gemini and ChatGPT are installed and ready">
+
+## Subscription or API key
+
+<img src="img/onboarding-connect.webp" width="640" alt="The Connection step: a Subscription or API key switch for each agent">
+
+| | Subscription | API key |
+|---|---|---|
+| What you need | The agent's CLI signed in to your plan | A key from the provider's account |
+| Billing | From the subscription's limits | Per token |
+| Claude | Claude Pro, Max or Ultra | Anthropic API |
+| Gemini | Google AI Pro or Ultra (`agy` CLI) | Gemini API |
+| GPT | ChatGPT Plus or Pro (`codex` CLI) | OpenAI API |
+
+The key is checked right away (by asking for the model list, which spends no tokens). In the macOS app it is stored encrypted in the Keychain. Instead of saving the key you can set an environment variable or a Keychain item named `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or `OPENAI_API_KEY`.
+
+> **Under the hood.** In subscription mode Consilium starts the providers' official CLIs over the Agent Client Protocol (ACP) and deliberately removes API keys from their environment, so usage comes from the subscription. In key mode Consilium calls the API itself, and that agent's CLI is not needed.
+
+## Language and theme
+
+The language and theme buttons sit in the sidebar header. The interface is Ukrainian or English. The theme is light, dark or follows the system. Agents answer in the language of the question by default.

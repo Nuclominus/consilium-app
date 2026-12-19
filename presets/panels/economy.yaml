@@ -1,0 +1,9 @@
+# Claude only moderates, to save its limits. Gemini and GPT share the participant seats.
+name: Економна панель
+language: auto
+rounds: { critique: 2, early_stop: true }
+moderator: { provider: claude, fallback: gemini }
+participants:
+  - { id: analyst, provider: gemini, role: analyst }
+  - { id: skeptic, provider: gpt, role: skeptic }
+  - { id: pragmatist, provider: gemini, role: pragmatist }

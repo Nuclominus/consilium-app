@@ -1,0 +1,651 @@
+// Consilium for macOS: an Electron window around the same local server and web UI.
+// The server runs inside this process on 127.0.0.1, a random port and a one-time token;
+// the window is the only client. Agents still run as the user's own CLIs and subscriptions.
+/* global process, Buffer */
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, shell } from "electron";
+import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL, URL } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, "..");
+/**
+ * Build channel: `npm run desktop:dist:dev` stamps "consiliumChannel": "dev" into the bundled
+ * package.json and names the app "Consilium Dev", so it installs next to the release build.
+ * Both builds share ~/.config/consilium and the sessions folder; each has its own Electron data
+ * folder and agent-api file, so both can run at once.
+ */
+const IS_DEV_BUILD = (() => {
+  try {
+    return JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).consiliumChannel === "dev";
+  } catch {
+    return false;
+  }
+})();
+const APP_NAME = IS_DEV_BUILD ? "Consilium Dev" : "Consilium";
+// The Keychain item is named after the app ("Consilium Dev Safe Storage"), so the dev build
+// cannot open keys the release build sealed, and the release build could not open its keys.
+// Its sealed keys go to a file of their own; everything else stays shared.
+const CONFIG_DIR = process.env.CONSILIUM_CONFIG_DIR ?? path.join(os.homedir(), ".config", "consilium");
+if (IS_DEV_BUILD && !process.env.CONSILIUM_CONNECTIONS) {
+  process.env.CONSILIUM_CONNECTIONS = path.join(CONFIG_DIR, "connections-dev.json");
+}
+if (IS_DEV_BUILD) {
+  // The single-instance lock lives in the data folder: a shared one made the dev build quit while the release build ran.
+  app.setPath("userData", path.join(app.getPath("appData"), APP_NAME));
+  // Agents reach the release build through agent-api.json; the dev build announces itself elsewhere.
+  process.env.CONSILIUM_AGENT_API ??= path.join(CONFIG_DIR, "agent-api-dev.json");
+}
+// Window ground before the page paints: the light or dark theme's, as the system is set.
+const BACKGROUND = { light: "#f3f6f9", dark: "#0b121c" };
+
+/** @type {BrowserWindow | null} */
+let win = null;
+
+// The interface language: the page reports it (consilium:lang) and the menu, dialogs and notifications follow.
+// English source strings; Ukrainian lines below. Kept in a file so a background start speaks it too.
+const UK = {
+  "Keychain is unavailable: the key could not be encrypted or read": "Keychain недоступний: ключ не вдалося зашифрувати чи прочитати",
+  Quit: "Вийти",
+  "Keep working in the background": "Працювати у фоні",
+  Cancel: "Скасувати",
+  "A consilium is still running": "Консиліум ще триває",
+  "Consiliums running: {n}": "Тривають консиліуми: {n}",
+  "If you quit, the agents stop and there will be no report. In the background the consilium finishes, and you get a notification with the report.":
+    "Якщо вийти, агенти зупиняться і звіту не буде. У фоні консиліум завершиться, і ви отримаєте сповіщення зі звітом.",
+  "If you quit now, the agents stop and there will be no report.": "Якщо вийти зараз, агенти зупиняться і звіту не буде.",
+  "Consilium finished": "Консиліум завершено",
+  "Consilium stopped without a summary": "Консиліум зупинився без підсумку",
+  "Click to open the report.": "Натисніть, щоб відкрити звіт.",
+  "{who} started a consilium": "{who} запустив консиліум",
+  "Context of projects {names} is ready": "Контекст проєктів {names} готовий",
+  "Context of project {names} is ready": "Контекст проєкту {names} готовий",
+  "Check the files, and the consilium will start.": "Перевірте файли, і консиліум почнеться.",
+  File: "Файл",
+  "New question": "Нове питання",
+  "Show the sessions folder in Finder": "Показати теку сесій у Finder",
+  "Agent settings…": "Налаштування агентів…",
+  View: "Вигляд",
+  "Consilium report": "Звіт консиліуму",
+  "Done. Go back to Consilium and press “Check again”.": "Готово. Поверніться в Consilium і натисніть «Перевірити знову».",
+  "Consilium did not start": "Consilium не запустився",
+  agent: "агент",
+};
+const LANG_FILE = () => path.join(app.getPath("userData"), "ui-language");
+let uiLang = "uk";
+try {
+  uiLang = readFileSync(LANG_FILE(), "utf8").trim() === "en" ? "en" : "uk";
+} catch {
+  // First start: Ukrainian, as the page.
+}
+/** Translate an English source string; `{name}` placeholders are filled from vars. */
+function tr(en, vars = {}) {
+  const s = uiLang === "uk" ? (UK[en] ?? en) : en;
+  return s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
+}
+/** @type {{ url: string, origin: string, close: () => void, running: () => Promise<number>, sessionsDir: () => string } | null} */
+let server = null;
+
+if (!app.requestSingleInstanceLock()) app.quit();
+app.setName(APP_NAME);
+
+// consilium://session/<id>[/report|/map] links (from the MCP bridge's answers) open that chat.
+// macOS delivers them by "open-url", possibly before the window exists.
+// The release build owns the scheme; the dev build never claims it.
+if (!IS_DEV_BUILD) {
+  if (process.defaultApp) app.setAsDefaultProtocolClient("consilium", process.execPath, [path.resolve(process.argv[1] ?? ".")]);
+  else app.setAsDefaultProtocolClient("consilium");
+}
+/** @type {string | null} */
+let pendingLink = null;
+app.on("open-url", (e, url) => {
+  e.preventDefault();
+  openLink(url);
+});
+
+/** consilium://session/<id>/report -> /s/<id>/report; anything else opens the home screen. */
+function linkPath(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "consilium:") return null;
+    const parts = [u.hostname, ...u.pathname.split("/")].filter(Boolean).map(decodeURIComponent);
+    if (parts[0] === "session" && parts[1] && /^[\p{L}\p{N}_.-]+$/u.test(parts[1]) && !parts[1].startsWith(".")) {
+      const tail = parts[2] === "report" || parts[2] === "map" ? `/${parts[2]}` : "";
+      return `/s/${encodeURIComponent(parts[1])}${tail}`;
+    }
+    return "/";
+  } catch {
+    return null;
+  }
+}
+
+function openLink(url) {
+  const to = linkPath(url);
+  if (!to) return;
+  if (!server) pendingLink = to;
+  else goTo(to);
+}
+
+/**
+ * A Dock-launched app gets launchd's bare PATH, so `node`, `npx`, `claude`, `agy` and `codex`
+ * from nvm, Homebrew or ~/.local/bin are missing, and so are API key variables (ANTHROPIC_API_KEY,
+ * GEMINI_API_KEY, ...) exported in ~/.zshrc or ~/.zprofile. Ask the user's login shell for both
+ * at once: an interactive login shell (nvm, oh-my-zsh, ...) is the slowest part of the launch,
+ * so it starts once, as this file loads, beside Electron's own start-up.
+ * Key values already in this process's environment win.
+ */
+async function loginShellEnv(names) {
+  const shellBin = process.env.SHELL || "/bin/zsh";
+  const marker = "__CONSILIUM_ENV__";
+  const script = ["PATH", ...names].map((n) => `printf '${marker}${n}=%s${marker}' "$${n}"`).join("; ");
+  const out = await new Promise((resolve) => {
+    execFile(shellBin, ["-ilc", script], { timeout: 8000, env: { ...process.env, TERM: "dumb" } }, (err, stdout) => resolve(err ? "" : String(stdout)));
+  });
+  /** @type {Record<string, string>} */
+  const vars = {};
+  for (const m of String(out).matchAll(new RegExp(`${marker}([A-Z_]+)=(.*?)${marker}`, "gs"))) if (m[2]) vars[m[1]] = m[2];
+  const home = os.homedir();
+  const extra = [path.join(home, ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+  const PATH = [...new Set([...(vars.PATH ?? "").split(":"), ...(process.env.PATH ?? "").split(":"), ...extra].filter(Boolean))].join(":");
+  /** @type {Record<string, string>} */
+  const keys = {};
+  for (const n of names) {
+    const v = process.env[n] || vars[n];
+    if (v) keys[n] = v;
+  }
+  return { PATH, keys };
+}
+
+const load = (rel) => import(pathToFileURL(path.join(root, rel)).href);
+
+// Started now and awaited in whenReady, so the login shell, the server's modules and
+// Electron's own start-up run side by side instead of one after another.
+const connectionsModule = load("dist/agents/connections.js");
+const shellEnv = connectionsModule.then(({ KEY_ENV }) => loginShellEnv(Object.values(KEY_ENV).flat()));
+const serverModules = Promise.all([load("dist/server/server.js"), load("dist/agents/factory.js"), load("dist/setup/setup.js")]);
+// Errors surface where they are awaited; this only keeps Node from reporting them early.
+shellEnv.catch(() => {});
+serverModules.catch(() => {});
+
+/** Env first, then the folder chosen in onboarding, then ~/Documents/Consilium. */
+async function initialSessionsDir() {
+  const [, , { readSettings }] = await serverModules;
+  const dir = process.env.CONSILIUM_SESSIONS || (await readSettings()).sessionsDir || path.join(app.getPath("documents"), "Consilium");
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+/**
+ * API keys are sealed with Electron safeStorage: on macOS the encryption key lives in the
+ * Keychain, so connections.json holds only ciphertext that no other app or user can open.
+ *
+ * The Keychain is touched only when a key is saved or a saved key is used, never at start:
+ * any safeStorage call, isEncryptionAvailable() included, reads the "Consilium Safe Storage"
+ * item, and macOS asks for the login password again after every ad-hoc-signed rebuild. People
+ * on subscriptions alone should never see that prompt.
+ */
+async function useKeychainForApiKeys() {
+  const { connections } = await connectionsModule;
+  connections.setEnv((await shellEnv).keys);
+  if (process.platform !== "darwin" && !safeStorage.isEncryptionAvailable()) return;
+  const ready = () => {
+    if (!safeStorage.isEncryptionAvailable()) throw new Error(tr("Keychain is unavailable: the key could not be encrypted or read"));
+  };
+  connections.setCodec({
+    name: "keychain",
+    encrypt: (plain) => {
+      ready();
+      return safeStorage.encryptString(plain).toString("base64");
+    },
+    decrypt: (sealed) => {
+      ready();
+      return safeStorage.decryptString(Buffer.from(sealed, "base64"));
+    },
+  });
+}
+
+async function startServer() {
+  await useKeychainForApiKeys();
+  const [{ createConsiliumServer, defaultWebDir }, { createAgent }] = await serverModules;
+  const token = randomBytes(24).toString("base64url");
+  // Outside agents (`consilium mcp`) get their own token: it opens only /api/agent/*.
+  const agentToken = randomBytes(24).toString("base64url");
+  const { server: http, sessions } = createConsiliumServer({
+    agentToken,
+    onAgentStart: notifyAgentStart,
+    onAgentChange: () => win?.webContents.send("consilium:sessions-changed"),
+    sessionsDir: await initialSessionsDir(),
+    createAgent,
+    webDir: defaultWebDir(),
+    token,
+    sessionsDirChangeable: !process.env.CONSILIUM_SESSIONS,
+    liveLimits: true,
+    // A session deleted from the sidebar goes to the Trash, so it can be put back from Finder.
+    trash: (dir) => shell.trashItem(dir),
+    devTools: IS_DEV_BUILD,
+  });
+  await new Promise((resolve, reject) => {
+    http.once("error", reject);
+    http.listen(0, "127.0.0.1", resolve);
+  });
+  const origin = `http://127.0.0.1:${http.address().port}`;
+  writeAgentApi({ origin, token: agentToken, pid: process.pid, kind: "app" });
+  const running = async () => (await sessions.list()).filter((x) => ["preparing", "review", "running"].includes(x.status)).length;
+  sessions.onFinished(notifyFinished);
+  sessions.onContextReady(notifyContextReady);
+  return { url: `${origin}/?token=${token}`, origin, close: () => http.close(), running, sessionsDir: () => sessions.sessionsDir };
+}
+
+function createWindow(pathname = "/") {
+  win = new BrowserWindow({
+    width: 1380,
+    height: 900,
+    minWidth: 900,
+    minHeight: 600,
+    show: false,
+    title: APP_NAME,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? BACKGROUND.dark : BACKGROUND.light,
+    titleBarStyle: "hiddenInset",
+    trafficLightPosition: { x: 14, y: 13 },
+    webPreferences: {
+      preload: path.join(here, "preload.cjs"),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      spellcheck: true,
+    },
+  });
+  win.once("ready-to-show", () => win?.show());
+  win.on("closed", () => (win = null));
+  // Closing the window quits the app (no lingering Dock icon). While a consilium runs, ask:
+  // quit (agents stop), keep working in the background (a notification brings the report), or stay.
+  win.on("close", (e) => {
+    if (quitting || keepInBackground || !server) return;
+    e.preventDefault();
+    const w = win;
+    void server.running().then((n) => {
+      if (n === 0) {
+        quitting = true;
+        server?.close();
+        app.quit();
+        return;
+      }
+      const answer = dialog.showMessageBoxSync(w ?? undefined, {
+        type: "warning",
+        buttons: [tr("Quit"), tr("Keep working in the background"), tr("Cancel")],
+        defaultId: 1,
+        cancelId: 2,
+        message: n === 1 ? tr("A consilium is still running") : tr("Consiliums running: {n}", { n }),
+        detail: tr("If you quit, the agents stop and there will be no report. In the background the consilium finishes, and you get a notification with the report."),
+      });
+      if (answer === 0) {
+        quitting = true;
+        server?.close();
+        app.quit();
+      } else if (answer === 1) {
+        keepInBackground = true;
+        w?.close();
+        keepInBackground = false;
+      }
+    });
+  });
+
+  keepInApp(win.webContents);
+  void win.loadURL(server.url);
+  // The token address always lands on "/"; then the page moves itself to the asked one.
+  if (pathname !== "/") win.webContents.once("did-finish-load", () => win?.webContents.send("consilium:navigate", pathname));
+}
+
+/** A window only ever shows our own server; any other link opens in the default browser. */
+function keepInApp(contents) {
+  contents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url) && !url.startsWith(server.origin)) void shell.openExternal(url);
+    return { action: "deny" };
+  });
+  contents.on("will-navigate", (e, url) => {
+    if (!url.startsWith(server.origin)) {
+      e.preventDefault();
+      if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+    }
+  });
+}
+
+/** Open dossier windows by "<session>/<file>", so a second click brings the window forward. */
+const dossierWindows = new Map();
+
+/**
+ * A Deep Research dossier in its own window. It loads the dossier's address directly: the token
+ * cookie the main window got is shared, and the page renders only the dossier there.
+ */
+function openDossierWindow(id, name) {
+  const key = `${id}/${name}`;
+  const open = dossierWindows.get(key);
+  if (open && !open.isDestroyed()) {
+    if (open.isMinimized()) open.restore();
+    open.focus();
+    return;
+  }
+  const w = new BrowserWindow({
+    width: 1180,
+    height: 860,
+    minWidth: 640,
+    minHeight: 480,
+    show: false,
+    title: APP_NAME,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? BACKGROUND.dark : BACKGROUND.light,
+    titleBarStyle: "hiddenInset",
+    trafficLightPosition: { x: 14, y: 13 },
+    webPreferences: {
+      preload: path.join(here, "preload.cjs"),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      spellcheck: false,
+    },
+  });
+  dossierWindows.set(key, w);
+  w.once("ready-to-show", () => w.show());
+  w.on("closed", () => dossierWindows.get(key) === w && dossierWindows.delete(key));
+  keepInApp(w.webContents);
+  void w.loadURL(`${server.origin}/s/${encodeURIComponent(id)}/research/${encodeURIComponent(name)}`);
+}
+
+/** Shows the window on `pathname`, moving inside the page (no reload) when it is already open. */
+function goTo(pathname) {
+  if (!win) createWindow(pathname);
+  else {
+    win.webContents.send("consilium:navigate", pathname);
+    if (win.isMinimized()) win.restore();
+    win.show();
+  }
+  win?.focus();
+  app.focus({ steal: true });
+}
+
+/** Where `consilium mcp` finds this app: ~/.config/consilium/agent-api.json (agent-api-dev.json for the dev build), this user only. */
+const AGENT_API_FILE = process.env.CONSILIUM_AGENT_API ?? path.join(CONFIG_DIR, "agent-api.json");
+
+function writeAgentApi(info) {
+  mkdirSync(path.dirname(AGENT_API_FILE), { recursive: true });
+  const tmp = `${AGENT_API_FILE}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(info) + "\n", { mode: 0o600 });
+  chmodSync(tmp, 0o600);
+  renameSync(tmp, AGENT_API_FILE);
+}
+
+function removeAgentApi() {
+  try {
+    if (JSON.parse(readFileSync(AGENT_API_FILE, "utf8")).pid === process.pid) rmSync(AGENT_API_FILE, { force: true });
+  } catch {
+    // Already gone, or another Consilium's.
+  }
+}
+
+// Keep a reference: a garbage-collected Notification loses its click handler.
+const shownNotifications = new Set();
+
+/** A system notification when a consilium ends; clicking it opens that session's report. */
+function notifyFinished(summary) {
+  if (!Notification.isSupported()) return;
+  const ok = summary.status === "done";
+  const question = summary.question.length > 140 ? `${summary.question.slice(0, 139)}…` : summary.question;
+  const n = new Notification({
+    title: ok ? tr("Consilium finished") : tr("Consilium stopped without a summary"),
+    subtitle: summary.panelName,
+    body: ok ? `${question}\n${tr("Click to open the report.")}` : question,
+  });
+  shownNotifications.add(n);
+  const forget = () => shownNotifications.delete(n);
+  n.on("click", () => {
+    forget();
+    goTo(`/s/${encodeURIComponent(summary.id)}/report`);
+  });
+  n.on("close", forget);
+  n.show();
+}
+
+/** An outside agent started a consilium: say so, and let a click open the chat. */
+function notifyAgentStart({ id, question, requestedBy }) {
+  win?.webContents.send("consilium:sessions-changed");
+  if (!Notification.isSupported()) return;
+  const q = question.length > 140 ? `${question.slice(0, 139)}…` : question;
+  const n = new Notification({ title: tr("{who} started a consilium", { who: requestedBy === "agent" ? tr("agent") : requestedBy }), body: q });
+  shownNotifications.add(n);
+  const forget = () => shownNotifications.delete(n);
+  n.on("click", () => {
+    forget();
+    goTo(`/s/${encodeURIComponent(id)}`);
+  });
+  n.on("close", forget);
+  n.show();
+}
+
+/**
+ * The librarians are done and the context waits for approval. If the person is looking at that
+ * chat, the review is already in front of them; otherwise a notification takes them there.
+ */
+function notifyContextReady(summary, spaceNames) {
+  if (!Notification.isSupported()) return;
+  const chat = `/s/${encodeURIComponent(summary.id)}`;
+  if (win && win.isFocused() && !win.isMinimized()) {
+    try {
+      if (new URL(win.webContents.getURL()).pathname.replace(/\/(report|map)$/, "") === chat) return;
+    } catch {
+      // Unknown address: notify.
+    }
+  }
+  const question = summary.question.length > 140 ? `${summary.question.slice(0, 139)}…` : summary.question;
+  const names = spaceNames.join(", ");
+  const n = new Notification({
+    title: spaceNames.length > 1 ? tr("Context of projects {names} is ready", { names }) : tr("Context of project {names} is ready", { names }),
+    body: `${question}\n${tr("Check the files, and the consilium will start.")}`,
+  });
+  shownNotifications.add(n);
+  const forget = () => shownNotifications.delete(n);
+  n.on("click", () => {
+    forget();
+    goTo(chat);
+  });
+  n.on("close", forget);
+  n.show();
+}
+
+function buildMenu() {
+  const isMac = process.platform === "darwin";
+  /** @type {Electron.MenuItemConstructorOptions[]} */
+  const template = [
+    ...(isMac ? [{ role: "appMenu" }] : []),
+    {
+      label: tr("File"),
+      submenu: [
+        { label: tr("New question"), accelerator: "CmdOrCtrl+N", click: () => goTo("/") },
+        { type: "separator" },
+        { label: tr("Show the sessions folder in Finder"), click: () => server && void shell.openPath(server.sessionsDir()) },
+        { label: tr("Agent settings…"), click: () => goTo("/welcome") },
+        { type: "separator" },
+        isMac ? { role: "close" } : { role: "quit" },
+      ],
+    },
+    { role: "editMenu" },
+    {
+      label: tr("View"),
+      submenu: [{ role: "reload" }, { role: "toggleDevTools" }, { type: "separator" }, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }],
+    },
+    { role: "windowMenu" },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+ipcMain.on("consilium:lang", (event, lang) => {
+  if (!server || !event.senderFrame?.url.startsWith(server.origin) || (lang !== "uk" && lang !== "en") || lang === uiLang) return;
+  uiLang = lang;
+  try {
+    writeFileSync(LANG_FILE(), lang);
+  } catch {
+    // Not saved: the page reports it again on the next start.
+  }
+  buildMenu();
+});
+
+ipcMain.handle("consilium:pick", async (event, opts) => {
+  if (!server || !event.senderFrame?.url.startsWith(server.origin)) return [];
+  const properties = ["multiSelections"];
+  if (opts?.files !== false) properties.push("openFile");
+  if (opts?.folders) properties.push("openDirectory");
+  const parent = BrowserWindow.fromWebContents(event.sender);
+  const result = parent ? await dialog.showOpenDialog(parent, { properties }) : await dialog.showOpenDialog({ properties });
+  return result.canceled ? [] : result.filePaths;
+});
+
+// "Export PDF" in the report pane: ask where to save, then print the page with its print stylesheet,
+// which leaves only the report, on light A4 pages, with the title and page numbers in the footer.
+const PDF_FOOTER = `<div style="width:100%;margin:0 0.6in;display:flex;justify-content:space-between;gap:16px;font-family:-apple-system,system-ui,sans-serif;font-size:8px;color:#55677d"><span class="title" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span><span style="white-space:nowrap"><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>`;
+
+ipcMain.handle("consilium:pdf", async (event, name) => {
+  if (!server || !event.senderFrame?.url.startsWith(server.origin)) return null;
+  const base =
+    String(typeof name === "string" ? name : "")
+      // eslint-disable-next-line no-control-regex -- control characters are not allowed in file names
+      .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 80)
+      .trim() || tr("Consilium report");
+  const parent = BrowserWindow.fromWebContents(event.sender);
+  const options = { defaultPath: path.join(app.getPath("downloads"), `${base}.pdf`), filters: [{ name: "PDF", extensions: ["pdf"] }] };
+  const { canceled, filePath } = parent ? await dialog.showSaveDialog(parent, options) : await dialog.showSaveDialog(options);
+  if (canceled || !filePath) return null;
+  // The page margins are painted with the window's own background, which is dark in the dark theme.
+  const ground = parent?.getBackgroundColor();
+  parent?.setBackgroundColor("#ffffff");
+  const data = await event.sender
+    .printToPDF({
+      pageSize: "A4",
+      printBackground: true,
+      margins: { top: 0.6, bottom: 0.75, left: 0.6, right: 0.6 },
+      displayHeaderFooter: true,
+      headerTemplate: "<span></span>",
+      footerTemplate: PDF_FOOTER,
+      generateTaggedPDF: true,
+      generateDocumentOutline: true,
+    })
+    .finally(() => ground && parent?.setBackgroundColor(ground));
+  await writeFile(filePath, data);
+  shell.showItemInFolder(filePath);
+  return filePath;
+});
+
+const SESSION_ID = /^[\p{L}\p{N}_.-]+$/u;
+const validSessionId = (id) => typeof id === "string" && SESSION_ID.test(id) && !id.startsWith(".");
+/** A dossier file as the session store names it: research/<seat>.md, nothing else. */
+const DOSSIER_NAME = /^[\p{L}\p{N}_-]+\.md$/u;
+
+// The sidebar's session menu: show the session's folder (transcript, report, materials) in Finder.
+// The dossier window passes its own file, research/<name>.md, to show that file instead.
+ipcMain.handle("consilium:reveal", async (event, id, file) => {
+  if (!server || !event.senderFrame?.url.startsWith(server.origin) || !validSessionId(id)) return false;
+  let target = path.join(server.sessionsDir(), id);
+  if (file !== undefined) {
+    const name = typeof file === "string" && file.startsWith("research/") ? file.slice("research/".length) : "";
+    if (!DOSSIER_NAME.test(name)) return false;
+    target = path.join(target, "research", name);
+  }
+  if (!existsSync(target)) return false;
+  shell.showItemInFolder(target);
+  return true;
+});
+
+// The report's Deep Research card: open one dossier in its own window.
+ipcMain.handle("consilium:dossier", async (event, id, name) => {
+  if (!server || !event.senderFrame?.url.startsWith(server.origin) || !validSessionId(id)) return false;
+  if (typeof name !== "string" || !DOSSIER_NAME.test(name)) return false;
+  if (!existsSync(path.join(server.sessionsDir(), id, "research", name))) return false;
+  openDossierWindow(id, name);
+  return true;
+});
+
+// The sidebar's space menu: show a space's project folder in Finder. Only folders of known spaces,
+// looked up by id, so the page cannot reveal an arbitrary path.
+ipcMain.handle("consilium:reveal-space", async (event, id) => {
+  if (!server || !event.senderFrame?.url.startsWith(server.origin) || typeof id !== "string") return false;
+  const { SpaceStore } = await load("dist/project/spaces.js");
+  const space = await new SpaceStore().get(id);
+  if (!space || !existsSync(space.path)) return false;
+  shell.showItemInFolder(space.path);
+  return true;
+});
+
+// Onboarding: open one of its install or sign-in commands in Terminal. Only those exact commands:
+// the page cannot make the app run anything else. A .command file needs no Automation permission.
+ipcMain.handle("consilium:terminal", async (event, command) => {
+  if (!server || !event.senderFrame?.url.startsWith(server.origin) || typeof command !== "string") return false;
+  const { SETUP_COMMANDS } = await load("dist/setup/setup.js");
+  const allowed = Object.values(SETUP_COMMANDS).flatMap((c) => [c.install, c.login]);
+  if (!allowed.includes(command)) return false;
+  const file = path.join(app.getPath("temp"), `consilium-${randomBytes(4).toString("hex")}.command`);
+  writeFileSync(file, `#!/bin/zsh -l\nclear\necho "Consilium: ${command.replace(/"/g, "")}"\n${command}\necho\necho "${tr("Done. Go back to Consilium and press “Check again”.")}"\n`);
+  chmodSync(file, 0o700);
+  return (await shell.openPath(file)) === "";
+});
+
+app.on("second-instance", (_e, argv) => {
+  // Windows and Linux pass a consilium:// link as an argument of the second launch.
+  const link = argv.find((a) => a.startsWith("consilium://"));
+  if (link) return openLink(link);
+  if (win) {
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  }
+});
+
+app.whenReady().then(async () => {
+  try {
+    process.env.PATH = (await shellEnv).PATH;
+    server = await startServer();
+  } catch (err) {
+    dialog.showErrorBox(tr("Consilium did not start"), err instanceof Error ? err.message : String(err));
+    app.quit();
+    return;
+  }
+  buildMenu();
+  const firstLink = pendingLink ?? linkPath(process.argv.find((a) => a.startsWith("consilium://")) ?? "");
+  pendingLink = null;
+  createWindow(firstLink ?? "/");
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+// Closing the last window quits, on macOS too, unless the person chose to keep a running consilium in the background.
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") app.quit();
+});
+// Quitting stops the agents of a running consilium: ask first.
+let quitting = false;
+let keepInBackground = false;
+app.on("will-quit", removeAgentApi);
+app.on("before-quit", (e) => {
+  if (quitting || !server) return;
+  e.preventDefault();
+  void server.running().then((n) => {
+    const answer =
+      n === 0
+        ? 0
+        : dialog.showMessageBoxSync({
+            type: "warning",
+            buttons: [tr("Quit"), tr("Cancel")],
+            defaultId: 1,
+            cancelId: 1,
+            message: n === 1 ? tr("A consilium is still running") : tr("Consiliums running: {n}", { n }),
+            detail: tr("If you quit now, the agents stop and there will be no report."),
+          });
+    if (answer !== 0) return;
+    quitting = true;
+    server?.close();
+    app.quit();
+  });
+});

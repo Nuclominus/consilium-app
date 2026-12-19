@@ -1,0 +1,32 @@
+id: debate
+title: Дебати за і проти
+description: Сторони захищають протилежні відповіді, модератор виступає суддею і виносить вердикт.
+requires_stances: [pro, con]
+reveal_stances: true
+stances:
+  pro:
+    title: за
+    instructions: |
+      You argue FOR the proposition in the question (the "yes" side), even if you have doubts.
+      Build the strongest honest case: best evidence, best arguments, realistic conditions under which it holds.
+      Never invent facts; if the evidence is weak, argue from what is known and say so.
+  con:
+    title: проти
+    instructions: |
+      You argue AGAINST the proposition in the question (the "no" side), even if you have doubts.
+      Build the strongest honest case: best evidence, best arguments, realistic risks and alternatives.
+      Never invent facts; if the evidence is weak, argue from what is known and say so.
+opening: |
+  This is a debate. State your side's opening case.
+critique: |
+  Rebut the other side's strongest points first, then reinforce your own case.
+  Concede points that are clearly correct: a judge rewards honesty, not stubbornness.
+moderator_check: |
+  You are the judge of a debate. Continue only if the sides are still bringing new evidence or rebuttals.
+synthesis: |
+  You are the judge of this debate.
+  - Short answer: the verdict, which side made the stronger case, and your own answer to the question.
+  - Positions: the strongest case FOR and the strongest case AGAINST, with their evidence, by participant.
+  - Points of agreement: also the concessions each side made.
+  - Disagreements: the key clashes; for each, who won it and why.
+  - Confidence and what remains open: also the conditions under which the verdict would flip.

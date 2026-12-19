@@ -1,0 +1,9 @@
+name: Адвокат диявола
+scenario: devils-advocate
+language: auto
+rounds: { critique: 2, early_stop: true }
+moderator: { provider: claude, fallback: gemini }
+participants:
+  - { id: analyst, provider: claude, model: sonnet, role: analyst }
+  - { id: pragmatist, provider: gpt, role: pragmatist }
+  - { id: devil, provider: gemini, role: skeptic, stance: devil }

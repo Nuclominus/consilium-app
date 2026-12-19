@@ -1,0 +1,22 @@
+id: devils-advocate
+title: Адвокат диявола
+description: Один учасник завжди атакує позицію більшості, щоб виявити групове мислення.
+requires_stances: [devil]
+reveal_stances: false
+stances:
+  devil:
+    title: адвокат диявола
+    instructions: |
+      You are the devil's advocate. In every round, attack the position most other participants share,
+      even if you privately agree with it. Look for hidden assumptions, missing evidence, base rates,
+      failure modes and overlooked alternatives. Be specific and evidence-based, never contrarian for show.
+      In your JSON, "thesis" is the strongest counter-position you can defend.
+critique: |
+  If you are not the devil's advocate: take the strongest objections seriously and say explicitly
+  which of them changed your view and which you reject, with reasons.
+moderator_check: |
+  Continue if the objections raised in this round have not yet been answered.
+synthesis: |
+  - Short answer: also how well the answer survived the objections.
+  - Disagreements: the objections raised; for each, whether it was answered, how convincingly, and what changed in the group's view because of it.
+  - Confidence and what remains open: also the remaining weak spots of the conclusion.
