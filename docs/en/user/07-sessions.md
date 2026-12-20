@@ -6,7 +6,7 @@
 
 <img src="img/sidebar.webp" width="250" alt="The sidebar: new question, search, recent chats and spaces">
 
-- **Spaces** with their chats: the three latest each, the rest under "Show all". Chats without a space are under "Recent".
+- **Spaces** with their chats: the three latest each, the rest under "Show all". Chats without a space are under "Recent". A space that has chats folds and unfolds with the arrow left of its name; a folded space shows how many chats it holds, and the chat you have open stays visible. The sidebar remembers which spaces are folded.
 - **Session search** by name.
 - **Subscription limits:** how much of the 5-hour and weekly limits of Claude, Gemini and GPT is used.
 - **Agent settings**, language and theme.

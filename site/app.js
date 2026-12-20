@@ -34,6 +34,8 @@ const EN = {
   'brand-home': 'Consilium, back to top',
   'lang-switch': 'Українська версія',
   'theme': 'Switch theme',
+  'lb-label': 'Enlarged screenshot',
+  'lb-close': 'Close',
   'top-soon': 'Soon',
   'hero-title': 'Let AI agents argue it out for\u00a0you',
   'hero-lead': 'Claude, Gemini and GPT research your question in different roles and critique each other. You get the summary.',
@@ -160,4 +162,60 @@ if ('IntersectionObserver' in window) {
     for (const e of entries) if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
   }, { rootMargin: '0px 0px -8% 0px' });
   els.forEach((el) => { el.classList.add('reveal'); io.observe(el); });
+}
+
+// Screenshot preview: a click (or Enter) on a shot opens it enlarged over the dimmed page,
+// growing out of the shot itself; a click anywhere, the close button or Esc closes it.
+{
+  const lb = document.getElementById('lightbox');
+  const big = lb.querySelector('img');
+  const still = matchMedia('(prefers-reduced-motion: reduce)');
+  let from = null;
+
+  // The transform that puts the enlarged image exactly over the small one.
+  const fromShot = (shot) => {
+    const a = shot.getBoundingClientRect();
+    const b = big.getBoundingClientRect();
+    const dx = a.left + a.width / 2 - (b.left + b.width / 2);
+    const dy = a.top + a.height / 2 - (b.top + b.height / 2);
+    return `translate(${dx}px, ${dy}px) scale(${a.width / b.width})`;
+  };
+
+  const open = async (shot) => {
+    from = shot;
+    big.src = shot.currentSrc || shot.src;
+    big.alt = shot.alt;
+    lb.hidden = false;
+    document.documentElement.style.overflow = 'hidden';
+    try { await big.decode(); } catch (e) { /* show it anyway */ }
+    if (!still.matches) {
+      big.style.transition = 'none';
+      big.style.transform = fromShot(shot);
+      big.getBoundingClientRect();
+      big.style.transition = '';
+    }
+    requestAnimationFrame(() => { lb.classList.add('open'); big.style.transform = ''; });
+    lb.querySelector('.lb-close').focus({ preventScroll: true });
+  };
+
+  const close = () => {
+    if (lb.hidden || !lb.classList.contains('open')) return;
+    lb.classList.remove('open');
+    if (!still.matches && from) big.style.transform = fromShot(from);
+    const done = () => {
+      lb.hidden = true;
+      big.style.transform = '';
+      document.documentElement.style.overflow = '';
+      if (from) from.focus({ preventScroll: true });
+    };
+    if (still.matches) done(); else setTimeout(done, 320);
+  };
+
+  document.querySelectorAll('.hero-shot img, .row-media img').forEach((shot) => {
+    shot.tabIndex = 0;
+    shot.addEventListener('click', () => open(shot));
+    shot.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(shot); } });
+  });
+  lb.addEventListener('click', close);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
 }

@@ -314,23 +314,26 @@ export function Sidebar({
     const open = g.items.find((x) => x.id === currentId);
     if (!all && open && !items.includes(open)) items = [...items, open];
     // A folded group still shows the chat that is open, so the highlight never disappears.
-    if (isFolded) items = open ? [open] : [];
+    const kept = isFolded && open ? open : null;
     const here = (g.space?.id ?? null) === (space?.id ?? null);
     const sp = g.space;
     const menuName = `space:${g.key}`;
     return (
       <div class="side-group" key={g.key || "recent"}>
         <div class={`group-head-row${here && spaces.length > 0 ? " here" : ""}`}>
-          {sp ? (
+          {sp && g.items.length > 0 ? (
             <button
               type="button"
-              class="side-icon fold"
+              class="side-icon group-fold"
               aria-expanded={!isFolded}
               aria-label={isFolded ? t("Expand {name}", { name: sp.name }) : t("Collapse {name}", { name: sp.name })}
               onClick={() => toggleFold(g.key)}
             >
-              <Icon name={isFolded ? "chevronRight" : "chevronDown"} size={14} stroke={2} />
+              <Icon name="chevronDown" size={14} stroke={2} />
             </button>
+          ) : sp ? (
+            // An empty space has nothing to fold: keep the slot so its badge lines up with the rest.
+            <span class="group-fold-slot" aria-hidden="true" />
           ) : null}
           <button
             type="button"
@@ -395,12 +398,29 @@ export function Sidebar({
           )}
         </div>
         {!sp && g.items.length === 0 && <div class="muted side-empty">{t("No sessions yet")}</div>}
-        {items.map(row)}
-        {!isFolded && g.items.length > SHOWN && (
-          <button type="button" class="show-all" aria-expanded={all} onClick={() => toggleAll(g.key)}>
-            {all ? t("Collapse") : t("Show all · {n}", { n: g.items.length })}
-          </button>
+        {sp ? (
+          // Folding animates height and opacity together; the list stays mounted while closed.
+          <div class="group-list" data-open={!isFolded} aria-hidden={isFolded} inert={isFolded}>
+            <div class="group-list-in">
+              {items.filter((x) => x !== kept).map(row)}
+              {g.items.length > SHOWN && (
+                <button type="button" class="show-all" aria-expanded={all} onClick={() => toggleAll(g.key)}>
+                  {all ? t("Collapse") : t("Show all · {n}", { n: g.items.length })}
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <>
+            {items.map(row)}
+            {g.items.length > SHOWN && (
+              <button type="button" class="show-all" aria-expanded={all} onClick={() => toggleAll(g.key)}>
+                {all ? t("Collapse") : t("Show all · {n}", { n: g.items.length })}
+              </button>
+            )}
+          </>
         )}
+        {kept && row(kept)}
       </div>
     );
   };

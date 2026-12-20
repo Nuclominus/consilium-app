@@ -5,9 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Консиліум — круглий стіл для Claude, Gemini і GPT</title>
   <meta name="description" content="Consilium збирає Claude, Gemini і GPT за одним столом: агенти відповідають незалежно, критикують позиції одне одного, а модератор пише підсумковий звіт. Працює локально, на ваших підписках.">
+  <!-- Link preview for messengers and social networks. Crawlers do not run JS, so the preview is always Ukrainian. -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Консиліум">
+  <meta property="og:locale" content="uk_UA">
+  <meta property="og:url" content="https://nuclominus.github.io/consilium-app/">
   <meta property="og:title" content="Консиліум — круглий стіл для Claude, Gemini і GPT">
-  <meta property="og:description" content="Рольовий консиліум ШІ-агентів на ваших підписках. Додаток для macOS.">
-  <meta property="og:image" content="img/uk/answer.webp">
+  <meta property="og:description" content="Агенти відповідають незалежно, критикують одне одного, а модератор пише звіт. Додаток для macOS на ваших підписках.">
+  <meta property="og:image" content="https://nuclominus.github.io/consilium-app/img/og/consilium-uk.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Консиліум: круглий стіл для Claude, Gemini і GPT">
+  <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#f3f6f9" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0b121c" media="(prefers-color-scheme: dark)">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -175,6 +185,12 @@
     <a href="https://github.com/Nuclominus/consilium-app">GitHub</a>
   </footer>
 
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Збільшений знімок" data-i18n-aria-label="lb-label" hidden>
+    <img alt="">
+    <button class="icon-btn lb-close" type="button" aria-label="Закрити" data-i18n-aria-label="lb-close">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
+  </div>
   <script src="app.js" defer></script>
 </body>
 </html>

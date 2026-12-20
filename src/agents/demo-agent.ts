@@ -3,6 +3,13 @@ import type { ConsiliumAgent } from "./agent.js";
 import type { AgentFactory } from "./factory.js";
 import type { ProviderId } from "./providers.js";
 
+/** Models a demo agent reports when the panel names none, like real agents do after `session/new`. */
+const DEMO_MODELS: Record<ProviderId, string> = {
+  claude: "claude-sonnet-5-5",
+  gemini: "gemini-4-neon",
+  gpt: "gpt-6.3-astra",
+};
+
 /**
  * Scripted agents for trying the web UI without spending subscription limits
  * (`consilium serve --demo`). Answers are clearly marked as demo text.
@@ -10,10 +17,15 @@ import type { ProviderId } from "./providers.js";
 class DemoAgent implements ConsiliumAgent {
   readonly transport = "demo" as const;
   private turn = 0;
+  readonly model: string;
   constructor(
     readonly name: string,
     private readonly delayMs: number,
-  ) {}
+    provider: ProviderId,
+    model?: string,
+  ) {
+    this.model = model && model !== "default" && model !== "auto" ? model : DEMO_MODELS[provider];
+  }
 
   async start(): Promise<void> {}
 
@@ -128,7 +140,7 @@ const REPORT = `## Коротка відповідь
 Середня впевненість 0,74. Не перевірено, як Go поводиться на піках понад 20k RPS.`;
 
 export function demoFactory(delayMs = 2500): AgentFactory {
-  return async (req) => new DemoAgent(req.name, delayMs);
+  return async (req) => new DemoAgent(req.name, delayMs, req.provider, req.model);
 }
 
 /** Model lists for `serve --demo`: no CLI is started. */
