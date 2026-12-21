@@ -26,6 +26,7 @@ export const REPORT_FORMAT_RULES = `Formatting rules (follow them exactly, the a
 - Use "### " and deeper only inside a section.
 - Keep the sections and their order; the first one is always the short answer.
 - In the section about the participants, write one paragraph per participant that starts with the role in bold, e.g. "**Analyst (A).** text".
+- In the last section, give the questions that remain open as one numbered list. Merge questions that several participants asked into one item, and end each item with the labels of the participants who raised it in square brackets, e.g. "1. Which problem does the migration solve? [A, C]". Questions only you raise get no brackets.
 - Do not wrap the report in a code block.`;
 
 const HEADING = /^(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$/;

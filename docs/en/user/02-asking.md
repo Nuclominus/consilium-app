@@ -17,6 +17,10 @@ The **+** button next to the box adds context:
 
 <img src="img/plus.webp" width="560" alt="The + menu: files, folder, link, previous session">
 
+Participants see images and PDFs right away, with the first message: Claude gets both pictures and PDFs, including their tables and diagrams, and other agents get pictures if they can accept them. Other files, and pictures over 5 MB or PDFs over 20 MB, the agents open themselves with their own tools, as before.
+
+> **Under the hood.** Files go over ACP as `image` blocks and embedded resources, only to agents that announce support in `promptCapabilities`. Up to 20 files and 24 MB per participant. The list of files sent is saved in `transcript.json` (the `attached` field).
+
 ## Participants and roles
 
 The button with the agents' circles opens the line-up. A consilium has 2 to 6 participants. For each seat choose:

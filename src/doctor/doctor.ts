@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { AcpAgent, type AgentEvent, type AgentTurnResult } from "../agents/acp-agent.js";
 import { globalInstructionFiles, sessionsFolderWarning } from "../agents/isolation.js";
-import { PROVIDERS, type ProviderId, type ProviderSpec } from "../agents/providers.js";
+import { outdated, PROVIDERS, type ProviderId, type ProviderSpec } from "../agents/providers.js";
 import { runProcess } from "../process/runner.js";
 
 export interface DoctorOptions {
@@ -77,6 +77,15 @@ async function checkProvider(
     return;
   }
   add({ name: `${spec.cli.command} installed`, status: "pass", detail: firstLine(version.stdout) });
+  if (spec.cli.min) {
+    const found = /\d+\.\d+(\.\d+)?/.exec(version.stdout || version.stderr)?.[0];
+    const old = outdated(spec, found);
+    add(
+      old
+        ? { name: `${spec.cli.command} version`, status: "warn", detail: `${found} is older than ${old.version}: ${old.why}. Update ${spec.cli.command}.` }
+        : { name: `${spec.cli.command} version`, status: found ? "pass" : "skip", detail: found ? `${found} ≥ ${spec.cli.min.version}` : "could not read the version" },
+    );
+  }
 
   const launch = await spec.resolveAcp();
   add({ name: "ACP launcher", status: "pass", detail: [launch.command, ...launch.args].join(" ") });

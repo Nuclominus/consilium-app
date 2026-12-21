@@ -14,6 +14,7 @@ import { host } from "../host";
 import { SidebarResizer } from "./SidebarResize";
 import { locale, t } from "../i18n";
 import { SidebarSettings, type Limit } from "./SidebarSettings";
+import { UpdateCard } from "./UpdateCard";
 
 const PROVIDERS = ["claude", "gemini", "gpt"];
 
@@ -58,6 +59,7 @@ const STATUS_LABEL: Partial<Record<SessionSummary["status"], string>> = {
   running: "running",
   failed: "no summary",
   stopped: "stopped",
+  interrupted: "interrupted, can continue",
 };
 
 const statusLabel = (s: SessionSummary["status"]) => {
@@ -274,6 +276,7 @@ export function Sidebar({
           {space ? <SpaceBadge space={space} spaces={spaces} size={24} /> : <Icon name="folder" />}
         </button>
         <div class="rail-spacer" />
+        <UpdateCard rail />
         <SidebarSettings limits={limits} loading={!usage && loading.usage} rail onExpand={() => onCollapse(false)} />
       </nav>
     );
@@ -521,6 +524,7 @@ export function Sidebar({
         />
       )}
       <div class="side-foot">
+        <UpdateCard rail={false} />
         <SidebarSettings limits={limits} loading={!usage && loading.usage} rail={false} />
       </div>
       <SidebarResizer />

@@ -9,11 +9,13 @@ import { parseModeratorCheck, stripJsonBlock } from "../prompts/position.js";
 import { analyzePositions, type PositionAnalysis } from "../session/analysis.js";
 import { prepareContext, previewDraft, reviewedSelection, type ContextDraft, type DraftPreview } from "../project/context.js";
 import type { Space } from "../project/spaces.js";
-import { attachPacks, prepareSession, runSession, type PackRequest, type PreparedSession, type SessionRequest } from "../session/run.js";
+import { attachPacks, prepareSession, readCheckpoint, runSession, type PackRequest, type PreparedSession, type SessionRequest } from "../session/run.js";
 import { renderReport } from "../session/report.js";
-import { dossierParts, dossierSteps, saveSession, type SessionRecord } from "../session/store.js";
+import { dossierParts, researchOverview, saveSession, type ResearchOverview, type SessionRecord } from "../session/store.js";
 import { withoutChartTables } from "../report/chart.js";
+import { checkLinks, extractUrls, type LinksReport } from "../report/links.js";
 import { folderEntries, type ZipEntry } from "./zip.js";
+import { earliestRateLimits, expireWindows, latestRateLimits, limitsSpent, tokensUsed, type ProviderTokens, type LimitSpend, type ProviderRateLimits } from "./usage.js";
 
 /** One entry of a session's event log, as the web UI receives it. */
 export type StreamEvent =
@@ -45,7 +47,8 @@ export interface LoggedEvent {
 }
 
 /** preparing: librarians at work; review: waiting for the person to approve the context. */
-export type SessionStatus = "preparing" | "review" | "running" | "done" | "failed" | "stopped";
+/** interrupted: the app closed or the run failed mid-way; it can continue from its checkpoint. */
+export type SessionStatus = "preparing" | "review" | "running" | "done" | "failed" | "stopped" | "interrupted";
 
 const LIVE: SessionStatus[] = ["preparing", "review", "running"];
 export const isLive = (s: SessionStatus) => LIVE.includes(s);
@@ -96,7 +99,18 @@ export interface SessionDetail extends SessionSummary {
   regenerating?: boolean;
   /** Why the last report regeneration failed; the old report stays. */
   regenerateError?: string;
+  /** The last check of the links the participants cited, if the person ran one. */
+  links?: LinksReport;
+  /** The run did not finish and can continue from its last finished round. */
+  resumable?: boolean;
+  /** Subscription limits this consilium used, per provider (when they could be read). */
+  limitsSpent?: LimitSpend[];
+  /** Tokens each provider's agents reported over the session. */
+  tokensUsed?: ProviderTokens[];
 }
+
+/** A reading of the start older than this is not a fair baseline: use the first one in the session instead. */
+const STALE_LIMITS_MS = 15 * 60_000;
 
 /** A dossier as the report lists it: no text, only what its row shows. */
 export interface ResearchEntry {
@@ -114,7 +128,7 @@ export interface ResearchDossier extends ResearchEntry {
   /** The file without the header and footer the app wrote around the dossier. */
   markdown: string;
   sourceList: string[];
-  steps: string[];
+  research: ResearchOverview;
 }
 
 /** research/<seat>.md as store.ts names it: one plain file name, no folders. */
@@ -185,7 +199,16 @@ export class SessionManager {
   private readonly finishedListeners = new Set<(s: SessionSummary) => void>();
   private readonly contextListeners = new Set<(s: SessionSummary, spaces: string[]) => void>();
 
-  constructor(private readonly opts: { sessionsDir: string; createAgent: AgentFactory; ledger?: string | null; configDirs?: ConfigDirs }) {}
+  constructor(
+    private readonly opts: {
+      sessionsDir: string;
+      createAgent: AgentFactory;
+      ledger?: string | null;
+      configDirs?: ConfigDirs;
+      /** Current subscription limits of every provider that can tell; read at the start and the end of a run. */
+      limits?: () => Promise<ProviderRateLimits[]>;
+    },
+  ) {}
 
   get sessionsDir(): string {
     return this.opts.sessionsDir;
@@ -307,12 +330,15 @@ export class SessionManager {
     return () => this.contextListeners.delete(listener);
   }
 
-  private run(s: LiveSession, prepared: PreparedSession, override?: { createAgent: AgentFactory; ledger: string | null }): void {
+  private run(s: LiveSession, prepared: PreparedSession, override?: { createAgent: AgentFactory; ledger: string | null }, resume?: ConsiliumResult): void {
     s.status = "running";
+    // Demo runs (an override) use no subscription.
+    const before = !override && this.opts.limits ? this.opts.limits().then((l) => l.map((x) => expireWindows(x)), () => []) : null;
     void runSession(prepared, {
       createAgent: override?.createAgent ?? this.opts.createAgent,
       ledger: override ? override.ledger : this.opts.ledger,
       stop: s.stop,
+      ...(resume ? { resume } : {}),
       onProgress: (e) => s.push(e),
       askUser: async () => {
         const notes = s.notes.splice(0);
@@ -324,7 +350,8 @@ export class SessionManager {
         return [...s.moderatorNotes.splice(0), ...s.notes.splice(0)];
       },
     }).then(
-      ({ result }) => {
+      async ({ result }) => {
+        if (before) await this.saveLimits(s.id, result, await before).catch(() => {});
         s.status = statusOf(result);
         s.finishedAt = result.finishedAt;
         s.push({ type: "saved" });
@@ -425,6 +452,10 @@ export class SessionManager {
         .map(async (e) => {
           const rec = await this.readRecord(e.name);
           if (rec) out.set(e.name, summaryOf(e.name, rec, await this.hasFile(e.name, "report.md")));
+          else if (!this.live.has(e.name)) {
+            const c = await readCheckpoint(path.join(this.opts.sessionsDir, e.name));
+            if (c) out.set(e.name, interruptedSummary(e.name, c.prepared, c.result));
+          }
         }),
     );
     for (const s of this.live.values()) if (isLive(s.status) || !out.has(s.id)) out.set(s.id, s.summary());
@@ -448,8 +479,21 @@ export class SessionManager {
     }
     const rec = await this.readRecord(id);
     if (!rec) {
-      if (!s) return null;
-      return { ...s.summary(), panel: s.panel, materials: s.materials, events: [...s.events], report: s.report, reportMd: false, dropped: [], analysis: analysisOf(s.events) };
+      const c = await readCheckpoint(path.join(this.opts.sessionsDir, id));
+      if (s) return { ...s.summary(), panel: s.panel, materials: s.materials, events: [...s.events], report: s.report, reportMd: false, dropped: [], analysis: analysisOf(s.events), ...(c ? { resumable: true } : {}) };
+      if (!c) return null;
+      const events = eventsFromResult(c.result).filter((e) => e.event.type !== "done");
+      return {
+        ...interruptedSummary(id, c.prepared, c.result),
+        panel: c.prepared.panel,
+        materials: c.prepared.materials.map((m) => ({ name: m.path, source: m.source })),
+        events,
+        analysis: analysisOf(events),
+        report: null,
+        reportMd: false,
+        dropped: c.result.dropped,
+        resumable: true,
+      };
     }
     const reportMd = await this.hasFile(id, "report.md");
     const events = eventsFromResult(rec.result);
@@ -463,6 +507,12 @@ export class SessionManager {
       reportMd,
       dropped: rec.result.dropped,
       research: await this.researchEntries(id, rec),
+      ...(await this.readLinks(id).then((l) => (l ? { links: l } : {}))),
+      ...(await this.readLimits(id).then((l) => (l ? { limitsSpent: l } : {}))),
+      ...(() => {
+        const used = tokensUsed(rec.result);
+        return used.length ? { tokensUsed: used } : {};
+      })(),
       ...(this.regenerating.has(id) ? { regenerating: true } : {}),
       ...(this.regenerateErrors.has(id) ? { regenerateError: this.regenerateErrors.get(id) } : {}),
     };
@@ -473,6 +523,48 @@ export class SessionManager {
    * background; the session's detail says `regenerating` until it is done. The old report.md
    * is kept as report.previous-<time>.md, and a failure leaves the old report in place.
    */
+  /**
+   * Opens every link the participants cited in a saved session and records which ones open.
+   * Runs only when the person asks: it makes requests from this machine.
+   */
+  async checkLinks(id: string, opts: { fetch?: typeof fetch } = {}): Promise<LinksReport | null> {
+    if (!this.validId(id)) return null;
+    const rec = await this.readRecord(id);
+    if (!rec) return null;
+    const sources = [
+      ...rec.result.rounds.flatMap((r) => Object.values(r.positions).flatMap((p) => p.position?.sources ?? [])),
+      ...rec.result.turns.flatMap((t) => t.position?.sources ?? []),
+      ...(rec.result.dossiers ?? []).flatMap((d) => d.sources),
+    ];
+    const report = await checkLinks(extractUrls(sources), opts);
+    await writeFile(path.join(this.opts.sessionsDir, id, "links.json"), JSON.stringify(report, null, 2));
+    return report;
+  }
+
+  private async readLinks(id: string): Promise<LinksReport | undefined> {
+    try {
+      return JSON.parse(await readFile(path.join(this.opts.sessionsDir, id, "links.json"), "utf8")) as LinksReport;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Continues an interrupted run from its checkpoint in a new live session. */
+  async resume(id: string, override?: { createAgent: AgentFactory; ledger: string | null }): Promise<"started" | "busy" | "missing"> {
+    if (!this.validId(id)) return "missing";
+    if (this.isRunning(id) || this.regenerating.has(id)) return "busy";
+    if (await this.readRecord(id)) return "missing";
+    const c = await readCheckpoint(path.join(this.opts.sessionsDir, id));
+    if (!c) return "missing";
+    const p = c.prepared;
+    const s = new LiveSession(id, p.question, p.panel, p.scenario?.id, p.materials.map((m) => ({ name: m.path, source: m.source })), c.result.startedAt, p.space, p.requestedBy);
+    // The chat shows what was done before the interruption, then the run goes on.
+    for (const e of eventsFromResult(c.result)) if (e.event.type !== "done") s.push(e.event);
+    this.live.set(id, s);
+    this.run(s, p, override, c.result);
+    return "started";
+  }
+
   async regenerateReport(id: string, override?: { createAgent: AgentFactory }): Promise<"started" | "busy" | "missing"> {
     if (!this.validId(id)) return "missing";
     if (this.isRunning(id) || this.regenerating.has(id)) return "busy";
@@ -543,7 +635,7 @@ export class SessionManager {
       question: rec.question,
       markdown: withoutChartTables(text.trim()),
       sourceList: d.sources,
-      steps: dossierSteps(rec, d.seat),
+      research: researchOverview(rec, d.seat),
     };
   }
 
@@ -615,6 +707,42 @@ export class SessionManager {
     return recs.filter((r): r is SessionRecord => !!r).map((r) => r.result);
   }
 
+  /** Writes limits.json: what the session used of each provider's subscription windows. */
+  private async saveLimits(id: string, result: ConsiliumResult, before: ProviderRateLimits[]): Promise<void> {
+    // Reading the limits starts the agents' CLIs; do not hold the finished session back for long.
+    const read = await Promise.race([this.opts.limits!(), new Promise<null>((r) => setTimeout(() => r(null), 8_000).unref?.())]);
+    if (!read) return;
+    const started = Date.parse(result.startedAt);
+    // A reading taken before the session started (Claude's limits come from an older consilium
+    // until this one is saved) is not the end state: use what the agents reported in this session.
+    const inSessionLast = latestRateLimits([result]);
+    const after = [...new Set([...read, ...inSessionLast].map((l) => l.provider))].flatMap((provider) => {
+      const current = read.find((l) => l.provider === provider);
+      if (current && Date.parse(current.at) >= started) return [current];
+      const last = inSessionLast.find((l) => l.provider === provider);
+      return last ? [last] : [];
+    });
+    const inSession = earliestRateLimits(result);
+    const baseline = [...new Set([...before, ...inSession].map((l) => l.provider))].flatMap((provider) => {
+      const read = before.find((l) => l.provider === provider);
+      const fresh = read && started - Date.parse(read.at) <= STALE_LIMITS_MS ? read : undefined;
+      const fallback = inSession.find((l) => l.provider === provider);
+      return fresh ? [fresh] : fallback ? [fallback] : [];
+    });
+    const providers = [...result.seats.map((x) => x.provider as string), result.moderator.provider];
+    const spent = limitsSpent(baseline, after, providers, result.startedAt);
+    await writeFile(path.join(this.opts.sessionsDir, id, "limits.json"), JSON.stringify({ before: baseline, after, spent }, null, 2));
+  }
+
+  private async readLimits(id: string): Promise<LimitSpend[] | undefined> {
+    try {
+      const data = JSON.parse(await readFile(path.join(this.opts.sessionsDir, id, "limits.json"), "utf8")) as { spent?: LimitSpend[] };
+      return data.spent?.length ? data.spent : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   private async readRecord(id: string): Promise<SessionRecord | null> {
     try {
       return JSON.parse(await readFile(path.join(this.opts.sessionsDir, id, "transcript.json"), "utf8")) as SessionRecord;
@@ -650,6 +778,23 @@ function summaryOf(id: string, rec: SessionRecord, hasReportFile: boolean): Sess
     ...(rec.requestedBy ? { requestedBy: rec.requestedBy } : {}),
     ...(rec.pinned ? { pinned: true } : {}),
     ...(researched(rec.panel) ? { deepResearch: true } : {}),
+  };
+}
+
+function interruptedSummary(id: string, p: PreparedSession, r: ConsiliumResult): SessionSummary {
+  return {
+    id,
+    question: p.question,
+    ...(r.title ? { title: r.title } : {}),
+    panelName: p.panel.name,
+    scenario: p.scenario?.id ?? p.panel.scenario,
+    status: "interrupted",
+    startedAt: r.startedAt,
+    finishedAt: r.finishedAt,
+    hasReport: false,
+    ...(p.space ? { space: p.space } : {}),
+    ...(p.requestedBy ? { requestedBy: p.requestedBy } : {}),
+    ...(researched(p.panel) ? { deepResearch: true } : {}),
   };
 }
 

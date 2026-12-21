@@ -19,14 +19,14 @@ The agents run on your subscriptions (or on an API key), and everything happens 
 
 | Section | What it covers |
 |---|---|
-| [1. Getting started](01-getting-started.md) | Installing, first launch, connecting agents, language and theme |
+| [1. Getting started](01-getting-started.md) | Installing, updates, first launch, connecting agents, language and theme |
 | [2. Asking a question](02-asking.md) | The question box, participants and roles, scenarios, depth, rounds, files and links |
 | [3. Spaces and the librarian](03-spaces.md) | Working with a project folder, mentions with @, picking the context |
 | [4. A consilium in progress](04-consilium.md) | What you see live, notes between rounds, stopping |
 | [5. Deep Research](05-deep-research.md) | Long research before round 1 and the participants' dossiers |
 | [6. Report, position map and export](06-report.md) | How to read the report, the position map, Markdown, PDF and .zip |
 | [7. Sessions and the sidebar](07-sessions.md) | History, search, pinning, moving, subscription limits |
-| [8. Calls from other agents](08-agents-mcp.md) | How Claude Code, Codex or Gemini CLI start a consilium themselves |
+| [8. Calls from other agents](08-agents-mcp.md) | How Claude Code, Codex or Antigravity CLI start a consilium themselves |
 | [9. Privacy and security](09-privacy.md) | What agents can and cannot do, where your data lives |
 
 The screenshots in these sections were taken in demo mode, so the answer texts in them are placeholders.

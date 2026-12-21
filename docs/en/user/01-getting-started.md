@@ -6,13 +6,25 @@
 
 Download the `.dmg` from the [releases page](https://github.com/Nuclominus/consilium-app/releases), open it and drag Consilium into Applications. The app runs on Macs with Apple Silicon.
 
+## Updates
+
+Consilium checks for new versions by itself: shortly after it starts, then every few hours. It downloads a new version in the background, and when it is ready a "Version X is ready" card appears at the bottom of the sidebar, above Settings. Press **Restart to update** and the app restarts on the new version. If you don't, the update installs on its own the next time you quit Consilium.
+
+![The ready-update card in the sidebar](img/update.webp)
+
+To check by hand, use **Consilium → Check for Updates…** in the menu. When the sidebar is collapsed, a green arrow button above the settings shows that an update is ready.
+
+If a consilium is running, Consilium asks first: restarting stops the agents, and there will be no report. You can pick "Later" and update once it finishes.
+
+> **Under the hood.** The app reads the latest release on the [releases page](https://github.com/Nuclominus/consilium-app/releases) and installs an update only if it is signed with the same Apple certificate as the installed version. Automatic updates work from the version that introduced them: from an older version, update once by hand with the `.dmg`. The "Consilium Dev" build never updates itself.
+
 ## First launch
 
 On first launch Consilium walks you through a short setup. You can open it again at any time: menu **File › Agent settings** or the "Agent settings" button in the sidebar.
 
 1. **Welcome.** A short note on how a consilium works.
 2. **Agent check.** Consilium looks for the agents' CLIs on your computer and checks that you are signed in. Two ready agents are enough to work.
-3. **Install.** For missing agents it shows the install command. Consilium installs nothing by itself: copy the command or press "Open in Terminal", then "Check again".
+3. **Install.** For missing agents it shows the install command. Consilium installs nothing by itself: copy the command or press "Open in Terminal", then "Check again". If an agent is installed but its version is too old for Consilium (currently Claude Code before 2.1.352 and Antigravity before 1.5.22), a yellow "update to …" mark appears next to the version, and its tooltip says what will not work. `consilium doctor` shows the same.
 4. **Connection.** For each agent choose **Subscription** or **API key**. The "Sign in" button opens the subscription sign-in in the CLI itself, so Consilium never sees your passwords.
 5. **Sessions folder.** Where consilia are stored (`~/Documents/Consilium` by default).
 6. **Agent permissions.** Agents only think, search the web and read the materials you give them.

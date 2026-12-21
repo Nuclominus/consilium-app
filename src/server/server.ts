@@ -266,7 +266,7 @@ class HttpError extends Error {
 }
 
 export function createConsiliumServer(opts: ServerOptions): { server: http.Server; sessions: SessionManager } {
-  const sessions = new SessionManager({ sessionsDir: opts.sessionsDir, createAgent: opts.createAgent, ledger: opts.ledger, configDirs: opts.configDirs });
+  const sessions = new SessionManager({ sessionsDir: opts.sessionsDir, createAgent: opts.createAgent, ledger: opts.ledger, configDirs: opts.configDirs, limits: () => currentLimits(true) });
   const store = opts.connections ?? defaultConnections;
   const webDir = opts.webDir ?? defaultWebDir();
   const ledger = opts.ledger === undefined ? LEDGER : opts.ledger;
@@ -283,6 +283,18 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
   const agyLimits = () => {
     if (!agyCache || Date.now() - agyCache.at > 60_000) agyCache = { at: Date.now(), value: readAgyLimits() };
     return agyCache.value;
+  };
+
+  /**
+   * The newest limits of every provider: Claude from its latest session, Gemini and GPT asked
+   * directly. `fresh` skips the one-minute cache (a session's start and end).
+   */
+  const currentLimits = async (fresh = false): Promise<ProviderRateLimits[]> => {
+    if (fresh) codexCache = agyCache = null;
+    const rateLimits = latestRateLimits(await sessions.recentResults(5));
+    const live = opts.liveLimits ? (await Promise.all([codexLimits(), agyLimits()])).filter((l) => l !== null) : [];
+    for (const l of live) rateLimits.splice(0, rateLimits.length, ...rateLimits.filter((r) => r.provider !== l.provider), l);
+    return rateLimits;
   };
 
   const spaces = new SpaceStore(opts.spacesFile);
@@ -346,10 +358,8 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
     if (req.method === "GET" && parts.length === 2 && parts[1] === "usage") {
       const month = new Date().toISOString().slice(0, 7);
       const rows = ledger ? await summarizeLedger(ledger, month) : [];
-      const rateLimits = latestRateLimits(await sessions.recentResults(5));
       // Gemini (agy) and GPT (codex) are asked directly; Claude reports its limits during a session.
-      const live = opts.liveLimits ? (await Promise.all([codexLimits(), agyLimits()])).filter((l) => l !== null) : [];
-      for (const l of live) rateLimits.splice(0, rateLimits.length, ...rateLimits.filter((r) => r.provider !== l.provider), l);
+      const rateLimits = await currentLimits();
       return sendJson(res, 200, { month, providers: rows, rateLimits: rateLimits.map((l) => expireWindows(l)) });
     }
 
@@ -626,6 +636,21 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
       if (!body.success) throw new HttpError(400, z.prettifyError(body.error));
       if (!sessions.stop(id, body.data.mode)) throw new HttpError(409, "session is not running");
       return sendJson(res, 202, { stopping: body.data.mode });
+    }
+
+    // POST /api/sessions/:id/check-links: open every cited link once and record which ones work
+    if (parts.length === 4 && parts[3] === "check-links" && req.method === "POST") {
+      const r = await sessions.checkLinks(id);
+      if (!r) throw new HttpError(404, "no saved session with sources");
+      return sendJson(res, 200, r);
+    }
+
+    // POST /api/sessions/:id/resume: continue an interrupted consilium from its last finished round
+    if (parts.length === 4 && parts[3] === "resume" && req.method === "POST") {
+      const r = await sessions.resume(id);
+      if (r === "missing") throw new HttpError(404, "nothing to resume: the session finished or has no checkpoint");
+      if (r === "busy") throw new HttpError(409, "the session is already running");
+      return sendJson(res, 202, { resumed: true });
     }
 
     // POST /api/sessions/:id/regenerate-report: the moderator writes the report again (dev tools only)

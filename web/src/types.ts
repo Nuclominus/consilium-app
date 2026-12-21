@@ -34,6 +34,7 @@ export type ProgressEvent =
   | { type: "researched"; seat: string; ok: boolean; durationMs: number; text: string; summary: string; sources: string[]; error?: string }
   | { type: "model"; seat: string; model: string }
   | { type: "round_start"; round: number }
+  | { type: "resumed"; afterRound: number }
   | { type: "thinking"; seat: string; round: number }
   | { type: "tool"; seat: string; title: string; kind: string }
   | { type: "answered"; seat: string; round: number; thesis: string; confidence?: number; durationMs: number; text: string; position: Position | null }
@@ -63,7 +64,7 @@ export interface LoggedEvent {
 }
 
 /** preparing: librarians at work; review: the context waits for the person's approval. */
-export type SessionStatus = "preparing" | "review" | "running" | "done" | "failed" | "stopped";
+export type SessionStatus = "preparing" | "review" | "running" | "done" | "failed" | "stopped" | "interrupted";
 
 export const isLive = (s: SessionStatus) => s === "preparing" || s === "review" || s === "running";
 export type Depth = "fast" | "standard" | "deep";
@@ -121,8 +122,16 @@ export interface SessionDetail extends SessionSummary {
   research?: ResearchEntry[];
   /** The moderator is writing the report again (dev builds). */
   regenerating?: boolean;
+  /** The last check of the cited links, if the person ran one. */
+  links?: LinksReport;
+  /** The run did not finish and can continue from its last finished round. */
+  resumable?: boolean;
   /** Why the last report regeneration failed; the old report stays. */
   regenerateError?: string;
+  /** Subscription limits this consilium used, per provider, in percentage points. */
+  limitsSpent?: { provider: string; fiveHour?: { points: number; reset?: boolean }; sevenDay?: { points: number; reset?: boolean } }[];
+  /** Tokens each provider's agents reported over the session (input excludes the cache counters). */
+  tokensUsed?: { provider: string; input: number; output: number; cachedRead: number; cachedWrite: number; thought?: number }[];
 }
 
 /** A dossier as the report lists it (src/server/sessions.ts). */
@@ -140,7 +149,18 @@ export interface ResearchDossier extends ResearchEntry {
   question: string;
   markdown: string;
   sourceList: string[];
-  steps: string[];
+  /** The research in a few lines (src/session/store.ts researchOverview). */
+  research: {
+    helpers: { title: string; steps?: number; ms?: number; ok: boolean }[];
+    counts: { search: number; pages: number; files: number; other: number };
+    total: number;
+  };
+}
+
+/** What a check found at the cited links (src/report/links.ts). */
+export interface LinksReport {
+  checkedAt: string;
+  links: { url: string; state: "ok" | "broken" | "blocked" | "error" | "skipped"; code?: number; finalUrl?: string }[];
 }
 
 /** Computed by the server (src/session/analysis.ts). */
@@ -150,6 +170,8 @@ export interface PositionAnalysis {
   agreement: Record<string, Record<string, { agree: number; disagree: number }>>;
   theses: Record<string, { round: number; thesis: string; changes?: string }[]>;
   mostMoved?: { seat: string; delta: number };
+  /** Average confidence × share who kept their position, per critique round. Missing in older servers. */
+  consensus?: { round: number; score: number; avgConfidence: number; changed: number; refined?: number; total: number }[];
 }
 
 export interface MetaPanel {
@@ -195,6 +217,8 @@ export interface AgentStatus {
   plan: string;
   installed: boolean;
   version?: string;
+  /** The installed CLI is older than Consilium needs: the version to update to, and why. */
+  outdated?: { version: string; why: string };
   signedIn: boolean | null;
   ready: boolean;
   detail?: string;

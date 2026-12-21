@@ -8,6 +8,11 @@ export const PositionSchema = z.object({
   open_questions: z.array(z.string()).default([]),
   /** Critique rounds only: what changed since the previous position and why. */
   changes: z.string().optional(),
+  /**
+   * Critique rounds only: how far the position moved. "refined" keeps the conclusion and only
+   * adds detail or caveats; "changed" means the main conclusion or recommendation moved.
+   */
+  shift: z.preprocess((v) => (typeof v === "string" ? v.trim().toLowerCase() : v), z.enum(["none", "refined", "changed"])).optional().catch(undefined),
   /** Critique rounds only: points of agreement / disagreement with others. */
   agree_with: z.array(z.string()).default([]),
   disagree_with: z.array(z.string()).default([]),

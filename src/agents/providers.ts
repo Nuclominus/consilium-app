@@ -18,8 +18,11 @@ export interface HeadlessResult {
 export interface ProviderSpec {
   id: ProviderId;
   label: string;
-  /** Underlying CLI that holds the subscription login. */
-  cli: { command: string; versionArgs: string[] };
+  /**
+   * Underlying CLI that holds the subscription login. `min`: the oldest version Consilium is known
+   * to work well with, and why (shown to the user when theirs is older).
+   */
+  cli: { command: string; versionArgs: string[]; min?: { version: string; why: string } };
   /** Resolves how to start the ACP agent; `model` is for agents configured per process. */
   resolveAcp(model?: string): Promise<AcpLaunch>;
   /** `_meta` sent with `session/new`, used to lock the agent down. */
@@ -47,6 +50,8 @@ export interface ProviderSpec {
    * research subagents (`acpSessionMetaFor(model, { subagents: true })`).
    */
   researchSubagents?: boolean;
+  /** The ACP agent reads a PDF sent as an embedded resource blob as a document. */
+  acpPdfBlocks?: boolean;
 }
 
 /** Strip API keys so the CLIs use the subscription login, never pay-per-token billing. */
@@ -138,10 +143,16 @@ export const CLAUDE_RESEARCHER_AGENT = {
 export const claude: ProviderSpec = {
   id: "claude",
   label: "Claude",
-  cli: { command: "claude", versionArgs: ["--version"] },
+  cli: {
+    command: "claude",
+    versionArgs: ["--version"],
+    // 2.1.352 fixed `claude -p` returning only the last part of an answer (the headless transport).
+    min: { version: "2.1.352", why: "older versions can cut headless answers short" },
+  },
   acpSessionMeta: CLAUDE_SESSION_META,
   acpModelAtLaunch: true,
   researchSubagents: true,
+  acpPdfBlocks: true,
   acpSessionMetaFor(model, opts) {
     if (!model && !opts?.subagents) return CLAUDE_SESSION_META;
     const base = CLAUDE_SESSION_META.claudeCode.options;
@@ -170,7 +181,12 @@ export const claude: ProviderSpec = {
 export const gemini: ProviderSpec = {
   id: "gemini",
   label: "Gemini (Antigravity)",
-  cli: { command: "agy", versionArgs: ["--version"] },
+  cli: {
+    command: "agy",
+    versionArgs: ["--version"],
+    // 1.5.22 added `agy usage`, which Consilium reads for the Gemini limits.
+    min: { version: "1.5.22", why: "older versions cannot report the Gemini limits" },
+  },
   async resolveAcp() {
     return { command: "agy", args: ["acp"], env: NO_API_KEYS };
   },
@@ -320,4 +336,22 @@ function errorOf(run: RunResult, json: Record<string, unknown> | null): string |
   if (fromJson) return typeof fromJson === "string" ? fromJson : JSON.stringify(fromJson);
   if (!run.ok) return (run.stderr || run.stdout).trim().split("\n").slice(-3).join(" | ") || `exit ${run.exitCode}`;
   return undefined;
+}
+
+/** Compares dotted versions numerically ("2.1.352" vs "2.1.40"); missing parts count as 0. */
+export function compareVersions(a: string, b: string): number {
+  const pa = a.split(".").map((x) => Number.parseInt(x, 10) || 0);
+  const pb = b.split(".").map((x) => Number.parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return Math.sign(d);
+  }
+  return 0;
+}
+
+/** The minimum this CLI version falls short of, or null when it is new enough or cannot be told. */
+export function outdated(spec: ProviderSpec, version: string | undefined): { version: string; why: string } | null {
+  const min = spec.cli.min;
+  if (!min || !version || !/^\d+(\.\d+)*$/.test(version)) return null;
+  return compareVersions(version, min.version) < 0 ? min : null;
 }

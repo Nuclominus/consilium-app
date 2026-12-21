@@ -22,11 +22,16 @@ interface Props {
   before?: ComponentChildren;
   /** The consilium has not begun: it waits for the librarians or the person. */
   waiting?: boolean;
+  /** Continue an interrupted consilium; absent where it cannot. */
+  onResume?: () => void;
+  resuming?: boolean;
+  resumeError?: string | null;
 }
 
 export const roundTitle = (round: number) => (round === 0 ? t("Round 1 · independent positions") : t("Round {n} · critique", { n: round + 1 }));
 
-export function StreamView({ id, tab, detail, view, running, compact, stanceTitles, before, waiting }: Props) {
+export function StreamView({ id, tab, detail, view, running, compact, stanceTitles, before, waiting, onResume, resuming, resumeError }: Props) {
+  const lastRound = detail.analysis.rounds.at(-1) ?? -1;
   const seatIndex = new Map(view.seats.map((s, i) => [s.id, i]));
   const seatById = new Map(view.seats.map((s) => [s.id, s]));
   const scroller = useRef<HTMLDivElement>(null);
@@ -152,6 +157,12 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
                   {item.summarize ? t("You stopped the consilium. The moderator will summarize the answers that came in.") : t("You stopped the consilium.")}
                 </div>
               );
+            case "resumed":
+              return (
+                <div class="round-sep enter" key={item.seq}>
+                  {t("Continued after the interruption")}
+                </div>
+              );
             case "synthesis":
               return (
                 <div class="round-sep enter" key={item.seq}>
@@ -193,6 +204,24 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
             </span>
           </div>
         )}
+        {detail.resumable && !running && (
+          <div class="system-note resume-note enter">
+            <span>
+              {lastRound < 0
+                ? t("The consilium was interrupted before the first answers.")
+                : lastRound === 0
+                  ? t("The consilium was interrupted after the opening round.")
+                  : t("The consilium was interrupted after critique round {n}.", { n: lastRound })}{" "}
+              {t("It can continue from there: each participant picks up its own session, or gets its latest position back in a new one.")}
+            </span>
+            {onResume && (
+              <button type="button" class="btn primary small" onClick={onResume} disabled={resuming}>
+                {resuming ? t("Continuing…") : t("Continue")}
+              </button>
+            )}
+            {resumeError && <span class="error">{t("Could not continue: {error}", { error: resumeError })}</span>}
+          </div>
+        )}
         {view.failed && <div class="system-note bad enter">{t("The session ended with an error: {error}", { error: t(view.failed) })}</div>}
 
         {!running && report && (
@@ -229,7 +258,7 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
             </div>
           </div>
         )}
-        {!running && !waiting && !report && !view.failed && detail.status !== "running" && detail.status !== "stopped" && <div class="system-note bad enter">{t("The moderator did not write a summary. The participants' positions are kept above.")}</div>}
+        {!running && !waiting && !report && !view.failed && !detail.resumable && detail.status !== "running" && detail.status !== "stopped" && <div class="system-note bad enter">{t("The moderator did not write a summary. The participants' positions are kept above.")}</div>}
         {!running && !waiting && !report && !view.failed && detail.status === "stopped" && <div class="system-note enter">{t("The consilium was stopped without a summary. The answers that came in are kept above.")}</div>}
       </div>
     </div>

@@ -26,6 +26,22 @@ function panel(over: Partial<Panel> = {}): Panel {
 const base = { question: "Should we do X?", roles, materials: [], workdir: "/tmp/x", retryDelaysMs: [0, 0, 0] };
 
 describe("runConsilium", () => {
+  it("gives the moderator the consensus score when it decides whether to go on", async () => {
+    const f = fakeFactory();
+    await runConsilium({ ...base, panel: panel({ rounds: { critique: 2, early_stop: true } }), createAgent: f.factory });
+    const check = f.agents.get("moderator")!.prompts.find((p) => p.includes('"continue"'));
+    expect(check).toMatch(/Consensus score after this round: \d\.\d\d \(average confidence \d\.\d\d, \d of 3 participants changed their conclusion(, \d only refined it)?\)/);
+  });
+
+  it("gives every participant its role as standing instructions, not the moderator", async () => {
+    const f = fakeFactory();
+    await runConsilium({ ...base, panel: panel({ rounds: { critique: 1, early_stop: false } }), createAgent: f.factory });
+    const byName = new Map(f.requests.map((r) => [r.name, r.instructions]));
+    expect(byName.get("a")).toMatch(/Your role for the whole consilium: Аналітик\.\nAnalyse\./);
+    expect(byName.get("b")).toMatch(/Скептик/);
+    expect(byName.get("moderator")).toBeUndefined();
+  });
+
   it("runs round 0, N critique rounds and a synthesis", async () => {
     const f = fakeFactory();
     const events: ProgressEvent[] = [];
@@ -401,5 +417,18 @@ describe("runConsilium", () => {
       await runConsilium({ ...base, panel: p, createAgent: f.factory });
       expect(f.agents.get("a")!.timeouts).toEqual([1_500_000, 300_000]);
     });
+  });
+});
+
+describe("runConsilium attachments", () => {
+  it("passes PDFs and images only with each participant's first turn", async () => {
+    const f = fakeFactory();
+    const materials = [
+      { path: "materials/a.pdf", source: "a.pdf", kind: "file" as const, bytes: 10 },
+      { path: "materials/notes.md", source: "notes.md", kind: "file" as const, bytes: 10 },
+    ];
+    await runConsilium({ ...base, materials, panel: panel({ rounds: { critique: 1, early_stop: false } }), createAgent: f.factory });
+    for (const id of ["a", "b", "c"]) expect(f.agents.get(id)!.attachments).toEqual([["materials/a.pdf"], []]);
+    expect(f.agents.get("moderator")!.attachments.every((a) => a.length === 0)).toBe(true);
   });
 });

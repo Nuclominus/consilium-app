@@ -47,7 +47,7 @@ Mention a space with `@`, and the librarian builds the same context pack for eve
 <td width="33%" valign="top">
 
 **`05` Called by other agents (MCP)**<br>
-Claude Code, Codex or Gemini CLI call a consilium themselves, pass context and notes, and get the report back.
+Claude Code, Codex or Antigravity CLI call a consilium themselves, pass context and notes, and get the report back.
 
 </td>
 <td width="33%" valign="top">

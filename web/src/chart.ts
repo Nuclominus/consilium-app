@@ -8,13 +8,27 @@ import { locale, t } from "./i18n";
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-/** Series colours: the same name keeps its colour across every chart of one text. */
+/**
+ * Series colours, as a class suffix: the same name keeps its colour across every chart of one text,
+ * and a series named after a participant ("Analyst (A)") takes that participant's seat colour, so the
+ * chart matches the dots and trails elsewhere in the report.
+ */
 export class ChartColors {
-  private readonly names = new Map<string, number>();
-  of(name: string): number {
+  private readonly names = new Map<string, string>();
+  private next = 0;
+  private readonly seats: string[];
+  constructor(seats: string[] = []) {
+    // Without a stance in brackets, so "Analyst" still matches a seat titled "Analyst (for)".
+    this.seats = seats.map((s) => s.replace(/\s*\([^)]*\)\s*$/, "").trim().toLowerCase());
+  }
+  of(name: string): string {
     const key = name.trim().toLowerCase();
-    if (!this.names.has(key)) this.names.set(key, this.names.size % 6);
-    return this.names.get(key)! + 1;
+    if (!this.names.has(key)) {
+      // The longest matching name wins, so "Analyst" does not take "Business analyst"'s colour.
+      const seat = this.seats.reduce((best, s, i) => (s && key.includes(s) && (best < 0 || s.length > this.seats[best]!.length) ? i : best), -1);
+      this.names.set(key, seat >= 0 ? `p${(seat % 6) + 1}` : String((this.next++ % 6) + 1));
+    }
+    return this.names.get(key)!;
   }
 }
 

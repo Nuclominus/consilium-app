@@ -1,3 +1,4 @@
+import { addTokens, type TurnTokens } from "../agents/acp-agent.js";
 import type { ConsiliumResult } from "../orchestrator/orchestrator.js";
 
 export interface RateLimitWindow {
@@ -33,6 +34,28 @@ export function latestRateLimits(results: ConsiliumResult[]): ProviderRateLimits
           found.set(provider, { provider, at: r.finishedAt, ...limits });
           break;
         }
+      }
+    }
+  }
+  return [...found.values()];
+}
+
+/**
+ * The first limits each provider reported within one session. Stands in for the reading at the
+ * start when that one is stale (Claude reports limits only while it works).
+ */
+export function earliestRateLimits(result: ConsiliumResult): ProviderRateLimits[] {
+  const providerOf = new Map(result.seats.map((s) => [s.id, s.provider as string]));
+  const found = new Map<string, ProviderRateLimits>();
+  for (const t of result.turns) {
+    const provider = providerOf.get(t.seat) ?? (t.seat.startsWith("moderator") ? result.moderator.provider : undefined);
+    if (!provider || found.has(provider)) continue;
+    for (const e of t.events) {
+      if (e.type !== "other" || e.update !== "usage_update") continue;
+      const limits = readLimits(e.data);
+      if (limits) {
+        found.set(provider, { provider, at: result.startedAt, ...limits });
+        break;
       }
     }
   }
@@ -76,4 +99,64 @@ function findKey(obj: unknown, key: string, depth = 0): unknown {
 export function expireWindows(l: ProviderRateLimits, now = new Date()): ProviderRateLimits {
   const fresh = (w?: RateLimitWindow): RateLimitWindow | undefined => (w?.resetsAt && Date.parse(w.resetsAt) <= now.getTime() ? { percent: 0 } : w);
   return { ...l, fiveHour: fresh(l.fiveHour), sevenDay: fresh(l.sevenDay) };
+}
+
+/** How much of a subscription window one consilium used, in percentage points. */
+export interface WindowSpend {
+  /** Percentage points used during the session (never negative). */
+  points: number;
+  /** The window reset during the session, so `points` counts only the use after the reset. */
+  reset?: boolean;
+}
+
+export interface LimitSpend {
+  provider: string;
+  fiveHour?: WindowSpend;
+  sevenDay?: WindowSpend;
+}
+
+/**
+ * Limits a session used: the difference between the limits read when it started and when it
+ * finished, per provider that took part. A provider missing from either reading is left out.
+ * The windows are shared with everything else on the account, so this is an upper bound.
+ */
+export function limitsSpent(before: ProviderRateLimits[], after: ProviderRateLimits[], providers: string[], startedAt: string): LimitSpend[] {
+  const out: LimitSpend[] = [];
+  const started = Date.parse(startedAt);
+  for (const provider of new Set(providers)) {
+    const b = before.find((l) => l.provider === provider);
+    const a = after.find((l) => l.provider === provider);
+    // A reading from before the session cannot tell what it used.
+    if (!a || Date.parse(a.at) < started) continue;
+    const spend = (from?: RateLimitWindow, to?: RateLimitWindow): WindowSpend | undefined => {
+      if (!to) return undefined;
+      // A window that was due to reset before the end was emptied in between.
+      const reset = !!from?.resetsAt && Date.parse(from.resetsAt) > started && Date.parse(from.resetsAt) <= Date.parse(a.at);
+      if (reset) return { points: to.percent, reset: true };
+      if (!from) return undefined;
+      return { points: Math.max(0, to.percent - from.percent) };
+    };
+    const fiveHour = spend(b?.fiveHour, a.fiveHour);
+    const sevenDay = spend(b?.sevenDay, a.sevenDay);
+    if (fiveHour || sevenDay) out.push({ provider, ...(fiveHour ? { fiveHour } : {}), ...(sevenDay ? { sevenDay } : {}) });
+  }
+  return out;
+}
+
+/** Tokens one provider used in a consilium, summed over every turn its agents reported. */
+export interface ProviderTokens extends TurnTokens {
+  provider: string;
+}
+
+/** Tokens per provider across the session's turns; providers that reported none are left out. */
+export function tokensUsed(result: ConsiliumResult): ProviderTokens[] {
+  const providerOf = new Map(result.seats.map((s) => [s.id, s.provider as string]));
+  const byProvider = new Map<string, TurnTokens[]>();
+  for (const t of result.turns) {
+    if (!t.tokens) continue;
+    const provider = providerOf.get(t.seat) ?? (t.seat.startsWith("moderator") ? result.moderator.provider : undefined);
+    if (!provider) continue;
+    byProvider.set(provider, [...(byProvider.get(provider) ?? []), t.tokens]);
+  }
+  return [...byProvider].map(([provider, list]) => ({ provider, ...addTokens(...list) }));
 }

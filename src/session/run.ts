@@ -1,4 +1,4 @@
-import { copyFile, mkdir, stat } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { AgentFactory } from "../agents/factory.js";
 import { checkScenario, ConfigError, loadPanel, loadRole, USER_DIR, type ConfigDirs } from "../config/load.js";
@@ -146,10 +146,33 @@ export interface RunHooks {
   stop?: StopControl;
   /** Usage ledger file; null to skip. */
   ledger?: string | null;
+  /** Continue an interrupted run from its checkpoint (see `readCheckpoint`). */
+  resume?: ConsiliumResult;
+}
+
+/** checkpoint.json: everything needed to continue a run that did not finish. */
+export interface Checkpoint {
+  version: 1;
+  prepared: Omit<PreparedSession, "roles"> & { roles: [string, Role][] };
+  result: ConsiliumResult;
+}
+
+export const CHECKPOINT_FILE = "checkpoint.json";
+
+/** The checkpoint of an unfinished run, or null. */
+export async function readCheckpoint(dir: string): Promise<{ prepared: PreparedSession; result: ConsiliumResult } | null> {
+  try {
+    const c = JSON.parse(await readFile(path.join(dir, CHECKPOINT_FILE), "utf8")) as Checkpoint;
+    if (c.version !== 1) return null;
+    return { prepared: { ...c.prepared, dir, roles: new Map(c.prepared.roles) }, result: c.result };
+  } catch {
+    return null;
+  }
 }
 
 /** Runs the consilium and saves transcript.json, report.md and the usage ledger line. */
 export async function runSession(s: PreparedSession, hooks: RunHooks): Promise<{ result: ConsiliumResult; transcript: string; report: string }> {
+  let writes: Promise<void> = Promise.resolve();
   const result = await runConsilium({
     question: s.question,
     panel: s.panel,
@@ -162,12 +185,21 @@ export async function runSession(s: PreparedSession, hooks: RunHooks): Promise<{
     askUser: hooks.askUser,
     moderatorNotes: hooks.moderatorNotes,
     stop: hooks.stop,
+    ...(hooks.resume ? { resume: hooks.resume } : {}),
+    // Checkpoints are written one after another, so a slow write never lands after a newer one.
+    onCheckpoint: (partial) => {
+      const c: Checkpoint = { version: 1, prepared: { ...s, roles: [...s.roles] }, result: partial };
+      writes = writes.then(() => writeFile(path.join(s.dir, CHECKPOINT_FILE), JSON.stringify(c))).catch(() => {});
+    },
   });
+  await writes;
   const record = { question: s.question, panel: s.panel, materials: s.materials, result, scenario: s.scenario?.id, ...(s.packs.length ? { packs: s.packs } : {}), ...(s.space ? { space: s.space } : {}), ...(s.requestedBy ? { requestedBy: s.requestedBy } : {}) };
   // Dossier files first, so the report can point to them.
   await writeDossierFiles(s.dir, record);
   const report = renderReport({ question: s.question, panel: s.panel, materials: s.materials, result, scenario: s.scenario, packs: s.packs });
   const files = await saveSession(s.dir, record, report);
+  // The run finished: there is nothing to continue.
+  await rm(path.join(s.dir, CHECKPOINT_FILE), { force: true });
   const ledger = hooks.ledger === undefined ? LEDGER : hooks.ledger;
   if (ledger) await appendLedger(ledger, s.id, result).catch(() => {});
   return { result, ...files };

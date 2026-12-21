@@ -36,6 +36,7 @@ export const TABLES_AND_CHARTS_RULES = `Tables and charts:
 - "type" is one of: "bar" (grouped columns), "hbar" (horizontal bars, for long labels or rankings), "stacked" (parts of a whole), "line" (a trend over time or another ordered axis).
 - "x" holds 1 to ${CHART_LIMITS.labels} labels; "series" holds 1 to ${CHART_LIMITS.series} series, each with exactly one number per label (null where there is no data). Numbers are plain JSON numbers: no units, no thousands separators, no ranges. Put the unit in "unit".
 - Chart only numbers that the sources or the discussion give, and name them in "source". Never invent, estimate or round up numbers to fill a chart; if the data is incomplete, use null or write a table instead.
+- Do not repeat a chart's numbers in a separate table: the app and the saved files already show a chart's data as a table under it.
 - At most 3 charts. No ASCII art, Mermaid or images.`;
 
 const isText = (v: unknown, max: number = CHART_LIMITS.text): v is string => typeof v === "string" && v.trim().length > 0 && v.length <= max;
@@ -88,10 +89,39 @@ export function chartTable(spec: ChartSpec): string {
   return [head, rule, ...rows, ...(spec.source ? ["", `*${cell(spec.source)}*`] : [])].join("\n");
 }
 
+/** A table cell that holds only a number ("0.77", "0,77", "77%", "−3", "1 200"), or null. */
+export function cellNumber(text: string): number | null {
+  const m = /^\s*([-−–]?)\s*(\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:[.,](\d+))?\s*(%?)\s*$/.exec(text.replace(/\*\*|__/g, ""));
+  if (!m) return null;
+  const v = Number(`${m[1] ? "-" : ""}${m[2]!.replace(/\D/g, "")}${m[3] ? `.${m[3]}` : ""}`);
+  return Number.isFinite(v) ? v : null;
+}
+
+/**
+ * Whether a table holds the same numbers as a chart (in any orientation, or as percents of
+ * fractions), so showing both would only repeat them. Cells that are not plain numbers are ignored.
+ */
+export function tableRepeatsChart(cells: string[], spec: ChartSpec): boolean {
+  const chart = spec.series.flatMap((s) => s.data.filter((v): v is number => v !== null));
+  const table = cells.map(cellNumber).filter((v): v is number => v !== null);
+  if (chart.length < 2 || table.length !== chart.length) return false;
+  const key = (vs: number[], k: number) => vs.map((v) => Math.round(v * k * 1e4) / 1e4).sort((a, b) => a - b).join(",");
+  const want = key(chart, 1);
+  return [1, 0.01, 100].some((k) => key(table, k) === want);
+}
+
+/** Body cells (no header row) of the Markdown table in these lines, or null when they are not one table. */
+function tableCells(lines: string[]): string[] | null {
+  if (lines.length < 3 || !lines.every((l) => /^\s*\|.*\|\s*$/.test(l))) return null;
+  if (!/^\s*\|(\s*:?-{3,}:?\s*\|)+\s*$/.test(lines[1]!)) return null;
+  return lines.slice(2).flatMap((l) => l.trim().slice(1, -1).split(/(?<!\\)\|/));
+}
+
 /** Calls back for every chart block that parses, with the index of its closing fence line. Blocks inside other fences are skipped. */
-function eachChart(lines: string[], found: (closeLine: number, spec: ChartSpec) => void): void {
+function eachChart(lines: string[], found: (closeLine: number, spec: ChartSpec, openLine: number) => void): void {
   let fence: string | null = null;
   let chart: string[] | null = null;
+  let open = 0;
   lines.forEach((line, i) => {
     const f = /^ {0,3}(`{3,}|~{3,})[ \t]*([^\s`]*)/.exec(line);
     if (!f) {
@@ -100,10 +130,11 @@ function eachChart(lines: string[], found: (closeLine: number, spec: ChartSpec) 
     }
     if (!fence) {
       fence = f[1]!;
+      open = i;
       chart = f[2]!.toLowerCase() === "chart" ? [] : null;
     } else if (!f[2] && f[1]![0] === fence[0] && f[1]!.length >= fence.length) {
       const spec = chart ? parseChart(chart.join("\n")) : null;
-      if (spec) found(i, spec);
+      if (spec) found(i, spec, open);
       fence = null;
       chart = null;
     } else {
@@ -112,11 +143,38 @@ function eachChart(lines: string[], found: (closeLine: number, spec: ChartSpec) 
   });
 }
 
+/** The Markdown table right before line `open` or right after line `close` (blank lines between are fine), as line ranges. */
+function adjacentTables(lines: string[], open: number, close: number): [number, number][] {
+  const out: [number, number][] = [];
+  let end = open - 1;
+  while (end >= 0 && !lines[end]!.trim()) end--;
+  let start = end;
+  while (start > 0 && /^\s*\|/.test(lines[start - 1]!)) start--;
+  if (end >= 0 && /^\s*\|/.test(lines[end]!)) out.push([start, end]);
+  start = close + 1;
+  while (start < lines.length && !lines[start]!.trim()) start++;
+  end = start;
+  while (end + 1 < lines.length && /^\s*\|/.test(lines[end + 1]!)) end++;
+  if (start < lines.length && /^\s*\|/.test(lines[start]!)) out.push([start, end]);
+  return out;
+}
+
+/** Whether a chart block already has a table with its numbers next to it in the text. */
+function hasOwnTable(lines: string[], open: number, close: number, spec: ChartSpec): boolean {
+  return adjacentTables(lines, open, close).some(([a, b]) => {
+    const cells = tableCells(lines.slice(a, b + 1));
+    return !!cells && tableRepeatsChart(cells, spec);
+  });
+}
+
 /** For Markdown files: puts the data table under every chart block, so the numbers are readable where nothing draws the chart. */
 export function withChartTables(md: string): string {
   const lines = md.split("\n");
   const after = new Map<number, string>();
-  eachChart(lines, (i, spec) => after.set(i, chartTable(spec)));
+  eachChart(lines, (i, spec, open) => {
+    // The author already gave the same numbers as a table next to the chart: one table is enough.
+    if (!hasOwnTable(lines, open, i, spec)) after.set(i, chartTable(spec));
+  });
   return lines.flatMap((line, i) => (after.has(i) ? [line, "", after.get(i)!] : [line])).join("\n");
 }
 

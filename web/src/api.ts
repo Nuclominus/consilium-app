@@ -1,4 +1,4 @@
-import type { AgentStatus, ResearchDossier, ConnectionMode, Depth, LoggedEvent, Meta, PanelParticipant, ProjectPeek, ProviderModels, ReviewItem, SessionDetail, SessionSummary, SetupStatus, Space, SpacesInfo, Usage } from "./types";
+import type { AgentStatus, ResearchDossier, ConnectionMode, Depth, LinksReport, LoggedEvent, Meta, PanelParticipant, ProjectPeek, ProviderModels, ReviewItem, SessionDetail, SessionSummary, SetupStatus, Space, SpacesInfo, Usage } from "./types";
 
 async function get<T>(url: string): Promise<T> {
   const res = await fetch(url, { headers: { accept: "application/json" } });
@@ -82,6 +82,10 @@ export const api = {
   deleteRole: (id: string) => send<{ removed: boolean }>("DELETE", `/api/roles/${enc(id)}`),
   /** Dev builds: the moderator writes the saved session's report again. */
   regenerateReport: (id: string) => post<{ regenerating: boolean }>(`/api/sessions/${enc(id)}/regenerate-report`, {}),
+  /** Opens every link the participants cited and records which ones work. */
+  checkLinks: (id: string) => post<LinksReport>(`/api/sessions/${enc(id)}/check-links`, {}),
+  /** Continue an interrupted consilium from its last finished round. */
+  resume: (id: string) => post<{ resumed: boolean }>(`/api/sessions/${enc(id)}/resume`, {}),
   note: (id: string, text: string) => post<{ queued: boolean }>(`/api/sessions/${enc(id)}/notes`, { text }),
   reportUrl: (id: string) => `/api/sessions/${enc(id)}/report.md`,
   /** The whole session folder as a .zip: transcript, report, materials, dossiers. */

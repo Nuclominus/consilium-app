@@ -10,6 +10,7 @@ import { writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL, URL } from "node:url";
+import { createUpdater } from "./updater.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
@@ -74,6 +75,22 @@ const UK = {
   "Done. Go back to Consilium and press “Check again”.": "Готово. Поверніться в Consilium і натисніть «Перевірити знову».",
   "Consilium did not start": "Consilium не запустився",
   agent: "агент",
+  "Check for Updates…": "Перевірити оновлення…",
+  "Restart to Update to {version}": "Перезапустити й оновити до {version}",
+  "Version {version} is available": "Доступна версія {version}",
+  "It is downloading in the background. When it is ready, Consilium offers to restart.":
+    "Вона завантажується у фоні. Коли буде готова, Consilium запропонує перезапуститися.",
+  "Consilium is up to date": "У вас остання версія Consilium",
+  "Version {version} is the latest.": "Версія {version} найновіша.",
+  "Could not check for updates": "Не вдалося перевірити оновлення",
+  "Consilium {version} is ready": "Consilium {version} готовий",
+  "Restart the app to update.": "Перезапустіть додаток, щоб оновитися.",
+  "Version {version} is downloading": "Версія {version} завантажується",
+  "Checking for updates…": "Перевіряю оновлення…",
+  Later: "Пізніше",
+  "Restart now": "Перезапустити зараз",
+  "Restarting now stops the agents, and there will be no report. Later, the update installs when you quit Consilium.":
+    "Якщо перезапустити зараз, агенти зупиняться і звіту не буде. Якщо пізніше, оновлення встановиться, коли ви вийдете з Consilium.",
 };
 const LANG_FILE = () => path.join(app.getPath("userData"), "ui-language");
 let uiLang = "uk";
@@ -454,11 +471,59 @@ function notifyContextReady(summary, spaceNames) {
   n.show();
 }
 
+/**
+ * Updates come only to the packaged release build: the dev build would be replaced by a release,
+ * and an unpacked `electron .` has nothing to replace.
+ */
+const updates = createUpdater({
+  enabled: app.isPackaged && !IS_DEV_BUILD && process.platform === "darwin",
+  tr,
+  window: () => win,
+  running: () => server?.running() ?? Promise.resolve(0),
+  beforeInstall: () => {
+    quitting = true;
+    server?.close();
+  },
+  onChange: (state) => {
+    win?.webContents.send("consilium:update", state);
+    // The menu item turns into "Restart to Update" once the download is in.
+    if (state.state === "ready" || state.state === "idle") buildMenu();
+  },
+});
+
 function buildMenu() {
   const isMac = process.platform === "darwin";
+  const update = updates.state();
+  /** @type {Electron.MenuItemConstructorOptions[]} */
+  const updateItems = updates.enabled
+    ? [
+        update.state === "ready" && update.version
+          ? { label: tr("Restart to Update to {version}", { version: update.version }), click: () => void updates.install() }
+          : { label: tr("Check for Updates…"), click: () => void updates.check(true) },
+        { type: "separator" },
+      ]
+    : [];
   /** @type {Electron.MenuItemConstructorOptions[]} */
   const template = [
-    ...(isMac ? [{ role: "appMenu" }] : []),
+    ...(isMac
+      ? [
+          {
+            label: APP_NAME,
+            submenu: [
+              { role: "about" },
+              { type: "separator" },
+              ...updateItems,
+              { role: "services" },
+              { type: "separator" },
+              { role: "hide" },
+              { role: "hideOthers" },
+              { role: "unhide" },
+              { type: "separator" },
+              { role: "quit" },
+            ],
+          },
+        ]
+      : []),
     {
       label: tr("File"),
       submenu: [
@@ -489,6 +554,13 @@ ipcMain.on("consilium:lang", (event, lang) => {
     // Not saved: the page reports it again on the next start.
   }
   buildMenu();
+});
+
+// The sidebar's update card: the current state when the page loads, and its "Restart" button.
+ipcMain.handle("consilium:update-state", (event) => (server && event.senderFrame?.url.startsWith(server.origin) ? updates.state() : null));
+ipcMain.handle("consilium:update-install", async (event) => {
+  if (!server || !event.senderFrame?.url.startsWith(server.origin)) return;
+  await updates.install();
 });
 
 ipcMain.handle("consilium:pick", async (event, opts) => {
@@ -615,6 +687,7 @@ app.whenReady().then(async () => {
   const firstLink = pendingLink ?? linkPath(process.argv.find((a) => a.startsWith("consilium://")) ?? "");
   pendingLink = null;
   createWindow(firstLink ?? "/");
+  updates.start();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

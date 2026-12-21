@@ -68,7 +68,8 @@ export type TimelineItem =
   | { kind: "dropped"; seq: number; seat: string; reason: string }
   | { kind: "retry"; seq: number; seat: string; attempt: number; reason: string }
   | { kind: "synthesis"; seq: number; moderator: string }
-  | { kind: "stopped"; seq: number; summarize: boolean };
+  | { kind: "stopped"; seq: number; summarize: boolean }
+  | { kind: "resumed"; seq: number; afterRound: number };
 
 /** One space's librarian before the consilium: its steps, then its proposal. */
 export interface LibrarianState {
@@ -201,6 +202,9 @@ export function buildView(events: LoggedEvent[]): SessionView {
       case "model":
         if (e.seat === "moderator") v.moderator = v.moderator && { ...v.moderator, usedModel: e.model };
         else v.seats = v.seats.map((s) => (s.id === e.seat ? { ...s, usedModel: e.model } : s));
+        break;
+      case "resumed":
+        v.timeline.push({ kind: "resumed", seq, afterRound: e.afterRound });
         break;
       case "round_start":
         v.currentRound = e.round;

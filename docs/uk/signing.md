@@ -109,3 +109,13 @@ Actions → Variables) workflow також пушить вихідний код 
 одним комітом на випуск, зробленим через `git archive`. Шляхи з позначкою `export-ignore` у
 `.gitattributes` (workflows, git-хуки, `CLAUDE.md`) туди не потрапляють. Секрети підпису ніколи не
 покидають цей репозиторій. `RELEASES_TOKEN` потребує Contents read/write на `consilium-app`.
+
+## Оновлення додатку
+
+Релізна збірка оновлюється сама через electron-updater (`desktop/updater.mjs`). Секція `publish`
+у конфігу збирання вказує на останній випуск `Nuclominus/consilium-app`; `npm run desktop:dist`
+збирає з `--publish never`, тож electron-builder лише записує `latest-mac.yml` і `.zip.blockmap`,
+а release.yml завантажує їх поруч із `.zip`. Назви `.zip` і `latest-mac.yml` не змінюйте: yml
+посилається на zip за назвою. macOS встановлює оновлення, лише якщо воно підписане тим самим
+Developer ID, що й запущений додаток, тож кожен публічний випуск має бути підписаний.
+Dev-збірка не має `publish` і ніколи не перевіряє оновлень.

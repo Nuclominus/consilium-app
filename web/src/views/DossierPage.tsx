@@ -10,7 +10,6 @@ import type { ResearchDossier, SessionDetail } from "../types";
 import { shortDuration } from "./Dossiers";
 
 const SHOWN_SOURCES = 7;
-const SHOWN_STEPS = 5;
 
 interface TocItem {
   id: string;
@@ -59,6 +58,44 @@ function Source({ text }: { text: string }) {
   );
 }
 
+/** How the participant researched: the helpers it split the work into, then one line of counts. */
+function ResearchCard({ research }: { research: ResearchDossier["research"] }) {
+  const { helpers, counts } = research;
+  const parts = [
+    counts.search ? tn(counts.search, "{n} web search", "{n} web searches") : "",
+    counts.pages ? tn(counts.pages, "{n} page opened", "{n} pages opened") : "",
+    counts.files ? tn(counts.files, "{n} file read", "{n} files read") : "",
+    counts.other ? tn(counts.other, "{n} other step", "{n} other steps") : "",
+  ].filter(Boolean);
+  return (
+    <section class="rail-card">
+      <div class="rail-label">
+        {t("Research steps")}
+        {helpers.length > 0 && <> · {tn(helpers.length, "{n} researcher", "{n} researchers")}</>}
+      </div>
+      {helpers.length > 0 && (
+        <ul class="research-helpers">
+          {helpers.map((h, i) => {
+            const meta = [h.ok ? "" : t("failed"), h.steps ? tn(h.steps, "{n} step", "{n} steps") : "", h.ms ? shortDuration(h.ms) : ""].filter(Boolean).join(" · ");
+            return (
+              <li key={i}>
+                <span class={`mark${h.ok ? "" : " failed"}`} aria-label={h.ok ? t("done") : t("failed")}>
+                  {h.ok ? "✓" : "✕"}
+                </span>
+                <span>
+                  {h.title}
+                  {meta && <small>{meta}</small>}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {parts.length > 0 && <div class={`research-counts${helpers.length ? " split" : ""}`}>{helpers.length ? t("In all: {list}", { list: parts.join(", ") }) : parts.join(", ")}</div>}
+    </section>
+  );
+}
+
 /**
  * One participant's Deep Research dossier in its own window (desktop) or tab (browser):
  * the text read from research/<name>.md, with contents, sources and the research steps beside it.
@@ -70,7 +107,6 @@ export function DossierPage({ id, name: first }: { id: string; name: string }) {
   const [dossier, setDossier] = useState<ResearchDossier | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [allSources, setAllSources] = useState(false);
-  const [allSteps, setAllSteps] = useState(false);
   const [active, setActive] = useState<string | null>(null);
   const body = useRef<HTMLDivElement>(null);
 
@@ -81,7 +117,6 @@ export function DossierPage({ id, name: first }: { id: string; name: string }) {
   useEffect(() => {
     setError(null);
     setAllSources(false);
-    setAllSteps(false);
     api.dossier(id, name).then(
       (d) => {
         setDossier(d);
@@ -162,7 +197,7 @@ export function DossierPage({ id, name: first }: { id: string; name: string }) {
         model,
         shortDuration(dossier.durationMs),
         tn(dossier.sources, "{n} source", "{n} sources"),
-        dossier.steps.length ? tn(dossier.steps.length, "{n} step", "{n} steps") : "",
+        dossier.research.total ? tn(dossier.research.total, "{n} step", "{n} steps") : "",
         detail ? formatDate(detail.startedAt) : "",
       ]
         .filter(Boolean)
@@ -253,32 +288,7 @@ export function DossierPage({ id, name: first }: { id: string; name: string }) {
                       )}
                     </section>
                   )}
-                  {dossier.steps.length > 0 && (
-                    <section class="rail-card">
-                      <div class="rail-label">
-                        {t("Research steps")} · {dossier.steps.length}
-                      </div>
-                      <ol class="dossier-steps">
-                        {dossier.steps.slice(0, SHOWN_STEPS).map((s, i) => (
-                          <li key={i}>{s}</li>
-                        ))}
-                      </ol>
-                      {dossier.steps.length > SHOWN_STEPS && (
-                        <Fold open={allSteps}>
-                          <ol class="dossier-steps">
-                            {dossier.steps.slice(SHOWN_STEPS).map((s, i) => (
-                              <li key={i}>{s}</li>
-                            ))}
-                          </ol>
-                        </Fold>
-                      )}
-                      {dossier.steps.length > SHOWN_STEPS && (
-                        <button type="button" class="rail-link link-btn" onClick={() => setAllSteps(!allSteps)}>
-                          {allSteps ? t("Show fewer") : t("Show all →")}
-                        </button>
-                      )}
-                    </section>
-                  )}
+                  {dossier.research.total > 0 && <ResearchCard research={dossier.research} />}
                 </aside>
               </div>
             </div>

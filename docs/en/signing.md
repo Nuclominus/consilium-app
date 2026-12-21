@@ -109,3 +109,13 @@ Actions → Variables) the workflow also pushes the source code to `Nuclominus/c
 as one commit per release, made with `git archive`. Paths marked `export-ignore` in
 `.gitattributes` (workflows, git hooks, `CLAUDE.md`) stay out. Signing secrets never leave
 this repository. `RELEASES_TOKEN` needs Contents read/write on `consilium-app`.
+
+## App updates
+
+The release build updates itself with electron-updater (`desktop/updater.mjs`). The `publish`
+section of the build config points it at the latest release of `Nuclominus/consilium-app`;
+`npm run desktop:dist` builds with `--publish never`, so electron-builder only writes
+`latest-mac.yml` and the `.zip.blockmap`, and release.yml uploads them next to the `.zip`.
+Keep the `.zip` and `latest-mac.yml` names as electron-builder wrote them: the yml names the zip.
+macOS installs an update only if it is signed with the same Developer ID as the running app,
+so every public release must be signed. The dev build has no `publish` and never checks.

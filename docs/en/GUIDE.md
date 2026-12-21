@@ -104,7 +104,7 @@ If the question is about your project, give its folder (the "Project" card in th
 
 ## Starting a consilium from other AI agents (MCP)
 
-Claude Code, Codex, Gemini CLI or any MCP client can start a consilium in the app itself, wait for it and get the report.
+Claude Code, Codex, Antigravity CLI or any MCP client can start a consilium in the app itself, wait for it and get the report.
 
 1. In the app: Agent settings › "Calls from other agents" › "Allow agents to start a consilium".
 2. Connect the MCP server (you can copy the command from that step):

@@ -2,7 +2,7 @@
 
 [← Contents](README.md) · [Українська](../../uk/user/08-agents-mcp.md)
 
-Claude Code, Codex, Gemini CLI or any other agent that supports MCP can call a consilium itself. It picks a scenario, waits for the end and gets the report with a link that opens it in Consilium.
+Claude Code, Codex, Antigravity CLI or any other agent that supports MCP can call a consilium itself. It picks a scenario, waits for the end and gets the report with a link that opens it in Consilium.
 
 ## How to turn it on
 

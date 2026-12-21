@@ -2,6 +2,13 @@
  * What the page may get from the desktop shell (desktop/preload.cjs). In a plain browser none
  * of it exists: files are uploaded, and paths or links are typed in.
  */
+/** Where the desktop app's own update stands: "ready" means downloaded and waiting for a restart. */
+export interface UpdateState {
+  state: "idle" | "checking" | "downloading" | "ready" | "error";
+  version?: string;
+  percent?: number;
+}
+
 export interface ConsiliumHost {
   /** Native file/folder picker; returns absolute paths. */
   pickPaths?: (opts: { files: boolean; folders: boolean }) => Promise<string[]>;
@@ -21,6 +28,12 @@ export interface ConsiliumHost {
   onNavigate?: (listener: (pathname: string) => void) => () => void;
   /** The session list changed outside the page (an agent started a consilium over MCP). */
   onSessionsChanged?: (listener: () => void) => () => void;
+  /** App update state (null outside the release build's window). */
+  updateState?: () => Promise<UpdateState | null>;
+  /** Restarts into a downloaded update; the app asks first while a consilium runs. */
+  installUpdate?: () => Promise<void>;
+  /** The update state changed; returns an unsubscribe function. */
+  onUpdate?: (listener: (state: UpdateState) => void) => () => void;
   /** Tells the desktop shell the interface language, so its menus, dialogs and notifications follow it. */
   setLanguage?: (lang: "uk" | "en") => void;
   /** Set by the desktop shell: "darwin" on macOS. */

@@ -1,6 +1,7 @@
 import type { Depth, Role, Scenario } from "../config/schema.js";
 import type { Material } from "../materials/materials.js";
 import type { Position } from "./position.js";
+import type { Consensus } from "../session/analysis.js";
 import { TABLES_AND_CHARTS_RULES } from "../report/chart.js";
 import { REPORT_FORMAT_RULES, REPORT_SECTIONS } from "../report/format.js";
 import { DEEP_RESEARCH_METHOD } from "./deep-research.js";
@@ -65,9 +66,11 @@ const CRITIQUE_FORMAT = `End your answer with one fenced JSON block, exactly in 
  "confidence": 0.0,
  "open_questions": ["..."],
  "changes": "what you changed since your previous position and why, or 'none'",
+ "shift": "none | refined | changed",
  "agree_with": ["Participant X: point you accept"],
  "disagree_with": ["Participant Y: point you reject, and why"]}
-\`\`\``;
+\`\`\`
+shift: "none" if your position is the same; "refined" if your main conclusion stands and you only added detail, caveats or wording; "changed" if your main conclusion or recommendation moved.`;
 
 /**
  * Some agents (Codex) can read files only through shell commands in a read-only sandbox,
@@ -98,6 +101,21 @@ ${depthRule(depth)}`;
 
 function extra(text: string | undefined): string {
   return text && text.trim() ? `\n${text.trim()}\n` : "";
+}
+
+/**
+ * The participant's standing instructions for the whole session: who they are and their role
+ * (and stance). Agents that accept an ACP system prompt keep it across every round, so the role
+ * does not fade in long critique rounds. The opening prompt still states the role for agents
+ * that do not.
+ */
+export function participantInstructions(args: { seat: SeatView; role: Role; scenario?: Scenario; stance?: string }): string {
+  const stance = args.stance ? args.scenario?.stances[args.stance] : undefined;
+  const stanceBlock = stance ? `\nYour assigned stance: ${stance.title}.\n${stance.instructions.trim()}` : "";
+  return `You take part in a consilium: several independent AI participants research one question, critique each other's positions over rounds, and a separate moderator writes the report.
+You are Participant ${args.seat.label}. Your role for the whole consilium: ${args.role.title}.
+${args.role.prompt.trim()}${stanceBlock}
+Stay in this role in every round. Follow the format each turn asks for.`;
 }
 
 export function openingPrompt(args: {
@@ -139,6 +157,53 @@ ${research}Give your independent position on the question.
 ${POSITION_FORMAT}`;
 }
 
+/**
+ * Context for a participant whose consilium was interrupted and now continues in a new agent
+ * session: who they are, the question and materials, and their own latest position. The prompt
+ * for the next turn follows it.
+ */
+export function resumePreamble(args: {
+  question: string;
+  role: Role;
+  seat: SeatView;
+  materials: Material[];
+  language: string;
+  scenario?: Scenario;
+  stance?: string;
+  readsViaShell?: boolean;
+  depth?: TurnDepth;
+  afterRound: number;
+  own: PeerPosition;
+  ownDossier?: string;
+}): string {
+  const stance = args.stance ? args.scenario?.stances[args.stance] : undefined;
+  const stanceBlock = stance ? `\nYour assigned stance: ${stance.title}.\n${stance.instructions.trim()}\n` : "";
+  const dossier = args.ownDossier ? `\nBefore the discussion you ran a Deep Research phase. Your dossier from it:\n<dossier>\n${args.ownDossier.trim()}\n</dossier>\n` : "";
+  const after = args.afterRound === 0 ? "the opening round" : `critique round ${args.afterRound}`;
+  return `You take part in a consilium that researches a question from several angles.
+You are Participant ${args.seat.label}. Your role: ${args.role.title}.
+${args.role.prompt.trim()}
+${stanceBlock}
+${rules(args.readsViaShell ?? false, args.depth)}
+- ${languageRule(args.language)}
+
+${materialsBlock(args.materials)}
+
+Question:
+${args.question}
+
+This consilium was interrupted and now continues in a new session, so you do not see your earlier turns.
+${dossier}Your latest position, after ${after}:
+<position>
+${renderPosition(args.own)}
+</position>
+Continue from this position in the turn below.
+
+---
+
+`;
+}
+
 export function critiquePrompt(args: {
   round: number;
   peers: PeerPosition[];
@@ -169,14 +234,18 @@ ${args.depth && args.depth !== "standard" ? `${depthRule(args.depth).slice(2)}\n
 ${CRITIQUE_FORMAT}`;
 }
 
-export function moderatorCheckPrompt(args: { question: string; round: number; seats: PeerPosition[]; language: string; scenario?: Scenario }): string {
+export function moderatorCheckPrompt(args: { question: string; round: number; seats: PeerPosition[]; language: string; scenario?: Scenario; consensus?: Consensus | null }): string {
+  const c = args.consensus;
+  const hint = c
+    ? `\nConsensus score after this round: ${c.score.toFixed(2)} (average confidence ${c.avgConfidence.toFixed(2)}, ${c.changed} of ${c.total} participants changed their conclusion${c.refined ? `, ${c.refined} only refined it` : ""}). It is a hint, not a rule: judge by the arguments.\n`
+    : "";
   return `You moderate a consilium of AI agents researching this question:
 ${args.question}
 
 After critique round ${args.round}, the latest positions are:
 
 ${args.seats.map((p) => `### Participant ${p.label} (role: ${p.roleTitle})\n${renderPosition(p)}`).join("\n\n")}
-
+${hint}
 Decide whether another critique round is likely to add new arguments or resolve disagreements.
 Stop if they reached consensus or keep repeating the same arguments.
 ${languageRule(args.language)} The reason is shown to the person who asked, so it must be in that language too.

@@ -1,8 +1,9 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { renderMarkdown } from "../markdown";
-import { chatTitle, formatDate, formatDuration, MODERATOR_COLOR, providerLine, seatColor, seatTitle, type SessionView } from "../model";
-import type { SessionDetail } from "../types";
+import { chatTitle, formatDate, formatDuration, MODERATOR_COLOR, PROVIDER_NAMES, providerLine, seatColor, seatTitle, type SessionView } from "../model";
+import type { LinksReport, SessionDetail } from "../types";
+import { api } from "../api";
 import { locale, t, tn } from "../i18n";
 import { pt } from "../i18n/presets";
 import { normalizeReport } from "../../../src/report/format";
@@ -48,6 +49,8 @@ const SOURCES_HEADING = /^\s*(\d+[.)]\s*)?(джерела|sources)(?!\p{L})/iu;
  * Sources section when the "Sources and context" card shows the same list. */
 interface SeatInfo {
   title: string;
+  /** "A", "B": how the moderator refers to the participant. */
+  label: string;
   color: string;
   confidence: number | null;
 }
@@ -152,9 +155,45 @@ function positionCards(head: Element, seats: SeatInfo[], namesOnly = false): boo
   return true;
 }
 
-function reportHtml(md: string, avg: number | null, dropSources: boolean, seats: SeatInfo[]): { html: string; boxed: boolean; toc: TocItem[] } {
-  const html = renderMarkdown(md);
-  if (typeof document === "undefined") return { html, boxed: false, toc: [] };
+/** "[A, C]" at the end of a list item: the participants who raised that open question. */
+const ASKED_BY = /\s*\[\s*([A-Z](?:\s*,\s*[A-Z])*)\s*\]\s*$/;
+
+/**
+ * Open questions the moderator merged and tagged with their authors ("... ? [A, C]", see
+ * REPORT_FORMAT_RULES): the tag becomes the participants' coloured dots. Returns how many items
+ * were tagged; when there are any, the participants' own question list would only repeat them.
+ */
+function askedByDots(root: DocumentFragment, seats: SeatInfo[]): number {
+  let n = 0;
+  // Only the last section holds what remains open; a bracketed letter elsewhere is something else.
+  const lastHead = [...root.children].filter((el) => el.tagName === "H2").at(-1);
+  const items = [...root.querySelectorAll("li")].filter((li) => !lastHead || lastHead.compareDocumentPosition(li) & Node.DOCUMENT_POSITION_FOLLOWING);
+  for (const li of items) {
+    const last = [...li.childNodes].reverse().find((c) => c.nodeType !== Node.TEXT_NODE || c.textContent?.trim());
+    if (!last || last.nodeType !== Node.TEXT_NODE) continue;
+    const m = ASKED_BY.exec(last.textContent ?? "");
+    if (!m) continue;
+    const who = m[1]!.split(",").map((l) => seats.find((s) => s.label === l.trim())).filter((s): s is SeatInfo => !!s);
+    if (!who.length) continue;
+    last.textContent = (last.textContent ?? "").slice(0, m.index);
+    const dots = document.createElement("span");
+    dots.className = "seat-dots asked-by";
+    dots.title = who.map((s) => s.title).join(", ");
+    for (const s of who) {
+      const dot = document.createElement("i");
+      dot.className = "seat-dot";
+      dot.style.background = s.color;
+      dots.append(dot);
+    }
+    li.append(dots);
+    n++;
+  }
+  return n;
+}
+
+function reportHtml(md: string, avg: number | null, dropSources: boolean, seats: SeatInfo[]): { html: string; boxed: boolean; toc: TocItem[]; asked: number } {
+  const html = renderMarkdown(md, { seats: seats.map((s) => s.title) });
+  if (typeof document === "undefined") return { html, boxed: false, toc: [], asked: 0 };
   let boxed = false;
   const tpl = document.createElement("template");
   tpl.innerHTML = html;
@@ -230,9 +269,10 @@ function reportHtml(md: string, avg: number | null, dropSources: boolean, seats:
   if (!(pos && positionCards(pos, seats))) {
     for (const h of heads) if (h.parentNode === root && h !== pos && positionCards(h, seats, true)) break;
   }
+  const asked = askedByDots(root, seats);
   const div = document.createElement("div");
   div.append(root);
-  return { html: div.innerHTML, boxed, toc };
+  return { html: div.innerHTML, boxed, toc, asked };
 }
 
 export function ReportView({ detail, view, running, scenarioTitle, stanceTitles, mapHref }: Props) {
@@ -244,10 +284,10 @@ export function ReportView({ detail, view, running, scenarioTitle, stanceTitles,
   const confs = finals.filter((p) => p).map((p) => p!.confidence);
   const avg = confs.length ? Math.round((confs.reduce((a, b) => a + b, 0) / confs.length) * 100) : null;
   const hasSourcesCard = detail.materials.length > 0 || citedSources(view).length > 0;
-  const seatInfo: SeatInfo[] = view.seats.map((s, i) => ({ title: seatTitle(s, stanceTitles), color: seatColor(i), confidence: finals[i]?.confidence ?? null }));
+  const seatInfo: SeatInfo[] = view.seats.map((s, i) => ({ title: seatTitle(s, stanceTitles), label: s.label, color: seatColor(i), confidence: finals[i]?.confidence ?? null }));
   const seatKey = JSON.stringify(seatInfo);
-  const { html, boxed, toc } = useMemo(
-    () => (report ? reportHtml(report, avg, hasSourcesCard, seatInfo) : { html: "", boxed: false, toc: [] as TocItem[] }),
+  const { html, boxed, toc, asked } = useMemo(
+    () => (report ? reportHtml(report, avg, hasSourcesCard, seatInfo) : { html: "", boxed: false, toc: [] as TocItem[], asked: 0 }),
     [report, avg, hasSourcesCard, seatKey],
   );
   const dossiers = dossierRows(detail.research, view, stanceTitles);
@@ -256,7 +296,8 @@ export function ReportView({ detail, view, running, scenarioTitle, stanceTitles,
   const kicker = [t("Moderator's summary"), pt(scenarioTitle)].filter(Boolean).join(" · ");
   const date = new Date(detail.startedAt).toLocaleDateString(locale(), { day: "numeric", month: "long" });
 
-  const questions = openQuestions(view);
+  // When the moderator's list already names who asks each question, the participants' list only repeats it.
+  const questions = asked ? [] : openQuestions(view);
   const ctx = contextFiles(detail, view);
   const facts: TocItem[] = [
     { id: "report-fact-seats", title: t("Participants") },
@@ -312,7 +353,7 @@ export function ReportView({ detail, view, running, scenarioTitle, stanceTitles,
         <p class="error">{t("The moderator did not write a summary. The participants' positions are kept in the consilium's progress.")}</p>
       )}
 
-      <ReportFacts detail={detail} view={view} stanceTitles={stanceTitles} totalMs={totalMs} dossiers={<DossierFactCard id={detail.id} rows={dossiers} />} />
+      <ReportFacts detail={detail} view={view} stanceTitles={stanceTitles} totalMs={totalMs} questions={questions} dossiers={<DossierFactCard id={detail.id} rows={dossiers} />} />
     </div>
       <ReportRail
         detail={detail}
@@ -321,7 +362,7 @@ export function ReportView({ detail, view, running, scenarioTitle, stanceTitles,
         toc={[...toc, ...facts]}
         avg={avg}
         totalMs={totalMs}
-        questions={questions.length}
+        questions={asked || questions.length}
         files={ctx.files.length}
         cited={ctx.files.filter((f) => f.count > 0).length}
         mapHref={mapHref}
@@ -484,6 +525,7 @@ function ReportRail({ detail, view, stanceTitles, toc, avg, totalMs, questions, 
           <span>{questions}</span>
         </div>
       </section>
+      {usageRows(detail).length > 0 && <UsageCard rows={usageRows(detail)} />}
       {dossiers}
     </aside>
   );
@@ -491,6 +533,8 @@ function ReportRail({ detail, view, stanceTitles, toc, avg, totalMs, questions, 
 
 interface FactsProps {
   detail: SessionDetail;
+  /** The participants' open questions for the card; empty when the report lists them itself. */
+  questions: [string, number[]][];
   view: SessionView;
   stanceTitles: Record<string, string>;
   totalMs: number | null;
@@ -564,10 +608,28 @@ function Fold({ open, children }: { open: boolean; children: ComponentChildren }
   );
 }
 
-function ReportFacts({ detail, view, stanceTitles, totalMs, dossiers }: FactsProps) {
+function ReportFacts({ detail, view, stanceTitles, totalMs, questions: qList, dossiers }: FactsProps) {
   const [allQuestions, setAllQuestions] = useState(false);
   const [allSources, setAllSources] = useState(false);
-  const qList = openQuestions(view);
+  const [links, setLinks] = useState<LinksReport | undefined>(detail.links);
+  const [checking, setChecking] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
+  useEffect(() => setLinks(detail.links), [detail.id, detail.links?.checkedAt]);
+  const checkLinks = () => {
+    setChecking(true);
+    setCheckError(null);
+    api.checkLinks(detail.id).then(
+      (r) => {
+        setLinks(r);
+        setChecking(false);
+      },
+      (e: Error) => {
+        setCheckError(e.message);
+        setChecking(false);
+      },
+    );
+  };
+  const linkState = new Map((links?.links ?? []).map((l) => [l.url, l]));
   const { files, external } = contextFiles(detail, view);
   const spaceName = /^project\/([^/]+)\//.exec(files[0]?.path ?? "")?.[1];
   // The first files and links stay in view; the rest fold away (print and PDF list them all).
@@ -599,6 +661,7 @@ function ReportFacts({ detail, view, stanceTitles, totalMs, dossiers }: FactsPro
   );
   const linkRow = (c: (typeof external)[number]) => {
                 const url = /https?:\/\/[^\s)<>"]+/.exec(c.text)?.[0];
+                const check = url ? linkState.get(url.replace(/[.,;:!?]+$/, "")) : undefined;
                 return (
                   <li key={c.text}>
                     <span class="seat-dots">
@@ -612,6 +675,11 @@ function ReportFacts({ detail, view, stanceTitles, totalMs, dossiers }: FactsPro
                       </a>
                     ) : (
                       <span>{c.text}</span>
+                    )}
+                    {check && check.state !== "skipped" && (
+                      <span class={`link-mark ${check.state}`} title={check.code ? `HTTP ${check.code}${check.finalUrl ? ` → ${check.finalUrl}` : ""}` : undefined}>
+                        {LINK_LABEL[check.state]()}
+                      </span>
                     )}
                   </li>
                 );
@@ -673,6 +741,13 @@ function ReportFacts({ detail, view, stanceTitles, totalMs, dossiers }: FactsPro
           </tbody>
         </table>
         </div>
+        {usageRows(detail).length > 0 && (
+          <div class="muted fact-note" title={usageHint()}>
+            {t("Usage:")} {usageRows(detail)
+              .map((u) => `${PROVIDER_NAMES[u.provider] ?? u.provider} ${t("{n} tokens", { n: compact(tokenTotal(u.tokens)) })}`)
+              .join(" · ")}
+          </div>
+        )}
         {detail.dropped.length > 0 && <div class="error fact-note">{t("Dropped out: {names}", { names: detail.dropped.map((d) => d.seat).join(", ") })}</div>}
       </section>
 
@@ -709,6 +784,12 @@ function ReportFacts({ detail, view, stanceTitles, totalMs, dossiers }: FactsPro
         <section class="fact" id="report-fact-sources">
           <div class="fact-head">
             <h2>{t("Sources and context")}</h2>
+            {external.length > 0 && links && <span class="fact-meta">{linksSummary(links)}</span>}
+            {external.length > 0 && (
+              <button type="button" class="more-btn link-check" onClick={checkLinks} disabled={checking} title={t("Opens every cited link once from this computer and marks the ones that do not open.")}>
+                {checking ? t("Checking links…") : links ? t("Check again") : t("Check links")}
+              </button>
+            )}
             {files.length > 0 && (
               <span class="fact-meta">
                 {spaceName ? `${t("space {name}", { name: spaceName.replace(/-[0-9a-f]{6}$/, "") })} · ` : ""}
@@ -726,6 +807,7 @@ function ReportFacts({ detail, view, stanceTitles, totalMs, dossiers }: FactsPro
               )}
             </div>
           )}
+          {checkError && <div class="error fact-note">{t("Could not check the links: {error}", { error: checkError })}</div>}
           {external.length > 0 ? (
             <div class={`src-ext-wrap${files.length ? " split" : ""}`}>
               <ul class="src-ext">{shownExternal.map(linkRow)}</ul>
@@ -748,3 +830,97 @@ function ReportFacts({ detail, view, stanceTitles, totalMs, dossiers }: FactsPro
     </div>
   );
 }
+
+const LINK_LABEL: Record<LinksReport["links"][number]["state"], () => string> = {
+  ok: () => t("opens"),
+  broken: () => t("does not open"),
+  blocked: () => t("site refused the check"),
+  error: () => t("could not check"),
+  skipped: () => "",
+};
+
+/** "12 of 14 open · 1 does not" */
+function linksSummary(r: LinksReport): string {
+  const counted = r.links.filter((l) => l.state !== "skipped");
+  const ok = counted.filter((l) => l.state === "ok").length;
+  const broken = counted.filter((l) => l.state === "broken").length;
+  return [t("{ok} of {n} open", { ok, n: counted.length }), broken ? tn(broken, "{n} does not", "{n} do not") : ""].filter(Boolean).join(" · ");
+}
+
+type Tokens = NonNullable<SessionDetail["tokensUsed"]>[number];
+
+/** The usage card's tooltip, also on the usage line under the participants table. */
+const usageHint = () => t("Tokens the agents reported over this consilium: fresh input, output, and cache (text the agent had already read, such as its instructions or earlier rounds, which costs much less).");
+
+/** One row per provider that reported tokens, in a stable order. */
+function usageRows(detail: SessionDetail): { provider: string; tokens: Tokens }[] {
+  const order = ["claude", "gemini", "gpt"];
+  const rank = (p: string) => (order.indexOf(p) + 1 || order.length + 1);
+  return [...(detail.tokensUsed ?? [])].sort((a, b) => rank(a.provider) - rank(b.provider)).map((tokens) => ({ provider: tokens.provider, tokens }));
+}
+
+/** Everything the agent processed: fresh input, cache reads and writes, and output. */
+function tokenTotal(x: Tokens): number {
+  return x.input + x.output + x.cachedRead + x.cachedWrite;
+}
+
+/** The three parts of the token ribbon, in drawing order. */
+function tokenParts(x: Tokens): { key: "in" | "out" | "cache"; label: string; n: number }[] {
+  return [
+    { key: "in", label: t("input"), n: x.input },
+    { key: "out", label: t("output"), n: x.output },
+    { key: "cache", label: t("cache"), n: x.cachedRead + x.cachedWrite },
+  ];
+}
+
+/** A bar split into input, output and cache; each part is as wide as its share of the total. */
+const TokenBar = ({ tokens, thin }: { tokens: Tokens; thin?: boolean }) => (
+  <span class={`token-bar${thin ? " thin" : ""}`} role="img" aria-label={tokenParts(tokens).map((p) => `${p.label} ${compact(p.n)}`).join(", ")}>
+    {tokenParts(tokens).map((p) => (p.n > 0 ? <i key={p.key} class={p.key} style={`flex-grow:${p.n}`} title={`${p.label}: ${p.n.toLocaleString(locale())}`} /> : null))}
+  </span>
+);
+
+/** The rail's usage card: the consilium's total with its split, then a thin bar per agent. */
+function UsageCard({ rows }: { rows: { provider: string; tokens: Tokens }[] }) {
+  const sum: Tokens = { provider: "", input: 0, output: 0, cachedRead: 0, cachedWrite: 0 };
+  for (const { tokens: x } of rows) {
+    sum.input += x.input;
+    sum.output += x.output;
+    sum.cachedRead += x.cachedRead;
+    sum.cachedWrite += x.cachedWrite;
+  }
+  return (
+    <section class="rail-card usage-card" title={usageHint()}>
+      <div class="rail-label">{t("Usage")}</div>
+      <div class="rail-big">
+        <b>{compact(tokenTotal(sum))}</b>
+        <span>{t("tokens in total")}</span>
+      </div>
+      <TokenBar tokens={sum} />
+      <div class="token-legend">
+        {tokenParts(sum).map((p) => (
+          <span key={p.key}>
+            <i class={p.key} />
+            {p.label} <b>{compact(p.n)}</b>
+          </span>
+        ))}
+      </div>
+      {rows.length > 1 &&
+        rows.map((u) => (
+          <div class="usage-row" key={u.provider}>
+            <div class="kv">
+              <span>{PROVIDER_NAMES[u.provider] ?? u.provider}</span>
+              <span>{compact(tokenTotal(u.tokens))}</span>
+            </div>
+            <TokenBar tokens={u.tokens} thin />
+          </div>
+        ))}
+    </section>
+  );
+}
+
+/** "412K" in English, the same compact form in the UI language. */
+function compact(n: number): string {
+  return n.toLocaleString(locale(), { notation: "compact", maximumFractionDigits: 1 });
+}
+

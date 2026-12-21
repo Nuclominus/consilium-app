@@ -13,6 +13,10 @@ export interface AgentRequest {
   workdir: string;
   /** A Deep Research session that may spawn read-only research subagents (providers with `researchSubagents`). */
   subagents?: boolean;
+  /** Standing instructions (the participant's role), kept as a system prompt by agents that support it. */
+  instructions?: string;
+  /** An ACP session from an interrupted run to continue, when the agent can resume it. */
+  resumeSessionId?: string;
 }
 
 export type AgentFactory = (req: AgentRequest) => Promise<ConsiliumAgent>;
@@ -32,5 +36,5 @@ export const createAgent: AgentFactory = async (req) => {
   const atLaunch = spec.acpModelAtLaunch === true;
   const launch = await spec.resolveAcp(atLaunch ? req.model : undefined);
   const sessionMeta = atLaunch && spec.acpSessionMetaFor ? spec.acpSessionMetaFor(req.model, { subagents: req.subagents }) : spec.acpSessionMeta;
-  return new AcpAgent({ name: req.name, workdir: req.workdir, launch, sessionMeta, requiredModeId: spec.acpRequiredMode, model: req.model, modelSetAtLaunch: atLaunch });
+  return new AcpAgent({ name: req.name, workdir: req.workdir, launch, sessionMeta, requiredModeId: spec.acpRequiredMode, model: req.model, modelSetAtLaunch: atLaunch, systemPrompt: req.instructions, pdfBlocks: spec.acpPdfBlocks === true, ...(req.resumeSessionId ? { resumeSessionId: req.resumeSessionId } : {}) });
 };

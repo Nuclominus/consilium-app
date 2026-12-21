@@ -11,6 +11,59 @@ export interface PositionAnalysis {
   theses: Record<string, { round: number; thesis: string; changes?: string }[]>;
   /** Seat whose confidence moved most between its first and last position. */
   mostMoved?: { seat: string; delta: number };
+  /** Consensus score after each critique round (round 0 has no "changes" to measure). */
+  consensus: ({ round: number } & Consensus)[];
+}
+
+/**
+ * How settled a round is: average confidence × (1 − how much the participants moved).
+ * 1 means everyone is sure and nobody moved; it drops when confidence is low or minds change.
+ * A refinement (same conclusion, more detail) moves it only a little.
+ * A hint for the moderator and the reader, not a vote.
+ */
+export interface Consensus {
+  score: number;
+  avgConfidence: number;
+  /** Participants whose main conclusion moved this round. */
+  changed: number;
+  /** Participants who kept their conclusion and only refined it. */
+  refined?: number;
+  total: number;
+}
+
+/** How much a refinement counts against the score, next to a full change (1). */
+const REFINED_WEIGHT = 0.2;
+/** Without a `shift` field, a confidence move this big (or bigger) counts as a full change. */
+const FULL_CONFIDENCE_MOVE = 0.2;
+
+const saysChanged = (p: Position) => !!p.changes && !/^\s*(none|no|нема[єе]?|немає|ні)\s*\.?\s*$/i.test(p.changes);
+
+/**
+ * How far one position moved this round, 0..1. Uses the participant's own `shift` when given;
+ * otherwise 0 when `changes` says "none"; otherwise the size of its confidence move against the
+ * previous round; otherwise (no previous
+ * position) treats any named change as a refinement.
+ */
+export function movement(p: Position, previous?: Position | null): number {
+  if (p.shift === "changed") return 1;
+  if (p.shift === "refined") return REFINED_WEIGHT;
+  if (p.shift === "none") return 0;
+  if (p.changes !== undefined && !saysChanged(p)) return 0;
+  if (previous) return Math.min(1, Math.abs(p.confidence - previous.confidence) / FULL_CONFIDENCE_MOVE);
+  return saysChanged(p) ? REFINED_WEIGHT : 0;
+}
+
+/** `previous[i]` is the same participant's position in the round before, when known. */
+export function consensusOf(positions: (Position | null | undefined)[], previous: (Position | null | undefined)[] = []): Consensus | null {
+  const given = positions.map((p, i) => [p, previous[i]] as const).filter((x): x is readonly [Position, Position | null | undefined] => !!x[0]);
+  if (given.length === 0) return null;
+  const avgConfidence = given.reduce((sum, [p]) => sum + p.confidence, 0) / given.length;
+  const moves = given.map(([p, prev]) => movement(p, prev));
+  const changed = moves.filter((m) => m >= 0.5).length;
+  const refined = moves.filter((m) => m > 0 && m < 0.5).length;
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  const moved = moves.reduce((sum, m) => sum + m, 0) / given.length;
+  return { score: round2(avgConfidence * (1 - moved)), avgConfidence: round2(avgConfidence), changed, ...(refined ? { refined } : {}), total: given.length };
 }
 
 export interface AnalysisInput {
@@ -58,5 +111,17 @@ export function analyzePositions(input: AnalysisInput): PositionAnalysis {
       if (!mostMoved || Math.abs(delta) > Math.abs(mostMoved.delta)) mostMoved = { seat: s.id, delta: Number(delta.toFixed(2)) };
     }
   }
-  return { rounds, confidence, agreement, theses, ...(mostMoved ? { mostMoved } : {}) };
+  const consensus: PositionAnalysis["consensus"] = [];
+  for (const round of rounds) {
+    if (round === 0) continue;
+    // The latest answer of each seat in this round (a format fix may repeat a turn).
+    const bySeat = new Map<string, Position | null>();
+    for (const a of input.answers) if (a.round === round && (a.position || !bySeat.has(a.seat))) bySeat.set(a.seat, a.position);
+    const prevRound = rounds[rounds.indexOf(round) - 1];
+    const prevBySeat = new Map<string, Position | null>();
+    for (const a of input.answers) if (a.round === prevRound && (a.position || !prevBySeat.has(a.seat))) prevBySeat.set(a.seat, a.position);
+    const c = consensusOf([...bySeat.values()], [...bySeat.keys()].map((seat) => prevBySeat.get(seat)));
+    if (c) consensus.push({ round, ...c });
+  }
+  return { rounds, confidence, agreement, theses, ...(mostMoved ? { mostMoved } : {}), consensus };
 }

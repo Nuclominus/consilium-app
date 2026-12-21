@@ -25,6 +25,25 @@ export function SessionPage({ id, tab, meta, spaces, onChanged }: { id: string; 
   const [events, setEvents] = useState<LoggedEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
   const lastSeq = useRef(0);
+  // Bumped when an interrupted session is resumed, to load it again and follow its live events.
+  const [generation, setGeneration] = useState(0);
+  const [resuming, setResuming] = useState(false);
+  const [resumeError, setResumeError] = useState<string | null>(null);
+  const resume = () => {
+    setResuming(true);
+    setResumeError(null);
+    api.resume(id).then(
+      () => {
+        setResuming(false);
+        setGeneration((g) => g + 1);
+        onChanged();
+      },
+      (e: Error) => {
+        setResuming(false);
+        setResumeError(e.message);
+      },
+    );
+  };
   // With the report or map open the chat is hidden; this slides it back in as a drawer over the pane.
   const [drawer, setDrawer] = useState(false);
   useEffect(() => setDrawer(false), [id, tab]);
@@ -77,7 +96,7 @@ export function SessionPage({ id, tab, meta, spaces, onChanged }: { id: string; 
       cancelled = true;
       stop?.();
     };
-  }, [id]);
+  }, [id, generation]);
 
   // Dev builds: while the moderator writes the report again, check for it every few seconds.
   useEffect(() => {
@@ -181,6 +200,8 @@ export function SessionPage({ id, tab, meta, spaces, onChanged }: { id: string; 
       <span class="live" aria-hidden="true" />
       {view.stopped ? (view.synthesizing ? t("Stopped · the moderator is writing the summary") : t("Stopping…")) : view.synthesizing ? t("The moderator is writing the summary") : view.currentRound < 0 ? t("Deep Research · before round 1") : `${t("Round {n} of {total}", { n: view.currentRound + 1, total: detail.panel.rounds.critique + 1 })} · ${view.currentRound === 0 ? t("independent positions") : t("critique")}`}
     </span>
+  ) : detail.status === "interrupted" || (detail.resumable && !running) ? (
+    <span class="chip warn">{t("Interrupted")}</span>
   ) : stoppedNoReport ? (
     <span class="chip">{t("Stopped")}</span>
   ) : failed ? (
@@ -228,7 +249,7 @@ export function SessionPage({ id, tab, meta, spaces, onChanged }: { id: string; 
             </nav>
           )}
         </header>
-        <StreamView id={id} tab={tab} detail={detail} view={view} running={running} compact={split} stanceTitles={stanceTitles} before={before} waiting={!!phase} />
+        <StreamView id={id} tab={tab} detail={detail} view={view} running={running} compact={split} stanceTitles={stanceTitles} before={before} waiting={!!phase} onResume={resume} resuming={resuming} resumeError={resumeError} />
         <div class="chat-foot">
           <div>
             {running && <ProgressRow view={view} startedAt={detail.startedAt} stanceTitles={stanceTitles} />}

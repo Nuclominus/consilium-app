@@ -88,6 +88,68 @@ export function dossierSteps(rec: SessionRecord, seat: string): string[] {
   return [...steps.values()];
 }
 
+/** A research helper (subagent) the participant started, as the dossier window lists it. */
+export interface ResearchHelper {
+  title: string;
+  /** Steps it took; only known for sessions recorded with the parent of each step. */
+  steps?: number;
+  /** From its start to its end; only known for sessions recorded with step times. */
+  ms?: number;
+  ok: boolean;
+}
+
+/** A participant's research in a few lines: its helpers and what kinds of steps it took. */
+export interface ResearchOverview {
+  helpers: ResearchHelper[];
+  /** Every step but the helper calls themselves (their own steps included): web searches, opened pages, project files, the rest. */
+  counts: { search: number; pages: number; files: number; other: number };
+  total: number;
+}
+
+/** Bookkeeping calls that Claude also reports with kind "think" but that are not helpers. */
+const NOT_A_HELPER = /^(Update TODOs|Create task|Update task|List tasks|Get task|Report \d* ?findings?|Compact)/i;
+
+export function researchOverview(rec: SessionRecord, seat: string): ResearchOverview {
+  const turn = rec.result.turns.find((t) => t.seat === seat && t.kind === "research");
+  type Call = { title: string; kind: string; tool?: string; parent?: string; status: string; first?: number; last?: number };
+  const calls = new Map<string, Call>();
+  for (const e of turn?.events ?? []) {
+    if (e.type !== "tool_call") continue;
+    const c = calls.get(e.id) ?? { title: "", kind: "other", status: "" };
+    if (e.title) c.title = e.title;
+    if (e.kind && e.kind !== "other") c.kind = e.kind;
+    if (e.tool) c.tool = e.tool;
+    if (e.parent) c.parent = e.parent;
+    if (e.status) c.status = e.status;
+    if (e.at) {
+      c.first ??= e.at;
+      c.last = e.at;
+    }
+    calls.set(e.id, c);
+  }
+  const isHelper = (c: Call) => (c.tool ? c.tool === "Agent" || c.tool === "Task" : c.kind === "think" && !!c.title && !NOT_A_HELPER.test(c.title));
+  const helpers: ResearchHelper[] = [];
+  const counts = { search: 0, pages: 0, files: 0, other: 0 };
+  const recorded = [...calls.values()].some((c) => c.parent);
+  for (const [id, c] of calls) {
+    if (isHelper(c)) {
+      const done = c.status === "completed" || c.status === "failed";
+      helpers.push({
+        title: c.title.replace(/\s+\((low|medium|high|xhigh|max) effort\)$/, ""),
+        ...(recorded ? { steps: [...calls.values()].filter((x) => x.parent === id).length } : {}),
+        ...(done && c.first && c.last && c.last > c.first ? { ms: c.last - c.first } : {}),
+        ok: c.status !== "failed",
+      });
+      continue;
+    }
+    if (c.tool === "WebSearch" || /^(Search "|Web search|Google ?Search)/i.test(c.title) || (c.kind === "search" && /\bweb\b/i.test(c.title))) counts.search++;
+    else if (c.kind === "fetch") counts.pages++;
+    else if (c.kind === "read" || c.kind === "search") counts.files++;
+    else counts.other++;
+  }
+  return { helpers, counts, total: calls.size };
+}
+
 /**
  * What research/<seat>.md holds around the dossier itself: a header (who, the question, duration)
  * and a footer (sources, steps). The dossier window shows those apart, so it strips them from the file.

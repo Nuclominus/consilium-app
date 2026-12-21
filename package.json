@@ -1,6 +1,6 @@
 {
   "name": "consilium",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "private": true,
   "description": "Рольовий консіліум агентів (Claude, Gemini, GPT) на підписках",
   "type": "module",
@@ -23,15 +23,16 @@
     "check": "npm run typecheck && npm run lint && npm run test",
     "prepare": "git config core.hooksPath .githooks || true",
     "desktop": "npm run build && electron .",
-    "desktop:dist": "npm run build && electron-builder --mac --config desktop/electron-builder.cjs",
+    "desktop:dist": "npm run build && electron-builder --mac --config desktop/electron-builder.cjs --publish never",
     "release": "sh scripts/release.sh",
-    "desktop:dist:dev": "npm run build && electron-builder --mac --config desktop/electron-builder.dev.cjs"
+    "desktop:dist:dev": "npm run build && electron-builder --mac --config desktop/electron-builder.dev.cjs --publish never"
   },
   "dependencies": {
-    "@agentclientprotocol/sdk": "^2.12.1",
+    "@agentclientprotocol/sdk": "^2.15.0",
     "@anthropic-ai/sdk": "^1.20.0",
     "@google/genai": "^3.9.0",
     "commander": "^15.1.0",
+    "electron-updater": "^6.8.11",
     "execa": "^10.2.1",
     "openai": "^7.73.0",
     "yaml": "^2.9.1",
@@ -44,7 +45,7 @@
     "@types/node": "^26.6.11",
     "dompurify": "^3.5.1",
     "electron": "^45.6.1",
-    "electron-builder": "^26.18.0",
+    "electron-builder": "^26.18.1",
     "eslint": "^10.16.0",
     "marked": "^18.4.0",
     "preact": "^11.3.0",
@@ -64,11 +65,20 @@
       "output": "release",
       "buildResources": "desktop/build"
     },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Nuclominus",
+        "repo": "consilium-app",
+        "releaseType": "release"
+      }
+    ],
     "files": [
       "dist/**",
       "!dist/**/*.map",
       "desktop/main.mjs",
       "desktop/preload.cjs",
+      "desktop/updater.mjs",
       "presets/**",
       "bin/**",
       "package.json"
@@ -108,5 +118,26 @@
         ]
       }
     ]
+  },
+  "overrides": {
+    "app-builder-lib": {
+      "tar": "^8.1.10",
+      "semver": "^7.8.6",
+      "minimatch": "^11.0.10",
+      "@electron/asar": "^4.3.2",
+      "@electron/universal": "^3.0.6",
+      "filelist": {
+        "minimatch": "^5.1.9"
+      }
+    },
+    "electron-winstaller": {
+      "@electron/asar": "^4.3.2"
+    },
+    "rimraf": {
+      "glob": "^14.0.9"
+    },
+    "electron-updater": {
+      "semver": "^7.8.6"
+    }
   }
 }

@@ -1,16 +1,19 @@
 import { ApiAgent } from "../agents/api-agent.js";
-import type { AgentEvent, AgentTurnResult } from "../agents/acp-agent.js";
+import type { AgentEvent, AgentTurnResult, TurnTokens } from "../agents/acp-agent.js";
 import type { ConsiliumAgent } from "../agents/agent.js";
 import type { AgentFactory } from "../agents/factory.js";
 import { PROVIDERS, type ProviderId } from "../agents/providers.js";
 import type { Panel, Role, Scenario } from "../config/schema.js";
 import type { Material } from "../materials/materials.js";
+import { attachmentsFor } from "../materials/attachments.js";
 import {
   critiquePrompt,
   formatFixPrompt,
   moderatorCheckPrompt,
   titlePrompt,
   openingPrompt,
+  participantInstructions,
+  resumePreamble,
   researchPrompt,
   synthesisPrompt,
   type DossierView,
@@ -19,6 +22,7 @@ import {
 } from "../prompts/builder.js";
 import { parseDossier, parseModeratorCheck, parsePosition, parseTitle, stripJsonBlock, type Position } from "../prompts/position.js";
 import { normalizeReport } from "../report/format.js";
+import { consensusOf } from "../session/analysis.js";
 
 export interface Seat {
   id: string;
@@ -59,6 +63,10 @@ export interface TurnRecord {
   attempts: number;
   durationMs: number;
   events: AgentEvent[];
+  /** Materials that went with this prompt as images or documents. */
+  attached?: string[];
+  /** Tokens the agent reported for this turn (ACP agents only). */
+  tokens?: TurnTokens;
 }
 
 export type ProgressEvent =
@@ -71,6 +79,8 @@ export type ProgressEvent =
   /** The agent told which model answers; `seat` is a participant id or "moderator". */
   | { type: "model"; seat: string; model: string }
   | { type: "round_start"; round: number }
+  /** The run continues an interrupted consilium from its checkpoint: rounds up to `afterRound` are done. */
+  | { type: "resumed"; afterRound: number; continued?: string[] }
   /** round -1 is the Deep Research phase. */
   | { type: "thinking"; seat: string; round: number }
   | { type: "tool"; seat: string; title: string; kind: string }
@@ -124,6 +134,16 @@ export interface RunOptions {
    * dropped) and goes to the report; `cancel()` also skips or interrupts the report.
    */
   stop?: StopControl;
+  /**
+   * Called whenever the run reaches a point it could continue from: after the agents start,
+   * after Deep Research and after every round. The argument is the result so far (no report).
+   */
+  onCheckpoint?: (partial: ConsiliumResult) => void;
+  /**
+   * Continue an interrupted consilium from a checkpoint: finished rounds, dossiers, notes and the
+   * title are kept; every agent starts a new session and gets its own latest position back.
+   */
+  resume?: ConsiliumResult;
 }
 
 /** How the person stops a running consilium. */
@@ -177,6 +197,10 @@ export interface ConsiliumResult {
   moderatorNotes?: string[];
   /** Short chat title from the moderator; absent when it could not write one. */
   title?: string;
+  /** ACP session id per participant, so a resumed run can continue the same sessions. */
+  sessions?: Record<string, string>;
+  /** Seats whose Deep Research ran in a separate session (their discussion session has not seen the dossier). */
+  researchApart?: string[];
   report: string | null;
   reportError?: string;
   /** When the moderator wrote the report again after the session (dev builds only). */
@@ -278,7 +302,7 @@ export async function regenerateReport(opts: {
       // One more try after a timeout or an unknown failure, as in a live run.
       for (let attempt = 1; attempt <= 2; attempt++) {
         const r = await agent.send(prompt, { timeoutMs });
-        turn = { ...turn, text: r.text, ok: r.ok, error: r.error, attempts: attempt, durationMs: r.durationMs, events: r.events };
+        turn = { ...turn, text: r.text, ok: r.ok, error: r.error, attempts: attempt, durationMs: r.durationMs, events: r.events, ...(r.tokens ? { tokens: r.tokens } : {}) };
         if (r.ok || (r.error?.kind !== "timeout" && r.error?.kind !== "unknown")) break;
       }
       const moderator = { provider: c.provider, model: c.model, ...(agent.model ? { usedModel: agent.model } : {}), usedFallback: c.fallback };
@@ -293,7 +317,8 @@ export async function regenerateReport(opts: {
 
 export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
   const { panel } = opts;
-  const startedAt = new Date().toISOString();
+  const resume = opts.resume;
+  const startedAt = resume?.startedAt ?? new Date().toISOString();
   const emit = (e: ProgressEvent) => opts.onProgress?.(e);
   const delays = opts.retryDelaysMs ?? [10_000, 30_000, 90_000];
   const timeoutMs = panel.turn_timeout * 1000;
@@ -311,7 +336,9 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
   /** Title shown to the moderator: always with the stance. */
   const moderatorTitle = (s: Seat) => (s.stance ? `${s.role.title}, stance: ${scenario?.stances[s.stance]?.title ?? s.stance}` : s.role.title);
 
-  const seats: Seat[] = panel.participants.map((p, i) => ({
+  const seats: Seat[] = resume
+    ? resume.seats.map((s) => ({ ...s }))
+    : panel.participants.map((p, i) => ({
     id: p.id,
     label: LABELS[i] ?? `P${i + 1}`,
     provider: p.provider,
@@ -321,13 +348,14 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
     transport: p.transport ?? panel.transport,
     ...(p.deep_research ? { deepResearch: true } : {}),
   }));
-  emit({ type: "starting", seats, moderator: panel.moderator });
+  // A resumed session already has its "starting" event in the log.
+  if (!resume) emit({ type: "starting", seats, moderator: panel.moderator });
 
-  const turns: TurnRecord[] = [];
-  const dropped: { seat: string; reason: string }[] = [];
+  const turns: TurnRecord[] = [...(resume?.turns ?? [])];
+  const dropped: { seat: string; reason: string }[] = [...(resume?.dropped ?? [])];
   const agents = new Map<string, ConsiliumAgent>();
-  const userNotes: string[] = [];
-  const moderatorNotes: string[] = [];
+  const userNotes: string[] = [...(resume?.userNotes ?? [])];
+  const moderatorNotes: string[] = [...(resume?.moderatorNotes ?? [])];
   let moderatorAgent: ConsiliumAgent | null = null;
   let usedFallback = false;
   let moderatorModel: string | undefined;
@@ -349,6 +377,10 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
     void a?.close().catch(() => {});
   };
 
+  /** PDFs and images go with each participant session's first turn; later turns, and a resumed session, have them in context. */
+  const attachments = attachmentsFor(opts.materials, opts.workdir);
+  const attachedTo = new WeakSet<ConsiliumAgent>();
+
   /** One turn with the retry policy. Returns null when the agent should be dropped. */
   const turn = async (
     agent: ConsiliumAgent,
@@ -361,8 +393,10 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
     let attempt = 0;
     for (;;) {
       attempt++;
+      const attach = attachments.length > 0 && kind !== "synthesis" && kind !== "moderator_check" && kind !== "title" && !attachedTo.has(agent) && !agent.resumed;
       const sent = agent.send(prompt, {
         timeoutMs: turnTimeoutMs,
+        ...(attach ? { attachments } : {}),
         onEvent: (e) => {
           if (e.type === "tool_call" && e.title && e.status !== "completed") emit({ type: "tool", seat, title: e.title, kind: e.kind });
         },
@@ -391,7 +425,10 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
         attempts: attempt,
         durationMs: r.durationMs,
         events: r.events,
+        ...(r.attached?.length ? { attached: r.attached } : {}),
+        ...(r.tokens ? { tokens: r.tokens } : {}),
       };
+      if (r.ok && attach) attachedTo.add(agent);
       if (r.ok || r.error?.kind === "cancelled") return rec;
       const kindErr = r.error?.kind ?? "unknown";
       const maxAttempts = kindErr === "rate_limit" ? delays.length + 1 : kindErr === "timeout" || kindErr === "unknown" ? 2 : 1;
@@ -444,8 +481,14 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
     return { label: seat.label, roleTitle: peerTitle(seat), position, text };
   };
 
+  const seatInstructions = (seat: Seat): string => participantInstructions({ seat: { label: seat.label, roleTitle: seat.role.title }, role: seat.role, scenario, stance: seat.stance });
+
   /** Seats whose research ran in a separate session: their discussion session has not seen the dossier. */
-  const researchedApart = new Set<string>();
+  const researchedApart = new Set<string>(resume?.researchApart ?? []);
+  /** Seats whose research ran apart, as recorded for a later resume. */
+  const apartSeats = new Set<string>(resume?.researchApart ?? []);
+  /** Seats of a resumed run that continued their own ACP session. */
+  const continued = new Set<string>();
 
   /**
    * A separate research session with read-only research subagents, for providers that have them
@@ -453,7 +496,7 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
    */
   const researchSession = async (seat: Seat): Promise<ConsiliumAgent | null> => {
     if (!PROVIDERS[seat.provider].researchSubagents || seat.transport !== "acp") return null;
-    const agent = await opts.createAgent({ name: `${seat.id}-research`, provider: seat.provider, model: seat.model, transport: "acp", workdir: opts.workdir, subagents: true }).catch(() => null);
+    const agent = await opts.createAgent({ name: `${seat.id}-research`, provider: seat.provider, model: seat.model, transport: "acp", workdir: opts.workdir, subagents: true, instructions: seatInstructions(seat) }).catch(() => null);
     if (!agent) return null;
     const ok = await agent.start(Math.min(timeoutMs, 120_000)).then(
       () => true,
@@ -490,29 +533,62 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
     }
     const parsed = parseDossier(rec.text);
     const d: DossierRecord = { seat: seat.id, text: stripJsonBlock(rec.text), summary: parsed?.summary ?? "", sources: parsed?.sources ?? [], durationMs: rec.durationMs };
-    if (apart) researchedApart.add(seat.id);
+    if (apart) {
+      researchedApart.add(seat.id);
+      apartSeats.add(seat.id);
+    }
     emit({ type: "researched", seat: seat.id, ok: true, durationMs: d.durationMs, text: d.text, summary: d.summary, sources: d.sources });
     return d;
   };
 
-  const rounds: ConsiliumResult["rounds"] = [];
-  const dossiers: DossierRecord[] = [];
+  const rounds: ConsiliumResult["rounds"] = [...(resume?.rounds ?? [])];
+  const dossiers: DossierRecord[] = [...(resume?.dossiers ?? [])];
   /** A dossier as others see it: the anonymous label, and the full text with its JSON block. */
   const dossierView = (d: DossierRecord, title: (s: Seat) => string): DossierView | null => {
     const s = seats.find((x) => x.id === d.seat);
     return s ? { label: s.label, roleTitle: title(s), text: d.text } : null;
   };
-  let stoppedEarly: ConsiliumResult["stoppedEarly"] = null;
+  let stoppedEarly: ConsiliumResult["stoppedEarly"] = resume?.stoppedEarly ?? null;
   let report: string | null = null;
   let reportError: string | undefined;
-  let title: string | undefined;
+  let title: string | undefined = resume?.title;
+  const discussionDone = !!resume && (!!resume.stoppedEarly || (resume.rounds.at(-1)?.round ?? -1) >= panel.rounds.critique);
+  /** Participants in a resumed run whose new session has not had its preamble yet. */
+  const needsPreamble = new Set<string>();
+  /** Participants' ACP session ids: those of a resumed run, updated with the live ones. */
+  const sessionsField = (): { sessions?: Record<string, string> } => {
+    const ids: Record<string, string> = { ...(resume?.sessions ?? {}) };
+    for (const [id, a] of agents) if (a.sessionId) ids[id] = a.sessionId;
+    return Object.keys(ids).length ? { sessions: ids } : {};
+  };
+  /** Passes the result so far to `onCheckpoint`; the run can continue from it after a crash. */
+  const checkpoint = () => {
+    if (!opts.onCheckpoint) return;
+    opts.onCheckpoint({
+      seats: seats.map((s) => ({ ...s })),
+      moderator: { provider: panel.moderator.provider, model: panel.moderator.model, ...(moderatorModel ? { usedModel: moderatorModel } : {}), usedFallback },
+      rounds: [...rounds],
+      ...(dossiers.length ? { dossiers: [...dossiers] } : {}),
+      turns: [...turns],
+      dropped: [...dropped],
+      stoppedEarly,
+      userNotes: [...userNotes],
+      ...(moderatorNotes.length ? { moderatorNotes: [...moderatorNotes] } : {}),
+      ...(title ? { title } : {}),
+      ...sessionsField(),
+      ...(apartSeats.size ? { researchApart: [...apartSeats] } : {}),
+      report: null,
+      startedAt,
+      finishedAt: new Date().toISOString(),
+    });
+  };
   /** The moderator's title turn; awaited before the moderator gets any other prompt. */
   let titleTurn: Promise<void> = Promise.resolve();
 
   try {
     // Start participants and the moderator in parallel.
-    const startOne = async (name: string, provider: ProviderId, model: string | undefined, transport: "acp" | "headless") => {
-      const agent = await opts.createAgent({ name, provider, model, transport, workdir: opts.workdir });
+    const startOne = async (name: string, provider: ProviderId, model: string | undefined, transport: "acp" | "headless", instructions?: string, resumeSessionId?: string) => {
+      const agent = await opts.createAgent({ name, provider, model, transport, workdir: opts.workdir, ...(instructions ? { instructions } : {}), ...(resumeSessionId ? { resumeSessionId } : {}) });
       try {
         await agent.start(Math.min(timeoutMs, 120_000));
         return agent;
@@ -522,11 +598,13 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
       }
     };
 
+    // A resumed run whose discussion is over only needs the moderator for the report.
+    const toStart = discussionDone ? [] : seats.filter((s) => !dropped.some((d) => d.seat === s.id));
     const started = await Promise.allSettled([
-      ...seats.map((s) => startOne(s.id, s.provider, s.model, s.transport === "api" ? "acp" : s.transport)),
+      ...toStart.map((s) => startOne(s.id, s.provider, s.model, s.transport === "api" ? "acp" : s.transport, seatInstructions(s), resume?.sessions?.[s.id])),
       startOne("moderator", panel.moderator.provider, panel.moderator.model, panel.transport),
     ]);
-    seats.forEach((s, i) => {
+    toStart.forEach((s, i) => {
       const r = started[i]!;
       if (r.status === "fulfilled") {
         agents.set(s.id, r.value);
@@ -536,12 +614,13 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
         }
         emit({ type: "agent_started", seat: s.id, ok: true });
         noteModel(s.id, r.value);
+        if (r.value.resumed) continued.add(s.id);
       } else {
         emit({ type: "agent_started", seat: s.id, ok: false, error: errMsg(r.reason) });
         drop(s.id, `failed to start: ${errMsg(r.reason)}`);
       }
     });
-    const modStart = started[seats.length]!;
+    const modStart = started[toStart.length]!;
     if (modStart.status === "fulfilled") moderatorAgent = modStart.value;
     emit({ type: "agent_started", seat: "moderator", ok: modStart.status === "fulfilled", error: modStart.status === "rejected" ? errMsg(modStart.reason) : undefined });
 
@@ -557,18 +636,18 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
       for (const a of agents.values()) void a.close().catch(() => {});
     });
     const stopping = () => stopMode() !== "none";
-    if (alive().length < 2) throw new Error(`only ${alive().length} participant(s) could start; a consilium needs at least 2`);
+    if (!discussionDone && alive().length < 2) throw new Error(`only ${alive().length} participant(s) could start; a consilium needs at least 2`);
 
     // Round 0: independent positions. The idle moderator names the chat meanwhile.
     if (stopping()) throw new StoppedBeforeStart();
-    if (moderatorAgent) {
+    if (moderatorAgent && !title) {
       const mod = moderatorAgent;
       titleTurn = (async () => {
         const prompt = titlePrompt({ question: opts.question, language: panel.language });
         const r = await mod.send(prompt, { timeoutMs: Math.min(timeoutMs, 90_000) }).catch(
           (e: unknown): AgentTurnResult => ({ ok: false, text: "", events: [], durationMs: 0, error: { kind: "unknown", message: errMsg(e) } }),
         );
-        turns.push({ round: 0, seat: "moderator", kind: "title", prompt, text: r.text, ok: r.ok, error: r.error, attempts: 1, durationMs: r.durationMs, events: r.events });
+        turns.push({ round: 0, seat: "moderator", kind: "title", prompt, text: r.text, ok: r.ok, error: r.error, attempts: 1, durationMs: r.durationMs, events: r.events, ...(r.tokens ? { tokens: r.tokens } : {}) });
         const t = r.ok ? parseTitle(r.text) : null;
         if (t) {
           title = t;
@@ -576,28 +655,42 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
         }
       })();
     }
+    if (resume) {
+      // A new session has not seen a dossier written in the old one; a continued one has.
+      for (const d of dossiers) if (!continued.has(d.seat)) researchedApart.add(d.seat);
+      emit({ type: "resumed", afterRound: rounds.at(-1)?.round ?? -1, ...(continued.size ? { continued: [...continued] } : {}) });
+    }
+    checkpoint();
     // Deep Research phase: chosen seats research at length, in parallel, before anyone takes a position.
+    const researchDone = !!resume && (rounds.length > 0 || resume.turns.some((t) => t.kind === "research"));
     const researchers = alive().filter((s) => s.deepResearch);
-    if (researchers.length) {
+    if (researchers.length && !researchDone) {
       emit({ type: "research_start", seats: researchers.map((s) => s.id) });
       const found = await Promise.all(researchers.map((s) => research(s)));
       for (const d of found) if (d) dossiers.push(d);
       if (stopping()) throw new StoppedBeforeStart();
+      checkpoint();
     }
     const researched = new Set(dossiers.map((d) => d.seat));
     // With Deep Research on, the depth setting is off: every turn discusses the dossiers in full.
     const turnDepth: TurnDepth = researchers.length ? "unlimited" : panel.depth;
 
-    emit({ type: "round_start", round: 0 });
-    const latest = new Map<string, PeerPosition>();
-    const r0 = await Promise.all(
-      alive().map(async (s) => [s, await askPosition(s, 0, openingPrompt({ question: opts.question, role: s.role, seat: { label: s.label, roleTitle: s.role.title }, materials: opts.materials, language: panel.language, scenario, stance: s.stance, readsViaShell: PROVIDERS[s.provider].sandboxedShell === true, depth: turnDepth, researched: researched.has(s.id), ownDossier: researchedApart.has(s.id) ? dossiers.find((d) => d.seat === s.id)?.text : undefined }))] as const),
-    );
-    for (const [s, p] of r0) if (p) latest.set(s.id, p);
-    if (latest.size) rounds.push({ round: 0, positions: Object.fromEntries(latest) });
+    const latest = new Map<string, PeerPosition>(Object.entries(rounds.at(-1)?.positions ?? {}).filter(([id]) => agents.has(id)));
+    // A continued session remembers the discussion; only a new one needs the preamble.
+    if (resume && rounds.length) for (const s of alive()) if (latest.has(s.id) && !continued.has(s.id)) needsPreamble.add(s.id);
+    if (!rounds.some((r) => r.round === 0)) {
+      emit({ type: "round_start", round: 0 });
+      const r0 = await Promise.all(
+        alive().map(async (s) => [s, await askPosition(s, 0, openingPrompt({ question: opts.question, role: s.role, seat: { label: s.label, roleTitle: s.role.title }, materials: opts.materials, language: panel.language, scenario, stance: s.stance, readsViaShell: PROVIDERS[s.provider].sandboxedShell === true, depth: turnDepth, researched: researched.has(s.id), ownDossier: researchedApart.has(s.id) ? dossiers.find((d) => d.seat === s.id)?.text : undefined }))] as const),
+      );
+      for (const [s, p] of r0) if (p) latest.set(s.id, p);
+      if (latest.size) rounds.push({ round: 0, positions: Object.fromEntries(latest) });
+      checkpoint();
+    }
 
     // Critique rounds.
-    for (let round = 1; round <= panel.rounds.critique; round++) {
+    const afterRound = rounds.at(-1)?.round ?? 0;
+    for (let round = afterRound + 1; !stoppedEarly && round <= panel.rounds.critique; round++) {
       if (alive().length < 2 || stopping()) break;
       const note = opts.askUser ? await opts.askUser(round) : undefined;
       if (stopping()) break;
@@ -610,21 +703,33 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
         alive().map(async (s) => {
           const peers = alive().filter((o) => o.id !== s.id && snapshot.has(o.id)).map((o) => snapshot.get(o.id)!);
           // Each session keeps its own history, so others' dossiers are shown once, in the first critique round.
-          const peerDossiers = round === 1 ? dossiers.filter((d) => d.seat !== s.id).map((d) => dossierView(d, peerTitle)).filter((d): d is DossierView => !!d) : [];
-          return [s, await askPosition(s, round, critiquePrompt({ round, peers, userNote: note, language: panel.language, scenario, stance: s.stance, readsViaShell: PROVIDERS[s.provider].sandboxedShell === true, depth: turnDepth, dossiers: peerDossiers }))] as const;
+          const fresh = needsPreamble.has(s.id);
+          const peerDossiers = round === 1 || fresh ? dossiers.filter((d) => d.seat !== s.id).map((d) => dossierView(d, peerTitle)).filter((d): d is DossierView => !!d) : [];
+          const critique = critiquePrompt({ round, peers, userNote: note, language: panel.language, scenario, stance: s.stance, readsViaShell: PROVIDERS[s.provider].sandboxedShell === true, depth: turnDepth, dossiers: peerDossiers });
+          needsPreamble.delete(s.id);
+          const preamble = fresh
+            ? resumePreamble({ question: opts.question, role: s.role, seat: { label: s.label, roleTitle: s.role.title }, materials: opts.materials, language: panel.language, scenario, stance: s.stance, readsViaShell: PROVIDERS[s.provider].sandboxedShell === true, depth: turnDepth, afterRound: round - 1, own: snapshot.get(s.id)!, ownDossier: dossiers.find((d) => d.seat === s.id)?.text })
+            : "";
+          return [s, await askPosition(s, round, preamble + critique)] as const;
         }),
       );
+      const previous = new Map(latest);
       for (const [s, p] of results) if (p) latest.set(s.id, p);
       // After a stop, agents are closed: keep everyone not dropped, with their latest finished answer.
       const kept = (id: string) => agents.has(id) || (stopping() && !dropped.some((d) => d.seat === id));
       if (results.some(([, p]) => p)) rounds.push({ round, positions: Object.fromEntries([...latest].filter(([id]) => kept(id))) });
+      if (!stopping()) checkpoint();
 
       if (earlyStop && !stopping() && round < panel.rounds.critique && moderatorAgent) {
         await titleTurn;
         const seatsForModerator = alive()
           .filter((s) => latest.has(s.id))
           .map((s) => ({ ...latest.get(s.id)!, roleTitle: moderatorTitle(s) }));
-        const prompt = moderatorCheckPrompt({ question: opts.question, round, seats: seatsForModerator, language: panel.language, scenario });
+        const consensus = consensusOf(
+          results.map(([, p]) => p?.position),
+          results.map(([s]) => previous.get(s.id)?.position),
+        );
+        const prompt = moderatorCheckPrompt({ question: opts.question, round, seats: seatsForModerator, language: panel.language, scenario, consensus });
         const rec = await turn(moderatorAgent, "moderator", round, "moderator_check", prompt);
         turns.push(rec);
         const check = rec.ok ? parseModeratorCheck(rec.text) : null;
@@ -632,6 +737,7 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
           emit({ type: "moderator_check", round, continue: check.continue, reason: check.reason });
           if (!check.continue) {
             stoppedEarly = { afterRound: round, reason: check.reason };
+            checkpoint();
             break;
           }
         }
@@ -701,6 +807,8 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
     userNotes,
     ...(moderatorNotes.length ? { moderatorNotes } : {}),
     ...(title ? { title } : {}),
+    ...sessionsField(),
+    ...(apartSeats.size ? { researchApart: [...apartSeats] } : {}),
     report,
     reportError,
     startedAt,

@@ -45,7 +45,10 @@ class DemoAgent implements ConsiliumAgent {
     }
     await new Promise((r) => setTimeout(r, this.delayMs * (0.6 + Math.random() * 0.8)));
     const text = this.name === "librarian" ? librarianReply(prompt) : this.name.startsWith("moderator") ? moderatorReply(prompt) : participantReply(this.name, t, prompt);
-    return { ok: true, text, stopReason: "end_turn", events, durationMs: Date.now() - started };
+    // Plausible token counts: most input comes from the cache after the first turn, as with real agents.
+    const fresh = Math.round(prompt.length / 4);
+    const tokens = { input: t === 0 ? fresh + 18_000 : fresh, output: Math.round(text.length / 4), cachedRead: t === 0 ? 0 : 18_000 + t * 2_500, cachedWrite: t === 0 ? 0 : fresh };
+    return { ok: true, text, stopReason: "end_turn", events, durationMs: Date.now() - started, tokens };
   }
 
   async close(): Promise<void> {}

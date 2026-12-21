@@ -210,7 +210,16 @@ function Check({ agents, checking, ready, onRecheck }: { agents: AgentStatus[]; 
         ))}
       {agents.map((a, i) => {
         const api = a.mode === "api";
-        const install: [Mark, string] = checking === "install" && !a.version ? ["busy", t("checking")] : a.installed ? ["ok", a.version ?? t("yes")] : api ? ["ok", t("not needed")] : ["none", t("not found")];
+        const install: [Mark, string] =
+          checking === "install" && !a.version
+            ? ["busy", t("checking")]
+            : a.installed && a.outdated
+              ? ["warn", t("{v}, update to {min}", { v: a.version ?? "", min: a.outdated.version })]
+              : a.installed
+                ? ["ok", a.version ?? t("yes")]
+                : api
+                  ? ["ok", t("not needed")]
+                  : ["none", t("not found")];
         const login: [Mark, string] = api
           ? !a.keySource
             ? ["warn", t("no key")]
@@ -230,7 +239,7 @@ function Check({ agents, checking, ready, onRecheck }: { agents: AgentStatus[]; 
                 : ["warn", t("unknown")];
         const state: [Mark, string] = a.ready ? ["ok", t("ready")] : !a.installed && !api ? ["none", t("can be skipped")] : checking ? ["busy", t("checking")] : ["warn", t("not ready")];
         return (
-          <div class="card ob-row enter" key={a.provider} style={`--i:${i}`} title={a.detail && t(a.detail)}>
+          <div class="card ob-row enter" key={a.provider} style={`--i:${i}`} title={a.outdated ? t(a.outdated.why) : a.detail && t(a.detail)}>
             <AgentName a={a} />
             <div class="ob-cell">
               <span>{t("Installed")}</span>
@@ -315,7 +324,13 @@ function Install({ agents, node, checking, onRecheck }: { agents: AgentStatus[];
         .map((a) => (
           <div class="card ob-row slim enter" key={a.provider}>
             <AgentName a={a} />
-            <StatusMark mark="ok">{a.mode === "api" ? t("via API key, no CLI needed") : t("installed {v}", { v: a.version ?? "" }).trim()}</StatusMark>
+            {a.mode !== "api" && a.outdated ? (
+              <span title={t(a.outdated.why)}>
+                <StatusMark mark="warn">{t("{v}, update to {min}", { v: a.version ?? "", min: a.outdated.version })}</StatusMark>
+              </span>
+            ) : (
+              <StatusMark mark="ok">{a.mode === "api" ? t("via API key, no CLI needed") : t("installed {v}", { v: a.version ?? "" }).trim()}</StatusMark>
+            )}
           </div>
         ))}
       <div>
@@ -617,7 +632,7 @@ function AgentAccess({ setup, onChange }: { setup: SetupStatus; onChange: (s: Se
     <div class="ob-stack">
       <h1>{t("Calls from other agents")}</h1>
       <p class="ob-text">
-        {t("Claude Code, Codex, Gemini CLI or another agent with MCP support can start a consilium here with a scenario, wait for it and get the report with a link that opens it in Consilium. Each such run shows in the sidebar with the agent's mark, and a space's context still waits for your approval.")}
+        {t("Claude Code, Codex, Antigravity CLI or another agent with MCP support can start a consilium here with a scenario, wait for it and get the report with a link that opens it in Consilium. Each such run shows in the sidebar with the agent's mark, and a space's context still waits for your approval.")}
       </p>
       <div class="card ob-folder">
         <label class="menu-row field-switch">

@@ -1,5 +1,5 @@
 import type { AgentTurnResult } from "../../src/agents/acp-agent.js";
-import type { ConsiliumAgent } from "../../src/agents/agent.js";
+import type { ConsiliumAgent, SendOptions } from "../../src/agents/agent.js";
 import type { AgentFactory, AgentRequest } from "../../src/agents/factory.js";
 
 export type Reply = string | { error: NonNullable<AgentTurnResult["error"]> };
@@ -10,14 +10,19 @@ export class FakeAgent implements ConsiliumAgent {
   readonly prompts: string[] = [];
   /** Timeout of each turn, as the orchestrator passed it. */
   readonly timeouts: (number | undefined)[] = [];
+  /** Attachment paths of each turn, as the orchestrator passed them. */
+  readonly attachments: string[][] = [];
   closed = false;
   model?: string;
+  sessionId?: string;
+  resumed?: boolean;
   constructor(readonly name: string, private readonly script: Script, private readonly failStart = false) {}
   async start(): Promise<void> {
     if (this.failStart) throw new Error(`${this.name} cannot start`);
   }
-  async send(prompt: string, opts: { timeoutMs?: number } = {}): Promise<AgentTurnResult> {
+  async send(prompt: string, opts: SendOptions = {}): Promise<AgentTurnResult> {
     this.timeouts.push(opts.timeoutMs);
+    this.attachments.push((opts.attachments ?? []).map((a) => a.path));
     const reply = this.script(prompt, this.prompts.length);
     this.prompts.push(prompt);
     if (typeof reply === "string") return { ok: true, text: reply, stopReason: "end_turn", events: [], durationMs: 1 };
@@ -41,13 +46,18 @@ export function defaultScript(name: string): Script {
   return (_prompt, turn) => position(`${name} view ${turn}`);
 }
 
-export function fakeFactory(overrides: Record<string, Script | "fail-start"> = {}) {
+/** `resumable`: agents get a session id, and continue a session given as `resumeSessionId`. */
+export function fakeFactory(overrides: Record<string, Script | "fail-start"> = {}, opts: { resumable?: boolean } = {}) {
   const agents = new Map<string, FakeAgent>();
   const requests: AgentRequest[] = [];
   const factory: AgentFactory = async (req) => {
     requests.push(req);
     const o = overrides[req.name];
     const agent = new FakeAgent(req.name, o && o !== "fail-start" ? o : defaultScript(req.name), o === "fail-start");
+    if (opts.resumable) {
+      agent.sessionId = req.resumeSessionId ?? `${req.name}-session`;
+      agent.resumed = !!req.resumeSessionId;
+    }
     agents.set(req.name, agent);
     return agent;
   };

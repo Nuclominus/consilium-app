@@ -35,6 +35,30 @@ describe("AcpAgent", () => {
     await bad.close();
   });
 
+  it("sends the role as a system prompt only to agents that advertise it", async () => {
+    const workdir = await mkdtemp(path.join(os.tmpdir(), "consilium-test-"));
+    const capable = fakeAcpAgent([], { systemPrompt: true });
+    const a = new AcpAgent({ name: "a", workdir, systemPrompt: "You are the skeptic.", connect: (app) => app.connect(capable.app) });
+    await a.start();
+    expect(a.systemPromptApplied).toBe(true);
+    expect(capable.log.systemPrompt).toEqual({ mode: "append", content: [{ type: "text", text: "You are the skeptic." }] });
+    await a.close();
+
+    const plain = fakeAcpAgent([]);
+    const b = new AcpAgent({ name: "b", workdir, systemPrompt: "You are the skeptic.", connect: (app) => app.connect(plain.app) });
+    await b.start();
+    expect(b.systemPromptApplied).toBe(false);
+    expect(plain.log.systemPrompt).toBeUndefined();
+    await b.close();
+  });
+
+  it("returns the tokens the agent reported for the turn", async () => {
+    const { agent } = await setup([{ chunks: ["a"], usage: { inputTokens: 5, outputTokens: 2, cachedReadTokens: 40, cachedWriteTokens: 0, totalTokens: 47 } }, { chunks: ["b"] }]);
+    expect((await agent.send("one")).tokens).toEqual({ input: 5, output: 2, cachedRead: 40, cachedWrite: 0 });
+    expect((await agent.send("two")).tokens).toBeUndefined();
+    await agent.close();
+  });
+
   it("keeps one session across turns", async () => {
     const { agent, log } = await setup([{ chunks: ["one"] }, { chunks: ["two"] }]);
     expect((await agent.send("a")).text).toBe("one");
@@ -179,4 +203,34 @@ describe("model selection over ACP", () => {
     expect(fake.log.configSets).toEqual([]);
     await agent.close();
   });
+
+  it("continues an earlier session with session/resume and streams its answers", async () => {
+    const workdir = await mkdtemp(path.join(os.tmpdir(), "consilium-test-"));
+    const fake = fakeAcpAgent([{ chunks: ["still ", "here"] }], { resume: "ok", modeId: "locked" });
+    const agent = new AcpAgent({ name: "r", workdir, requiredModeId: "locked", resumeSessionId: "old-1", connect: (app) => app.connect(fake.app) });
+    await agent.start();
+    expect(fake.log.resumed).toEqual(["old-1"]);
+    expect(fake.log.created).toBe(0);
+    expect(agent.resumed).toBe(true);
+    expect(agent.sessionId).toBe("old-1");
+    expect((await agent.send("go on")).text).toBe("still here");
+    await agent.close();
+  });
+
+  it("opens a new session when resuming fails or is not offered", async () => {
+    const workdir = await mkdtemp(path.join(os.tmpdir(), "consilium-test-"));
+    const failing = fakeAcpAgent([], { resume: "fail" });
+    const a = new AcpAgent({ name: "f", workdir, resumeSessionId: "gone", connect: (app) => app.connect(failing.app) });
+    await a.start();
+    expect([a.resumed, a.sessionId, failing.log.created]).toEqual([false, "s1", 1]);
+    expect(a.resumeError).toBeTruthy();
+    await a.close();
+
+    const plain = fakeAcpAgent([]);
+    const b = new AcpAgent({ name: "p", workdir, resumeSessionId: "old", connect: (app) => app.connect(plain.app) });
+    await b.start();
+    expect([b.resumed, plain.log.resumed.length, plain.log.created]).toEqual([false, 0, 1]);
+    await b.close();
+  });
 });
+

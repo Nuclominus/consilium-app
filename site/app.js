@@ -75,7 +75,7 @@ const EN = {
   'alt-dossier': 'A participant\u2019s dossier with a chart, sources and research steps',
   'mcp-kicker': 'Calls from other agents',
   'mcp-title': 'Your agent can call a consilium',
-  'mcp-text': 'Claude Code, Codex or Gemini CLI connect over MCP: they start a consilium in the scenario they need, send clarifications and get the report back. You turn the permission on, and the session shows up in the app.',
+  'mcp-text': 'Claude Code, Codex or Antigravity CLI connect over MCP: they start a consilium in the scenario they need, send clarifications and get the report back. You turn the permission on, and the session shows up in the app.',
   'alt-mcp': 'Settings for calls from other agents with the Claude Code command',
   'ex-kicker': 'Export',
   'ex-title': 'Take the report with\u00a0you',

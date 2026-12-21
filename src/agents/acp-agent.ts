@@ -11,10 +11,12 @@ import {
   type ClientApp,
   type ClientConnection,
   type InitializeResponse,
+  type NewSessionResponse,
   type SessionUpdate,
   type StopReason,
 } from "@agentclientprotocol/sdk";
-import type { ConsiliumAgent } from "./agent.js";
+import { attachmentBlocks, type Attachment } from "../materials/attachments.js";
+import type { ConsiliumAgent, SendOptions } from "./agent.js";
 import { decidePermission, isInsideAny } from "./permission-policy.js";
 
 export interface AcpLaunch {
@@ -26,12 +28,80 @@ export interface AcpLaunch {
 export type AgentEvent =
   | { type: "text"; text: string }
   | { type: "thought"; text: string }
-  | { type: "tool_call"; id: string; title: string; kind: string; status: string }
+  | {
+      type: "tool_call";
+      id: string;
+      title: string;
+      kind: string;
+      status: string;
+      /** The agent's own tool name, where it tells it (Claude: "Agent", "Task", "WebSearch"…). */
+      tool?: string;
+      /** The subagent call this one ran under (Claude research helpers). */
+      parent?: string;
+      /** When the update arrived (ms since epoch): research steps get their timing from it. */
+      at?: number;
+    }
   | { type: "permission"; title: string; kind: string; allowed: boolean; reason: string }
   | { type: "fs_read"; path: string; allowed: boolean }
   | { type: "other"; update: string; data?: unknown };
 
 export type AgentErrorKind = "spawn" | "protocol" | "timeout" | "auth" | "rate_limit" | "cancelled" | "unknown";
+
+/**
+ * Tokens one turn used, as the agent reported them in the prompt response (ACP `usage`).
+ * `input` excludes the cache counters; `thought` is reasoning output where the agent breaks it out.
+ */
+export interface TurnTokens {
+  input: number;
+  output: number;
+  cachedRead: number;
+  cachedWrite: number;
+  thought?: number;
+}
+
+/**
+ * Reads the tokens of a prompt response defensively; null when the agent sent none.
+ * `usage` covers the agent's main loop. Claude and Codex also send `_meta.quota.model_usage`,
+ * which adds background calls and subagents (Deep Research) per model: summed when present.
+ */
+export function turnTokens(response: unknown): TurnTokens | null {
+  if (!response || typeof response !== "object") return null;
+  const r = response as { usage?: unknown; _meta?: { quota?: { model_usage?: { token_count?: unknown }[] } } | null };
+  const num = (u: Record<string, unknown>, ...keys: string[]) => {
+    for (const k of keys) if (typeof u[k] === "number" && Number.isFinite(u[k]) && (u[k] as number) >= 0) return u[k] as number;
+    return 0;
+  };
+  const read = (raw: unknown): TurnTokens | null => {
+    if (!raw || typeof raw !== "object") return null;
+    const u = raw as Record<string, unknown>;
+    const t: TurnTokens = {
+      input: num(u, "inputTokens"),
+      output: num(u, "outputTokens"),
+      cachedRead: num(u, "cachedReadTokens", "cachedInputTokens"),
+      cachedWrite: num(u, "cachedWriteTokens", "cacheWriteInputTokens"),
+    };
+    const thought = num(u, "thoughtTokens", "reasoningOutputTokens");
+    if (thought) t.thought = thought;
+    return t;
+  };
+  const perModel = Array.isArray(r._meta?.quota?.model_usage) ? r._meta!.quota!.model_usage!.map((m) => read(m?.token_count)).filter((t): t is TurnTokens => !!t) : [];
+  const parts = perModel.length ? perModel : [read(r.usage)].filter((t): t is TurnTokens => !!t);
+  if (!parts.length) return null;
+  const sum = addTokens(...parts);
+  return sum.input + sum.output + sum.cachedRead + sum.cachedWrite > 0 ? sum : null;
+}
+
+export function addTokens(...list: TurnTokens[]): TurnTokens {
+  const out: TurnTokens = { input: 0, output: 0, cachedRead: 0, cachedWrite: 0 };
+  for (const t of list) {
+    out.input += t.input;
+    out.output += t.output;
+    out.cachedRead += t.cachedRead;
+    out.cachedWrite += t.cachedWrite;
+    if (t.thought) out.thought = (out.thought ?? 0) + t.thought;
+  }
+  return out;
+}
 
 export interface AgentTurnResult {
   ok: boolean;
@@ -40,6 +110,10 @@ export interface AgentTurnResult {
   error?: { kind: AgentErrorKind; message: string };
   events: AgentEvent[];
   durationMs: number;
+  /** Materials sent with the prompt as images or documents (paths relative to the workdir). */
+  attached?: string[];
+  /** Tokens the turn used, when the agent reported them. */
+  tokens?: TurnTokens;
 }
 
 export interface AcpAgentOptions {
@@ -66,6 +140,16 @@ export interface AcpAgentOptions {
   model?: string;
   /** The model was already given at launch (Claude `_meta`): a name the selector does not list is not an error. */
   modelSetAtLaunch?: boolean;
+  /** The agent reads an embedded PDF blob as a document (claude-agent-acp); others get PDFs as paths only. */
+  pdfBlocks?: boolean;
+  /**
+   * Standing instructions for the whole session (the participant's role). Sent as an ACP
+   * `systemPrompt` in `append` mode when the agent advertises `sessionCapabilities.systemPrompt`;
+   * otherwise left out, and the role reaches the agent only through the turn prompts.
+   */
+  systemPrompt?: string;
+  /** Continue this ACP session (from an earlier process) with `session/resume`, when the agent supports it. */
+  resumeSessionId?: string;
   /** Alternative to `launch`, used by tests: connect the client app to an in-process agent. */
   connect?: (app: ClientApp) => ClientConnection;
 }
@@ -87,6 +171,8 @@ export class AcpAgent implements ConsiliumAgent {
   private currentEvents: AgentEvent[] | null = null;
   private currentOnEvent: ((e: AgentEvent) => void) | null = null;
   initializeResponse?: InitializeResponse;
+  /** The session was created with `systemPrompt`: the agent keeps the role as a system instruction. */
+  systemPromptApplied = false;
 
   get name(): string {
     return this.opts.name;
@@ -119,13 +205,23 @@ export class AcpAgent implements ConsiliumAgent {
     );
     this.initializeResponse = init;
 
-    this.session = await withTimeout(
+    const instructions = this.opts.systemPrompt?.trim();
+    const systemPrompt = instructions && init.agentCapabilities?.sessionCapabilities?.systemPrompt ? { mode: "append", content: [{ type: "text" as const, text: instructions }] } : undefined;
+    const resumed = this.opts.resumeSessionId && init.agentCapabilities?.sessionCapabilities?.resume ? await this.resumeSession(this.opts.resumeSessionId, timeoutMs) : null;
+    this.session = resumed ?? await withTimeout(
       this.connection.agent
-        .buildSession({ cwd: this.opts.workdir, mcpServers: [], ...(this.opts.sessionMeta ? { _meta: this.opts.sessionMeta } : {}) })
+        .buildSession({
+          cwd: this.opts.workdir,
+          mcpServers: [],
+          ...(systemPrompt ? { systemPrompt } : {}),
+          ...(this.opts.sessionMeta ? { _meta: this.opts.sessionMeta } : {}),
+        })
         .start(),
       timeoutMs,
       `${this.opts.name}: session/new timed out`,
     );
+    // A resumed session keeps the system prompt it was created with.
+    this.systemPromptApplied = !!systemPrompt || (!!resumed && !!instructions && !!init.agentCapabilities?.sessionCapabilities?.systemPrompt);
     const required = this.opts.requiredModeId;
     if (required) {
       const mode = currentModeId(this.session.newSessionResponse);
@@ -135,6 +231,44 @@ export class AcpAgent implements ConsiliumAgent {
     }
     if (this.opts.model) await this.applyModel(this.opts.model, timeoutMs);
     return init;
+  }
+
+  /** The ACP session id, to resume this session from another process later. */
+  get sessionId(): string | undefined {
+    return this.session?.sessionId;
+  }
+
+  /** `start()` continued the session given in `resumeSessionId` instead of opening a new one. */
+  resumed = false;
+  /** Why resuming failed, when `start()` fell back to a new session. */
+  resumeError?: string;
+
+  /**
+   * `session/resume` of a session another process created. The agent keeps its history; no
+   * replay is sent. Returns null (and a new session is opened) when the agent refuses.
+   */
+  private async resumeSession(sessionId: string, timeoutMs: number): Promise<ActiveSession | null> {
+    const agent = this.connection!.agent;
+    try {
+      const res = await withTimeout(
+        agent.request(methods.agent.session.resume, {
+          sessionId,
+          cwd: this.opts.workdir,
+          mcpServers: [],
+          ...(this.opts.sessionMeta ? { _meta: this.opts.sessionMeta } : {}),
+        }),
+        timeoutMs,
+        `${this.opts.name}: session/resume timed out`,
+      );
+      // The SDK routes updates only for sessions it attached; a resume response carries what a
+      // session/new response does except the id.
+      const attach = (agent as unknown as { attachSession(r: NewSessionResponse): ActiveSession }).attachSession.bind(agent);
+      this.resumed = true;
+      return attach({ ...res, sessionId });
+    } catch (e) {
+      this.resumeError = e instanceof Error ? e.message : String(e);
+      return null;
+    }
   }
 
   /** Models the agent offers for this session, from its ACP config options. */
@@ -165,7 +299,7 @@ export class AcpAgent implements ConsiliumAgent {
   }
 
   /** Sends one prompt turn and collects the streamed answer. */
-  async send(prompt: string, opts: { timeoutMs?: number; onEvent?: (e: AgentEvent) => void } = {}): Promise<AgentTurnResult> {
+  async send(prompt: string, opts: SendOptions = {}): Promise<AgentTurnResult> {
     const session = this.session;
     const connection = this.connection;
     if (!session || !connection) throw new Error(`${this.opts.name}: not started`);
@@ -183,7 +317,8 @@ export class AcpAgent implements ConsiliumAgent {
       void connection.agent.notify(methods.agent.session.cancel, { sessionId: session.sessionId }).catch(() => {});
     }, timeoutMs);
 
-    const promptPromise = session.prompt(prompt);
+    const { blocks, attached } = await this.attachments(opts.attachments);
+    const promptPromise = session.prompt(blocks.length ? [{ type: "text", text: prompt }, ...blocks] : prompt);
     const promptFailed = promptPromise.then(
       () => new Promise<never>(() => {}),
       (err: unknown) => ({ kind: "failed" as const, err }),
@@ -211,7 +346,9 @@ export class AcpAgent implements ConsiliumAgent {
           if (timedOut) {
             return this.finish(false, text, events, started, msg.stopReason, { kind: "timeout", message: `cancelled after ${timeoutMs} ms` });
           }
-          return this.finish(true, text, events, started, msg.stopReason);
+          const result = this.finish(true, text, events, started, msg.stopReason);
+          const tokens = turnTokens(msg.response);
+          return { ...result, ...(attached.length ? { attached } : {}), ...(tokens ? { tokens } : {}) };
         }
         const ev = toEvent(msg.update);
         if (ev) {
@@ -225,6 +362,13 @@ export class AcpAgent implements ConsiliumAgent {
       this.currentEvents = null;
       this.currentOnEvent = null;
     }
+  }
+
+  /** Content blocks for the attachments this agent accepts, by its `promptCapabilities`. */
+  private async attachments(list: Attachment[] | undefined): ReturnType<typeof attachmentBlocks> {
+    if (!list?.length) return { blocks: [], attached: [] };
+    const caps = this.initializeResponse?.agentCapabilities?.promptCapabilities;
+    return attachmentBlocks(list, { image: caps?.image === true, embeddedContext: caps?.embeddedContext === true, pdf: this.opts.pdfBlocks === true });
   }
 
   async close(): Promise<void> {
@@ -316,6 +460,15 @@ export class AcpAgent implements ConsiliumAgent {
   }
 }
 
+/** The tool name and the parent subagent call, from claude-agent-acp's `_meta.claudeCode`; other agents send neither. */
+function toolMeta(update: SessionUpdate): { tool?: string; parent?: string } {
+  const meta = (update as { _meta?: { claudeCode?: { toolName?: unknown; parentToolUseId?: unknown } } })._meta?.claudeCode;
+  return {
+    ...(typeof meta?.toolName === "string" ? { tool: meta.toolName } : {}),
+    ...(typeof meta?.parentToolUseId === "string" ? { parent: meta.parentToolUseId } : {}),
+  };
+}
+
 function toEvent(update: SessionUpdate): AgentEvent | null {
   switch (update.sessionUpdate) {
     case "agent_message_chunk":
@@ -323,9 +476,9 @@ function toEvent(update: SessionUpdate): AgentEvent | null {
     case "agent_thought_chunk":
       return update.content.type === "text" ? { type: "thought", text: update.content.text } : null;
     case "tool_call":
-      return { type: "tool_call", id: update.toolCallId, title: update.title, kind: update.kind ?? "other", status: update.status ?? "pending" };
+      return { type: "tool_call", id: update.toolCallId, title: update.title, kind: update.kind ?? "other", status: update.status ?? "pending", ...toolMeta(update), at: Date.now() };
     case "tool_call_update":
-      return { type: "tool_call", id: update.toolCallId, title: update.title ?? "", kind: update.kind ?? "other", status: update.status ?? "" };
+      return { type: "tool_call", id: update.toolCallId, title: update.title ?? "", kind: update.kind ?? "other", status: update.status ?? "", ...toolMeta(update), at: Date.now() };
     case "usage_update":
     case "session_info_update":
     case "current_mode_update":

@@ -17,7 +17,7 @@ While the research runs, the chat shows each participant's step (splitting the q
 - Depth is turned off: answers are not cut, and each participant reads and discusses the dossiers in full.
 - The other participants get the dossiers in the first critique round, and so does the moderator.
 - The moderator writes a fuller report.
-- Dossiers open from the report in a separate window, with contents, the research steps and sources.
+- Dossiers open from the report in a separate window, with contents, the research steps and sources. "Research steps" lists the subtopics the participant split the work into for its researchers (with each one's steps and time where known), and below them one line with the number of web searches, opened pages and files read. The right column scrolls separately from the dossier.
 
 ## Limits
 

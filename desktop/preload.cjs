@@ -30,6 +30,14 @@ contextBridge.exposeInMainWorld("consiliumHost", {
     ipcRenderer.on("consilium:sessions-changed", handler);
     return () => ipcRenderer.removeListener("consilium:sessions-changed", handler);
   },
+  /** App updates: the current state, a listener for changes, and a restart into a downloaded version. */
+  updateState: () => ipcRenderer.invoke("consilium:update-state"),
+  installUpdate: () => ipcRenderer.invoke("consilium:update-install"),
+  onUpdate: (listener) => {
+    const handler = (_event, state) => state && typeof state === "object" && listener(state);
+    ipcRenderer.on("consilium:update", handler);
+    return () => ipcRenderer.removeListener("consilium:update", handler);
+  },
   /** Path of a dropped file or folder, so it is read in place instead of uploaded. */
   pathForFile: (file) => {
     try {

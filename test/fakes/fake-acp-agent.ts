@@ -11,6 +11,8 @@ export interface FakeScript {
   hang?: boolean;
   /** Throw from session/prompt. */
   fail?: string;
+  /** ACP `usage` returned with the prompt response. */
+  usage?: Record<string, number>;
 }
 
 export interface FakeLog {
@@ -19,25 +21,43 @@ export interface FakeLog {
   prompts: string[];
   cancelled: number;
   sessionMeta?: unknown;
+  /** The `systemPrompt` of session/new, if any. */
+  systemPrompt?: unknown;
+  /** session/resume calls: the session ids asked for. */
+  resumed: string[];
+  /** session/new calls. */
+  created: number;
   /** session/set_config_option calls: configId=value. */
   configSets: string[];
+  /** Non-text content blocks per prompt turn, as "type:mimeType:uri". */
+  blocks: string[][];
 }
 
 /** In-process ACP agent that follows a script per prompt turn. */
-export function fakeAcpAgent(scripts: FakeScript[], opts: { modeId?: string; models?: { current: string; ids: string[] } } = {}): { app: AgentApp; log: FakeLog } {
-  const log: FakeLog = { prompts: [], cancelled: 0, configSets: [] };
+export function fakeAcpAgent(scripts: FakeScript[], opts: { modeId?: string; models?: { current: string; ids: string[] }; systemPrompt?: boolean; resume?: "ok" | "fail"; promptCapabilities?: { image?: boolean; embeddedContext?: boolean } } = {}): { app: AgentApp; log: FakeLog } {
+  const log: FakeLog = { prompts: [], cancelled: 0, configSets: [], resumed: [], created: 0, blocks: [] };
   let turn = 0;
   let cancel: (() => void) | null = null;
 
   const app = agent({ name: "fake" })
     .onRequest(methods.agent.initialize, () => ({
       protocolVersion: PROTOCOL_VERSION,
-      agentCapabilities: {},
+      agentCapabilities: {
+        sessionCapabilities: { ...(opts.systemPrompt ? { systemPrompt: {} } : {}), ...(opts.resume ? { resume: {} } : {}) },
+        ...(opts.promptCapabilities ? { promptCapabilities: opts.promptCapabilities } : {}),
+      },
       agentInfo: { name: "fake-agent", version: "1.0.0" },
       authMethods: [],
     }))
+    .onRequest(methods.agent.session.resume, ({ params }) => {
+      log.resumed.push(params.sessionId);
+      if (opts.resume === "fail") throw new Error("no such session");
+      return opts.modeId ? { modes: { currentModeId: opts.modeId, availableModes: [{ id: opts.modeId, name: opts.modeId }] } } : {};
+    })
     .onRequest(methods.agent.session.new, ({ params }) => {
+      log.created++;
       log.sessionMeta = params._meta;
+      log.systemPrompt = params.systemPrompt;
       const modes = opts.modeId ? { modes: { currentModeId: opts.modeId, availableModes: [{ id: opts.modeId, name: opts.modeId }] } } : {};
       const configOptions = opts.models
         ? {
@@ -66,6 +86,11 @@ export function fakeAcpAgent(scripts: FakeScript[], opts: { modeId?: string; mod
     .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
       const script = scripts[turn++] ?? { chunks: ["(no script)"] };
       log.prompts.push(params.prompt.map((b) => (b.type === "text" ? b.text : "")).join(""));
+      log.blocks.push(
+        params.prompt.flatMap((b) =>
+          b.type === "image" ? [`image:${b.mimeType}:${b.uri ?? ""}`] : b.type === "resource" ? [`resource:${"blob" in b.resource ? b.resource.mimeType : "text"}:${b.resource.uri}`] : [],
+        ),
+      );
       if (script.fail) throw new Error(script.fail);
 
       if (script.permission) {
@@ -106,7 +131,7 @@ export function fakeAcpAgent(scripts: FakeScript[], opts: { modeId?: string; mod
           update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
         });
       }
-      return { stopReason: "end_turn" as const };
+      return { stopReason: "end_turn" as const, ...(script.usage ? { usage: script.usage } : {}) };
     });
 
   return { app, log };

@@ -74,6 +74,31 @@ export function MapView({ detail, view, stanceTitles }: { detail: SessionDetail;
         )}
       </section>
 
+      {a.consensus && a.consensus.length > 0 && (
+        <section class="map-card">
+          <div class="head">
+            <h2>{t("Consensus by round")}</h2>
+            <span class="muted" style="font-size:12px">
+              {t("average confidence × how little positions moved")}
+            </span>
+          </div>
+          {a.consensus.map((c) => (
+            <div class="trail-row" key={c.round}>
+              <span class="name">{roundName(c.round)}</span>
+              <span class="trail" role="img" aria-label={`${roundName(c.round)}: ${pct(c.score)}`}>
+                <span class="bar" style={`width:${Math.max(c.score * 100, 2)}%`} />
+              </span>
+              <span class="val" title={t("average confidence {c}, changed conclusion: {n} of {total}, refined: {r}", { c: pct(c.avgConfidence), n: c.changed, total: c.total, r: c.refined ?? 0 })}>
+                {pct(c.score)}
+              </span>
+            </div>
+          ))}
+          <span class="muted" style="font-size:12px;line-height:1.4">
+            {t("A hint for the moderator, not a vote: it rises when participants are sure and stop changing their minds.")}
+          </span>
+        </section>
+      )}
+
       <div class="map-grid">
         <section class="map-card">
           <h2>{t("Who agrees with whom")}</h2>

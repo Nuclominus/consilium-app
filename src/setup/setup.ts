@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { AcpAgent, type ModelChoice } from "../agents/acp-agent.js";
-import { PROVIDERS, type ProviderId } from "../agents/providers.js";
+import { outdated, PROVIDERS, type ProviderId } from "../agents/providers.js";
 import { API_DEFAULT_MODELS } from "../agents/api-agent.js";
 import { listApiModels } from "../agents/api/models.js";
 import { classifyApiError } from "../agents/api/driver.js";
@@ -50,6 +50,8 @@ export interface AgentStatus {
   plan: string;
   installed: boolean;
   version?: string;
+  /** The installed CLI is older than Consilium needs: the version to update to, and why. */
+  outdated?: { version: string; why: string };
   /** null: not checked yet, or the check could not tell. */
   signedIn: boolean | null;
   ready: boolean;
@@ -105,7 +107,9 @@ async function checkAgent(id: ProviderId, login: boolean, store: ConnectionStore
     apiDefaultModel: API_DEFAULT_MODELS[id],
   };
   const v = await runProcess(spec.cli.command, spec.cli.versionArgs, { timeoutMs: 20_000 });
-  const installed = v.ok ? { installed: true, version: version(v.stdout || v.stderr) } : { installed: false };
+  const found = v.ok ? version(v.stdout || v.stderr) : undefined;
+  const old = outdated(spec, found);
+  const installed = v.ok ? { installed: true, version: found, ...(old ? { outdated: old } : {}) } : { installed: false };
   if (conn.mode === "api") {
     // Over the API the CLI is not needed: ready means a key that the provider accepts.
     if (!conn.keySource) return { ...base, ...installed, signedIn: false, ready: false, detail: "no API key" };

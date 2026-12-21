@@ -16,4 +16,6 @@ module.exports = {
   dmg: { ...build.dmg, title: "Consilium Dev" },
   // The release build owns consilium:// links.
   protocols: [],
+  // The dev build never updates itself: no latest-mac.yml, no app-update.yml.
+  publish: null,
 };
