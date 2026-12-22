@@ -4,7 +4,7 @@ import { Fragment, type RefObject } from "preact";
 import { PROVIDER_NAMES, chatTitle } from "../model";
 import { href } from "../router";
 import { SpaceBadge } from "../spaces";
-import type { SessionSummary, Space, Usage } from "../types";
+import { isLive, type SessionSummary, type Space, type Usage } from "../types";
 import { Icon } from "./icons";
 import { Logo } from "./Logo";
 import { useMenus } from "./menu";
@@ -12,13 +12,13 @@ import { SessionMenu, type SessionAction } from "./SessionMenu";
 import { api } from "../api";
 import { host } from "../host";
 import { SidebarResizer } from "./SidebarResize";
-import { locale, t } from "../i18n";
+import { locale, t, tn } from "../i18n";
 import { SidebarSettings, type Limit } from "./SidebarSettings";
 import { UpdateCard } from "./UpdateCard";
 
 const PROVIDERS = ["claude", "gemini", "gpt"];
 
-/** Space groups the person folded; kept across launches. */
+/** Space groups the person folded and lists of branches they opened (those start folded); kept across launches. */
 const FOLDED_KEY = "consilium-sidebar-folded";
 
 function loadFolded(): Set<string> {
@@ -49,7 +49,7 @@ function limitsOf(usage: Usage | null): Limit[] {
 }
 
 /** A finished session (or one with a report) opens on its report; a live one on its chat. */
-const sessionHref = (s: SessionSummary) => href({ page: "session", id: s.id, tab: (s.status === "done" || s.status === "stopped" || s.status === "failed") && s.hasReport ? "report" : "stream" });
+export const sessionHref = (s: SessionSummary) => href({ page: "session", id: s.id, tab: (s.status === "done" || s.status === "stopped" || s.status === "failed") && s.hasReport ? "report" : "stream" });
 
 const SHOWN = 3;
 
@@ -62,14 +62,18 @@ const STATUS_LABEL: Partial<Record<SessionSummary["status"], string>> = {
   interrupted: "interrupted, can continue",
 };
 
-const statusLabel = (s: SessionSummary["status"]) => {
+export const statusLabel = (s: SessionSummary["status"]) => {
   const label = STATUS_LABEL[s];
   return label ? t(label) : undefined;
 };
 
 interface RowProps {
   s: SessionSummary;
+  /** How deep it sits under the session it branched from; 0 on its own. */
+  depth: number;
   current: boolean;
+  /** Its branches can be folded away; absent when it has none. */
+  branches?: { count: number; folded: boolean; running: boolean; onToggle: () => void };
   /** The menu is open for this row. */
   menuOpen: boolean;
   onMenu: (s: SessionSummary, at: { x: number; y: number }) => void;
@@ -77,18 +81,46 @@ interface RowProps {
   onRenamed: (title: string | null) => void;
 }
 
-function SessionLink({ s, current, menuOpen, onMenu, renaming, onRenamed }: RowProps) {
-  const note = s.status === "review" ? t("Context ready · approve") : s.status === "preparing" ? t("Librarian is picking…") : null;
+interface TreeNode {
+  s: SessionSummary;
+  depth: number;
+  branches: TreeNode[];
+}
+
+/** Sessions with their branches inside; a branch whose parent is not in the list stands on its own. */
+function branchTree(items: SessionSummary[]): TreeNode[] {
+  const ids = new Set(items.map((s) => s.id));
+  const node = (s: SessionSummary, depth: number): TreeNode => ({ s, depth, branches: items.filter((b) => b.parent?.id === s.id).map((b) => node(b, depth + 1)) });
+  return items.filter((s) => !s.parent || !ids.has(s.parent.id)).map((s) => node(s, 0));
+}
+
+const descendants = (n: TreeNode): TreeNode[] => n.branches.flatMap((b) => [b, ...descendants(b)]);
+
+function SessionLink({ s, depth, current, branches, menuOpen, onMenu, renaming, onRenamed }: RowProps) {
+  const note = s.status === "review" ? t("Context ready · approve") : s.status === "preparing" ? t("Librarian is picking…") : s.parent ? t("Branch from round {n}", { n: s.parent.afterRound + 1 }) : null;
   const more = useRef<HTMLButtonElement>(null);
   if (renaming) return <RenameRow s={s} onDone={onRenamed} />;
   return (
     <div
-      class={`session-row${menuOpen ? " menu-open" : ""}`}
+      class={`session-row${menuOpen ? " menu-open" : ""}${s.parent ? " branch" : ""}${branches ? " has-branches" : ""}`}
+      style={depth ? `margin-left:${Math.min(depth, 3) * 14}px` : undefined}
       onContextMenu={(e) => {
         e.preventDefault();
         onMenu(s, { x: e.clientX, y: e.clientY });
       }}
     >
+      {branches && (
+        <button
+          type="button"
+          class="side-icon group-fold branches-fold"
+          aria-expanded={!branches.folded}
+          aria-label={branches.folded ? t("Show branches: “{title}”", { title: chatTitle(s, 40) }) : t("Hide branches: “{title}”", { title: chatTitle(s, 40) })}
+          title={branches.folded ? t("Show branches") : t("Hide branches")}
+          onClick={branches.onToggle}
+        >
+          <Icon name="chevronDown" size={14} stroke={2} />
+        </button>
+      )}
       <a
         class={`session-link${s.status === "review" ? " review" : ""}${note ? " noted" : ""}`}
         href={sessionHref(s)}
@@ -96,7 +128,13 @@ function SessionLink({ s, current, menuOpen, onMenu, renaming, onRenamed }: RowP
         title={s.requestedBy ? `${s.question}\n\n${t("Started by: {who}", { who: t(s.requestedBy) })}` : s.question}
       >
         <span class="session-line">
-          <span class={`dot ${s.status}`} aria-label={statusLabel(s.status)} />
+          {branches && s.status === "done" ? null : s.parent && s.status === "done" ? (
+            <span class="branch-mark" aria-hidden="true">
+              <Icon name="branch" size={14} stroke={2} />
+            </span>
+          ) : (
+            <span class={`dot ${s.status}`} aria-label={statusLabel(s.status)} />
+          )}
           <span class="q">{chatTitle(s)}</span>
           {s.deepResearch && (
             <span class="research-mark" aria-label={t("Deep Research")} title={t("Deep Research")}>
@@ -106,6 +144,11 @@ function SessionLink({ s, current, menuOpen, onMenu, renaming, onRenamed }: RowP
           {s.requestedBy && (
             <span class="agent-mark" aria-label={t("Started by {who}", { who: t(s.requestedBy) })}>
               {t(s.requestedBy)}
+            </span>
+          )}
+          {branches?.folded && (
+            <span class={`branch-count${branches.running ? " running" : ""}`} title={tn(branches.count, "{n} branch", "{n} branches")}>
+              {branches.count}
             </span>
           )}
         </span>
@@ -168,6 +211,8 @@ function RenameRow({ s, onDone }: { s: SessionSummary; onDone: (title: string | 
 export function Sidebar({
   sessions,
   usage,
+  version,
+  devTools,
   currentId,
   collapsed,
   onCollapse,
@@ -181,6 +226,9 @@ export function Sidebar({
 }: {
   sessions: SessionSummary[];
   usage: Usage | null;
+  /** The app's version, once known. */
+  version?: string;
+  devTools?: boolean;
   /** What has not loaded yet: those parts show placeholders of their own size. */
   loading?: { sessions: boolean; space: boolean; usage: boolean };
   currentId: string | null;
@@ -237,9 +285,26 @@ export function Sidebar({
         }),
     );
   };
-  const row = (s0: SessionSummary) => {
+  const row = (s0: SessionSummary, depth = 0, branches?: RowProps["branches"]) => {
     const s = titles[s0.id] ? { ...s0, title: titles[s0.id] } : s0;
-    return <SessionLink key={s.id} s={s} current={s.id === currentId} menuOpen={menu?.s.id === s.id} onMenu={onMenu} renaming={renaming === s.id} onRenamed={(t) => onRenamed(s, t)} />;
+    return <SessionLink key={s.id} s={s} depth={depth} branches={branches} current={s.id === currentId} menuOpen={menu?.s.id === s.id} onMenu={onMenu} renaming={renaming === s.id} onRenamed={(t) => onRenamed(s, t)} />;
+  };
+  const tree = (n: TreeNode) => {
+    if (!n.branches.length) return row(n.s, n.depth);
+    const key = `branches-open:${n.s.id}`;
+    const inside = descendants(n);
+    const isFolded = !folded.has(key);
+    // Folded branches still show the one that is open, so the highlight never disappears.
+    const kept = isFolded ? inside.find((x) => x.s.id === currentId) : undefined;
+    return (
+      <Fragment key={n.s.id}>
+        {row(n.s, n.depth, { count: inside.length, folded: isFolded, running: inside.some((x) => isLive(x.s.status)), onToggle: () => toggleFold(key) })}
+        <div class="group-list" data-open={!isFolded} aria-hidden={isFolded} inert={isFolded}>
+          <div class="group-list-in">{n.branches.filter((x) => x !== kept).map(tree)}</div>
+        </div>
+        {kept && row(kept.s, kept.depth)}
+      </Fragment>
+    );
   };
   useEffect(() => {
     if (query === "") searchRef.current?.focus();
@@ -277,7 +342,7 @@ export function Sidebar({
         </button>
         <div class="rail-spacer" />
         <UpdateCard rail />
-        <SidebarSettings limits={limits} loading={!usage && loading.usage} rail onExpand={() => onCollapse(false)} />
+        <SidebarSettings version={version} devTools={devTools} limits={limits} loading={!usage && loading.usage} rail onExpand={() => onCollapse(false)} />
       </nav>
     );
 
@@ -286,8 +351,11 @@ export function Sidebar({
   const known = new Set(spaces.map((x) => x.id));
   // Pinned chats first, whatever their space; then "Recent" holds chats without a space
   // (or of a space that was removed), then one group per space.
-  const pinned = sessions.filter((x) => x.pinned);
-  const rest = sessions.filter((x) => !x.pinned);
+  // A branch stays under its pinned parent.
+  const byId = new Map(sessions.map((x) => [x.id, x]));
+  const isPinned = (x: SessionSummary): boolean => !!x.pinned || (!!x.parent && byId.has(x.parent.id) && isPinned(byId.get(x.parent.id)!));
+  const pinned = sessions.filter(isPinned);
+  const rest = sessions.filter((x) => !isPinned(x));
   const groups: { key: string; space: Space | null; items: SessionSummary[] }[] = [
     { key: "", space: null, items: rest.filter((x) => !x.space || !known.has(x.space)) },
     ...spaces.map((sp) => ({ key: sp.id, space: sp, items: rest.filter((x) => x.space === sp.id) })),
@@ -313,9 +381,11 @@ export function Sidebar({
     if (!g.space && g.items.length === 0 && spaces.length > 0) return null;
     const all = expanded.has(g.key);
     const isFolded = !!g.space && folded.has(g.key);
-    let items = all ? g.items : g.items.slice(0, SHOWN);
+    const roots = branchTree(g.items);
+    let items = all ? roots : roots.slice(0, SHOWN);
     const open = g.items.find((x) => x.id === currentId);
-    if (!all && open && !items.includes(open)) items = [...items, open];
+    const openRoot = open && roots.find((n) => n.s === open || descendants(n).some((x) => x.s === open));
+    if (!all && openRoot && !items.includes(openRoot)) items = [...items, openRoot];
     // A folded group still shows the chat that is open, so the highlight never disappears.
     const kept = isFolded && open ? open : null;
     const here = (g.space?.id ?? null) === (space?.id ?? null);
@@ -370,7 +440,7 @@ export function Sidebar({
                     <Icon name="plus" size={16} stroke={2} />
                     <span class="grow one-line">{t("New question in {name}", { name: sp.name })}</span>
                   </button>
-                  {g.items.length > SHOWN && (
+                  {roots.length > SHOWN && (
                     <button
                       type="button"
                       class="menu-item"
@@ -382,7 +452,7 @@ export function Sidebar({
                       }}
                     >
                       <Icon name="history" size={16} />
-                      <span class="grow">{t("Show all chats · {n}", { n: g.items.length })}</span>
+                      <span class="grow">{t("Show all chats · {n}", { n: roots.length })}</span>
                     </button>
                   )}
                   <button type="button" class="menu-item" role="menuitem" onClick={() => (menus.set(null), onSettings(sp))}>
@@ -405,20 +475,20 @@ export function Sidebar({
           // Folding animates height and opacity together; the list stays mounted while closed.
           <div class="group-list" data-open={!isFolded} aria-hidden={isFolded} inert={isFolded}>
             <div class="group-list-in">
-              {items.filter((x) => x !== kept).map(row)}
-              {g.items.length > SHOWN && (
+              {items.filter((x) => x.s !== kept).map(tree)}
+              {roots.length > SHOWN && (
                 <button type="button" class="show-all" aria-expanded={all} onClick={() => toggleAll(g.key)}>
-                  {all ? t("Collapse") : t("Show all · {n}", { n: g.items.length })}
+                  {all ? t("Collapse") : t("Show all · {n}", { n: roots.length })}
                 </button>
               )}
             </div>
           </div>
         ) : (
           <>
-            {items.map(row)}
-            {g.items.length > SHOWN && (
+            {items.map(tree)}
+            {roots.length > SHOWN && (
               <button type="button" class="show-all" aria-expanded={all} onClick={() => toggleAll(g.key)}>
-                {all ? t("Collapse") : t("Show all · {n}", { n: g.items.length })}
+                {all ? t("Collapse") : t("Show all · {n}", { n: roots.length })}
               </button>
             )}
           </>
@@ -479,7 +549,7 @@ export function Sidebar({
                 {t("Nothing found")}
               </div>
             )}
-            {found.map(row)}
+            {found.map((s) => row(s))}
           </>
         ) : loading.sessions ? (
           <div class="side-skel" aria-busy="true" aria-label={t("Loading sessions")}>
@@ -496,7 +566,7 @@ export function Sidebar({
                   <Icon name="pin" size={14} />
                   <span class="grow">{t("Pinned")}</span>
                 </div>
-                {pinned.map(row)}
+                {branchTree(pinned).map(tree)}
               </div>
             )}
             {groups.map((g) =>
@@ -525,7 +595,7 @@ export function Sidebar({
       )}
       <div class="side-foot">
         <UpdateCard rail={false} />
-        <SidebarSettings limits={limits} loading={!usage && loading.usage} rail={false} />
+        <SidebarSettings version={version} devTools={devTools} limits={limits} loading={!usage && loading.usage} rail={false} />
       </div>
       <SidebarResizer />
     </nav>

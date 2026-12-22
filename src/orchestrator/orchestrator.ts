@@ -16,6 +16,8 @@ import {
   resumePreamble,
   researchPrompt,
   synthesisPrompt,
+  type BranchView,
+  type DiscussionView,
   type DossierView,
   type PeerPosition,
   type TurnDepth,
@@ -144,6 +146,22 @@ export interface RunOptions {
    * title are kept; every agent starts a new session and gets its own latest position back.
    */
   resume?: ConsiliumResult;
+  /** This run is a "what if" branch: `resume` holds the parent's rounds, and the condition opens the next one. */
+  parent?: BranchOrigin;
+}
+
+/** Where a "what if" branch left its parent session. */
+export interface BranchOrigin {
+  /** The parent session. */
+  id: string;
+  /** Rounds up to this one came from the parent; 0 is the opening round. */
+  afterRound: number;
+  /** The new condition. */
+  note: string;
+  /** How many of the result's turns came from the parent, which already paid for them. */
+  turns: number;
+  /** How the parent ended, kept here so the branch does not depend on the parent's folder. */
+  main: BranchView["main"];
 }
 
 /** How the person stops a running consilium. */
@@ -197,7 +215,7 @@ export interface ConsiliumResult {
   moderatorNotes?: string[];
   /** Short chat title from the moderator; absent when it could not write one. */
   title?: string;
-  /** ACP session id per participant, so a resumed run can continue the same sessions. */
+  /** ACP session id per participant and of the moderator ("moderator"), to resume a run or ask a question after the report. */
   sessions?: Record<string, string>;
   /** Seats whose Deep Research ran in a separate session (their discussion session has not seen the dossier). */
   researchApart?: string[];
@@ -209,10 +227,37 @@ export interface ConsiliumResult {
   finishedAt: string;
 }
 
+/** The result with only the turns this session ran itself: a branch starts with its parent's. */
+export function ownTurns(r: ConsiliumResult, parent?: BranchOrigin): ConsiliumResult {
+  return parent ? { ...r, turns: r.turns.slice(parent.turns) } : r;
+}
+
+/** The note each critique round opened with. The result lists notes without rounds, so the prompts tell. */
+export function notesByRound(r: ConsiliumResult): Map<number, string> {
+  const out = new Map<number, string>();
+  const notes = [...(r.userNotes ?? [])];
+  const critiques = r.turns.filter((t) => t.kind === "critique");
+  for (const round of [...new Set(critiques.map((t) => t.round))].sort((a, b) => a - b)) {
+    if (!notes.length) break;
+    if (critiques.some((t) => t.round === round && t.prompt.includes(`:\n${notes[0]}\n`))) out.set(round, notes.shift()!);
+  }
+  return out;
+}
+
 const LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
-/** The moderator's report prompt from the finished discussion; a live run and a regenerated report share it. */
-export function reportPrompt(args: {
+/** What other participants see as a seat's title: the stance only when the scenario reveals it, the model only when critique is not anonymous. */
+export function peerTitle(s: Seat, panel: Panel, scenario?: Scenario): string {
+  const base = scenario?.reveal_stances && s.stance ? `${s.role.title}, side: ${scenario.stances[s.stance]?.title ?? s.stance}` : s.role.title;
+  return panel.anonymous_critique ? base : `${base}, model: ${PROVIDERS[s.provider].label.split(" ")[0]}${s.model ? ` ${s.model}` : ""}`;
+}
+
+/** A participant's standing instructions, the same in the run and in a question after the report. */
+export function seatInstructions(seat: Seat, scenario?: Scenario): string {
+  return participantInstructions({ seat: { label: seat.label, roleTitle: seat.role.title }, role: seat.role, scenario, stance: seat.stance });
+}
+
+export interface DiscussionArgs {
   question: string;
   language: string;
   scenario?: Scenario;
@@ -222,11 +267,20 @@ export function reportPrompt(args: {
   userNotes: string[];
   moderatorNotes?: string[];
   dossiers: DossierRecord[];
-}): string {
+  parent?: BranchOrigin;
+}
+
+/** The moderator's report prompt from the finished discussion; a live run and a regenerated report share it. */
+export function reportPrompt(args: DiscussionArgs): string {
+  return synthesisPrompt(discussionView(args));
+}
+
+/** The finished discussion as the moderator sees it. */
+export function discussionView(args: DiscussionArgs): DiscussionView {
   const seatOf = (id: string) => args.seats.find((x) => x.id === id);
   // The moderator always sees the stance.
   const title = (s: Seat) => (s.stance ? `${s.role.title}, stance: ${args.scenario?.stances[s.stance]?.title ?? s.stance}` : s.role.title);
-  return synthesisPrompt({
+  return {
     question: args.question,
     rounds: args.rounds.map((r) => ({
       round: r.round,
@@ -240,13 +294,14 @@ export function reportPrompt(args: {
     userNotes: args.userNotes,
     moderatorNotes: args.moderatorNotes ?? [],
     scenario: args.scenario,
+    ...(args.parent ? { branch: args.parent } : {}),
     dossiers: args.dossiers
       .map((d): DossierView | null => {
         const s = seatOf(d.seat);
         return s ? { label: s.label, roleTitle: title(s), text: d.text } : null;
       })
       .filter((d): d is DossierView => !!d),
-  });
+  };
 }
 
 export interface RegeneratedReport {
@@ -255,6 +310,8 @@ export interface RegeneratedReport {
   /** The synthesis turn, for the transcript. */
   turn: TurnRecord;
   moderator: ConsiliumResult["moderator"];
+  /** The moderator's new ACP session: the one to ask about this report. */
+  sessionId?: string;
 }
 
 /**
@@ -266,6 +323,7 @@ export async function regenerateReport(opts: {
   panel: Panel;
   scenario?: Scenario;
   result: ConsiliumResult;
+  parent?: BranchOrigin;
   createAgent: AgentFactory;
   workdir: string;
 }): Promise<RegeneratedReport> {
@@ -280,6 +338,7 @@ export async function regenerateReport(opts: {
     userNotes: result.userNotes ?? [],
     moderatorNotes: result.moderatorNotes ?? [],
     dossiers: result.dossiers ?? [],
+    parent: opts.parent,
   });
   // Older transcripts may predate a timeout field: fall back to ten minutes.
   const timeoutMs = Math.max(panel.turn_timeout || 600, result.dossiers?.length ? panel.research_timeout || 0 : 0) * 1000;
@@ -306,7 +365,7 @@ export async function regenerateReport(opts: {
         if (r.ok || (r.error?.kind !== "timeout" && r.error?.kind !== "unknown")) break;
       }
       const moderator = { provider: c.provider, model: c.model, ...(agent.model ? { usedModel: agent.model } : {}), usedFallback: c.fallback };
-      if (turn.ok && turn.text.trim()) return { report: normalizeReport(turn.text), turn, moderator };
+      if (turn.ok && turn.text.trim()) return { report: normalizeReport(turn.text), turn, moderator, ...(agent.sessionId ? { sessionId: agent.sessionId } : {}) };
       error = `${turn.error?.kind ?? "empty"}: ${turn.error?.message ?? "the moderator wrote nothing"}`;
     } finally {
       await agent.close().catch(() => {});
@@ -324,12 +383,7 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
   const timeoutMs = panel.turn_timeout * 1000;
   const scenario = opts.scenario;
   const earlyStop = scenario?.early_stop ?? panel.rounds.early_stop;
-  /** Title shown to other participants: the stance only when the scenario reveals it. */
-  const anonymous = panel.anonymous_critique;
-  const peerTitle = (s: Seat) => {
-    const base = scenario?.reveal_stances && s.stance ? `${s.role.title}, side: ${scenario.stances[s.stance]?.title ?? s.stance}` : s.role.title;
-    return anonymous ? base : `${base}, model: ${PROVIDERS[s.provider].label.split(" ")[0]}${s.model ? ` ${s.model}` : ""}`;
-  };
+  const titleForPeers = (s: Seat) => peerTitle(s, panel, scenario);
   const stop = opts.stop;
   const stopMode = () => stop?.requested ?? "none";
   let stoppedAtRound = 0;
@@ -478,10 +532,8 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
       text: stripJsonBlock(text),
       position,
     });
-    return { label: seat.label, roleTitle: peerTitle(seat), position, text };
+    return { label: seat.label, roleTitle: titleForPeers(seat), position, text };
   };
-
-  const seatInstructions = (seat: Seat): string => participantInstructions({ seat: { label: seat.label, roleTitle: seat.role.title }, role: seat.role, scenario, stance: seat.stance });
 
   /** Seats whose research ran in a separate session: their discussion session has not seen the dossier. */
   const researchedApart = new Set<string>(resume?.researchApart ?? []);
@@ -496,7 +548,7 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
    */
   const researchSession = async (seat: Seat): Promise<ConsiliumAgent | null> => {
     if (!PROVIDERS[seat.provider].researchSubagents || seat.transport !== "acp") return null;
-    const agent = await opts.createAgent({ name: `${seat.id}-research`, provider: seat.provider, model: seat.model, transport: "acp", workdir: opts.workdir, subagents: true, instructions: seatInstructions(seat) }).catch(() => null);
+    const agent = await opts.createAgent({ name: `${seat.id}-research`, provider: seat.provider, model: seat.model, transport: "acp", workdir: opts.workdir, subagents: true, instructions: seatInstructions(seat, scenario) }).catch(() => null);
     if (!agent) return null;
     const ok = await agent.start(Math.min(timeoutMs, 120_000)).then(
       () => true,
@@ -555,10 +607,13 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
   const discussionDone = !!resume && (!!resume.stoppedEarly || (resume.rounds.at(-1)?.round ?? -1) >= panel.rounds.critique);
   /** Participants in a resumed run whose new session has not had its preamble yet. */
   const needsPreamble = new Set<string>();
-  /** Participants' ACP session ids: those of a resumed run, updated with the live ones. */
+  /** ACP session ids: the participants' from a resumed run, updated with the live ones, and the moderator's. */
   const sessionsField = (): { sessions?: Record<string, string> } => {
     const ids: Record<string, string> = { ...(resume?.sessions ?? {}) };
     for (const [id, a] of agents) if (a.sessionId) ids[id] = a.sessionId;
+    // A resumed run or a fallback has another moderator session: never keep the old id.
+    delete ids.moderator;
+    if (moderatorAgent?.sessionId) ids.moderator = moderatorAgent.sessionId;
     return Object.keys(ids).length ? { sessions: ids } : {};
   };
   /** Passes the result so far to `onCheckpoint`; the run can continue from it after a crash. */
@@ -601,7 +656,7 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
     // A resumed run whose discussion is over only needs the moderator for the report.
     const toStart = discussionDone ? [] : seats.filter((s) => !dropped.some((d) => d.seat === s.id));
     const started = await Promise.allSettled([
-      ...toStart.map((s) => startOne(s.id, s.provider, s.model, s.transport === "api" ? "acp" : s.transport, seatInstructions(s), resume?.sessions?.[s.id])),
+      ...toStart.map((s) => startOne(s.id, s.provider, s.model, s.transport === "api" ? "acp" : s.transport, seatInstructions(s, scenario), resume?.sessions?.[s.id])),
       startOne("moderator", panel.moderator.provider, panel.moderator.model, panel.transport),
     ]);
     toStart.forEach((s, i) => {
@@ -643,7 +698,7 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
     if (moderatorAgent && !title) {
       const mod = moderatorAgent;
       titleTurn = (async () => {
-        const prompt = titlePrompt({ question: opts.question, language: panel.language });
+        const prompt = titlePrompt({ question: opts.parent?.note ?? opts.question, language: panel.language });
         const r = await mod.send(prompt, { timeoutMs: Math.min(timeoutMs, 90_000) }).catch(
           (e: unknown): AgentTurnResult => ({ ok: false, text: "", events: [], durationMs: 0, error: { kind: "unknown", message: errMsg(e) } }),
         );
@@ -658,7 +713,8 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
     if (resume) {
       // A new session has not seen a dossier written in the old one; a continued one has.
       for (const d of dossiers) if (!continued.has(d.seat)) researchedApart.add(d.seat);
-      emit({ type: "resumed", afterRound: rounds.at(-1)?.round ?? -1, ...(continued.size ? { continued: [...continued] } : {}) });
+      // A new branch has nothing to pick up again: its own first turns are still ahead.
+      if (resume.turns.length !== opts.parent?.turns) emit({ type: "resumed", afterRound: rounds.at(-1)?.round ?? -1, ...(continued.size ? { continued: [...continued] } : {}) });
     }
     checkpoint();
     // Deep Research phase: chosen seats research at length, in parallel, before anyone takes a position.
@@ -692,8 +748,11 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
     const afterRound = rounds.at(-1)?.round ?? 0;
     for (let round = afterRound + 1; !stoppedEarly && round <= panel.rounds.critique; round++) {
       if (alive().length < 2 || stopping()) break;
-      const note = opts.askUser ? await opts.askUser(round) : undefined;
+      const condition = opts.parent && round === opts.parent.afterRound + 1 ? opts.parent.note : undefined;
+      const added = opts.askUser ? await opts.askUser(round) : undefined;
       if (stopping()) break;
+      const note = [condition, added].filter(Boolean).join("\n\n") || undefined;
+      const earlierNotes = [...userNotes];
       if (note) userNotes.push(note);
       currentRound = round;
       emit({ type: "round_start", round });
@@ -704,11 +763,11 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
           const peers = alive().filter((o) => o.id !== s.id && snapshot.has(o.id)).map((o) => snapshot.get(o.id)!);
           // Each session keeps its own history, so others' dossiers are shown once, in the first critique round.
           const fresh = needsPreamble.has(s.id);
-          const peerDossiers = round === 1 || fresh ? dossiers.filter((d) => d.seat !== s.id).map((d) => dossierView(d, peerTitle)).filter((d): d is DossierView => !!d) : [];
-          const critique = critiquePrompt({ round, peers, userNote: note, language: panel.language, scenario, stance: s.stance, readsViaShell: PROVIDERS[s.provider].sandboxedShell === true, depth: turnDepth, dossiers: peerDossiers });
+          const peerDossiers = round === 1 || fresh ? dossiers.filter((d) => d.seat !== s.id).map((d) => dossierView(d, titleForPeers)).filter((d): d is DossierView => !!d) : [];
+          const critique = critiquePrompt({ round, peers, userNote: note, condition: !!condition, language: panel.language, scenario, stance: s.stance, readsViaShell: PROVIDERS[s.provider].sandboxedShell === true, depth: turnDepth, dossiers: peerDossiers });
           needsPreamble.delete(s.id);
           const preamble = fresh
-            ? resumePreamble({ question: opts.question, role: s.role, seat: { label: s.label, roleTitle: s.role.title }, materials: opts.materials, language: panel.language, scenario, stance: s.stance, readsViaShell: PROVIDERS[s.provider].sandboxedShell === true, depth: turnDepth, afterRound: round - 1, own: snapshot.get(s.id)!, ownDossier: dossiers.find((d) => d.seat === s.id)?.text })
+            ? resumePreamble({ question: opts.question, role: s.role, seat: { label: s.label, roleTitle: s.role.title }, materials: opts.materials, language: panel.language, scenario, stance: s.stance, readsViaShell: PROVIDERS[s.provider].sandboxedShell === true, depth: turnDepth, afterRound: round - 1, own: snapshot.get(s.id)!, ownDossier: dossiers.find((d) => d.seat === s.id)?.text, notes: earlierNotes, branched: !!opts.parent })
             : "";
           return [s, await askPosition(s, round, preamble + critique)] as const;
         }),
@@ -751,7 +810,7 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
     }
 
     // Synthesis by the moderator, with the fallback if needed.
-    const synthesis = reportPrompt({ question: opts.question, language: panel.language, scenario, seats, rounds, dropped, userNotes, moderatorNotes, dossiers });
+    const synthesis = reportPrompt({ question: opts.question, language: panel.language, scenario, seats, rounds, dropped, userNotes, moderatorNotes, dossiers, parent: opts.parent });
     const trySynthesis = async (agent: ConsiliumAgent, name: string): Promise<boolean> => {
       emit({ type: "synthesis_start", moderator: name });
       // After Deep Research the report is long: give it the research turn's time, not a normal turn's.

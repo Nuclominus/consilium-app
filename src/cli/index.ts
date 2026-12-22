@@ -172,6 +172,29 @@ program
     }
   });
 
+const devTools = process.env.CONSILIUM_DEV_TOOLS === "1";
+
+if (devTools) {
+  program
+    .command("eval")
+    .description("Оцінка: набір питань із відомими відповідями через панелі й окремих агентів")
+    .argument("[set]", "набір питань: basic-uk, basic-en або власний з evals/*.yaml", "basic-uk")
+    .option("-p, --panels <names>", "панелі через кому")
+    .option("-a, --agents <names>", "агенти без консиліуму через кому, за потреби з моделлю: claude:sonnet,gpt")
+    .option("--resume <id>", "продовжити призупинений прогін")
+    .option("-o, --out <dir>", "тека сесій (типово тека додатка)")
+    .option("-y, --yes", "не питати підтвердження", false)
+    .option("--demo", "демо-агенти замість справжніх (без витрати лімітів)", false)
+    .action(async (set: string, o: { panels?: string; agents?: string; resume?: string; out?: string; yes: boolean; demo: boolean }) => {
+      try {
+        await (await import("./eval.js")).evalCommand(set, { ...o, out: path.resolve(o.out ?? (await appSessionsDir())) });
+      } catch (err) {
+        console.error(`Помилка: ${err instanceof Error ? err.message : String(err)}`);
+        process.exitCode = 1;
+      }
+    });
+}
+
 program
   .command("connect <provider>")
   .description("Підключити агента через підписку (CLI) або API-ключ")
@@ -233,7 +256,7 @@ program
     // Outside agents reach this server through `consilium mcp`, with their own token from agent-api.json.
     const { writeAgentApi, removeAgentApi } = await import("../mcp/discovery.js");
     const agentToken = randomBytes(24).toString("base64url");
-    const { server, sessions } = createConsiliumServer({ sessionsDir: path.resolve(out), createAgent: factory, ledger: o.demo ? null : undefined, token, liveLimits: !o.demo, listModels, agentToken, devTools: process.env.CONSILIUM_DEV_TOOLS === "1" });
+    const { server, sessions, evals } = createConsiliumServer({ sessionsDir: path.resolve(out), createAgent: factory, ledger: o.demo ? null : undefined, token, liveLimits: !o.demo, listModels, agentToken, devTools });
     // Headless: leave once nothing runs and nobody asked for a while (the MCP bridge starts it again).
     const idleMs = (o.idleExit ?? (o.headless ? 10 : 0)) * 60_000;
     if (idleMs > 0) {
@@ -241,7 +264,7 @@ program
       server.on("request", () => (last = Date.now()));
       setInterval(() => {
         void sessions.list().then((all) => {
-          if (all.some((x) => ["preparing", "review", "running"].includes(x.status))) last = Date.now();
+          if (evals.activeId || sessions.asking() || all.some((x) => ["preparing", "review", "running"].includes(x.status))) last = Date.now();
           else if (Date.now() - last > idleMs) forget();
         });
       }, Math.min(30_000, idleMs)).unref();

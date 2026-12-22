@@ -35,6 +35,7 @@ export type ProgressEvent =
   | { type: "model"; seat: string; model: string }
   | { type: "round_start"; round: number }
   | { type: "resumed"; afterRound: number }
+  | { type: "branched"; afterRound: number }
   | { type: "thinking"; seat: string; round: number }
   | { type: "tool"; seat: string; title: string; kind: string }
   | { type: "answered"; seat: string; round: number; thesis: string; confidence?: number; durationMs: number; text: string; position: Position | null }
@@ -55,7 +56,11 @@ export type ProgressEvent =
   | { type: "context_failed"; space: string; error: string }
   | { type: "context_review" }
   | { type: "context_approved"; packs: { space: string; name: string; entries: number; bytes: number; assetBytes: number; budgetKb: number }[] }
-  | { type: "context_skipped" };
+  | { type: "context_skipped" }
+  | { type: "followup_asked"; id: string; seat: string; question: string }
+  | { type: "followup_tool"; id: string; title: string }
+  | { type: "followup_answered"; id: string; seat: string; text: string; durationMs: number }
+  | { type: "followup_failed"; id: string; seat: string; error: string };
 
 export interface LoggedEvent {
   seq: number;
@@ -86,6 +91,8 @@ export interface SessionSummary {
   pinned?: boolean;
   /** At least one participant ran Deep Research before the discussion. */
   deepResearch?: boolean;
+  /** A "what if" branch: the session it came from, the last shared round (0 is the opening one) and the new condition. */
+  parent?: { id: string; afterRound: number; note: string };
 }
 
 export interface PanelParticipant {
@@ -132,6 +139,14 @@ export interface SessionDetail extends SessionSummary {
   limitsSpent?: { provider: string; fiveHour?: { points: number; reset?: boolean }; sevenDay?: { points: number; reset?: boolean } }[];
   /** Tokens each provider's agents reported over the session (input excludes the cache counters). */
   tokensUsed?: { provider: string; input: number; output: number; cachedRead: number; cachedWrite: number; thought?: number }[];
+  /** Scripted demo agents ran it: questions after the report use no limits either. */
+  demo?: boolean;
+  /** Seat ids (and "moderator") that can be asked a question after the report. */
+  askable?: string[];
+  /** Such a question is being answered now; the answer comes over the event stream. */
+  asking?: boolean;
+  /** About how many percentage points of the provider's 5-hour window one turn of a seat uses. */
+  turnCosts?: Record<string, number>;
 }
 
 /** A dossier as the report lists it (src/server/sessions.ts). */
@@ -197,6 +212,8 @@ export interface MetaRole {
 }
 
 export interface Meta {
+  /** The app's own version, such as "0.6.3". */
+  version: string;
   panels: MetaPanel[];
   scenarios: { id: string; title: string; description: string; requiresStances: string[]; stances: Record<string, string>; /** Set when the scenario forces early stop on or off. */ earlyStop?: boolean }[];
   roles: MetaRole[];
@@ -316,3 +333,89 @@ export interface ReviewItem {
   reason?: string;
 }
 
+
+export interface EvalQuestion {
+  id: string;
+  question: string;
+  answer: string;
+  check: "exact" | "number" | "judge";
+  tolerance: number;
+}
+
+/** What to compare: a panel, or one agent answering without a consilium. */
+export type EvalChoice = { panel: string } | { agent: ProviderId };
+
+export interface EvalColumn {
+  id: string;
+  kind: "panel" | "agent";
+  name: string;
+  providers: ProviderId[];
+}
+
+export interface EvalCell {
+  column: string;
+  question: string;
+  status: "pending" | "running" | "correct" | "wrong" | "failed";
+  /** The consilium behind a panel's answer. */
+  sessionId?: string;
+  answer?: string;
+  /** A single agent's whole answer. */
+  text?: string;
+  reason?: string;
+  /** Provider that judged; absent when code compared the answers. */
+  judge?: ProviderId;
+  model?: string;
+  dropped?: number;
+  error?: string;
+}
+
+export interface EvalScore {
+  column: string;
+  correct: number;
+  graded: number;
+  failed: number;
+  accuracy: number | null;
+  avgMs: number | null;
+  tokens: number;
+  limits: { provider: ProviderId; points: number }[];
+  dropped: number;
+}
+
+export interface EvalRun {
+  id: string;
+  set: { id: string; name: string; language: string };
+  questions: EvalQuestion[];
+  columns: EvalColumn[];
+  cells: EvalCell[];
+  status: "running" | "pausing" | "paused" | "done";
+  pauseReason?: "person" | "limit" | "errors" | "interrupted";
+  startedAt: string;
+  activeMs: number;
+  scores: EvalScore[];
+  remainingMs: number;
+}
+
+export interface EvalSummary {
+  id: string;
+  name: string;
+  status: EvalRun["status"];
+  startedAt: string;
+  done: number;
+  total: number;
+  columns: string[];
+  best: number | null;
+}
+
+export interface EvalInfo {
+  sets: { id: string; name: string; language: string; questions: EvalQuestion[] }[];
+  runs: EvalSummary[];
+  active: string | null;
+}
+
+export interface EvalForecast {
+  runs: number;
+  ms: number;
+  columns: { id: string; ms: number }[];
+  limits: { provider: ProviderId; percent: number | null }[];
+  basedOn: number;
+}

@@ -160,3 +160,25 @@ export function tokensUsed(result: ConsiliumResult): ProviderTokens[] {
   }
   return [...byProvider].map(([provider, list]) => ({ provider, ...addTokens(...list) }));
 }
+
+/**
+ * Roughly how many percentage points of its provider's 5-hour window one more turn of each seat
+ * (and of the moderator) uses, from what this session used. Seats whose window reset meanwhile,
+ * or whose limits are unknown, are left out.
+ */
+export function turnCosts(result: ConsiliumResult, spent: LimitSpend[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  const seats = [...result.seats.map((s) => ({ id: s.id, provider: s.provider as string })), { id: "moderator", provider: result.moderator.provider as string }];
+  // Cached input counts for about a tenth of fresh input.
+  const weight = (t: TurnTokens) => t.input + t.output + t.cachedWrite + t.cachedRead / 10;
+  for (const s of seats) {
+    const window = spent.find((l) => l.provider === s.provider)?.fiveHour;
+    if (!window || window.reset) continue;
+    const ofProvider = result.turns.filter((t) => t.ok && seats.find((x) => x.id === t.seat)?.provider === s.provider);
+    const own = ofProvider.filter((t) => t.seat === s.id && t.kind !== "title" && t.kind !== "research");
+    if (!own.length) continue;
+    const total = ofProvider.reduce((n, t) => n + (t.tokens ? weight(t.tokens) : 0), 0);
+    out[s.id] = total > 0 && ofProvider.every((t) => t.tokens) ? (window.points * own.reduce((n, t) => n + weight(t.tokens!), 0)) / own.length / total : window.points / ofProvider.length;
+  }
+  return out;
+}

@@ -19,7 +19,7 @@ The agents run on your subscriptions (or on an API key), and everything happens 
 
 | Section | What it covers |
 |---|---|
-| [1. Getting started](01-getting-started.md) | Installing, updates, first launch, connecting agents, language and theme |
+| [1. Getting started](01-getting-started.md) | Installing, updates, change log, reporting a bug, first launch, connecting agents, language and theme |
 | [2. Asking a question](02-asking.md) | The question box, participants and roles, scenarios, depth, rounds, files and links |
 | [3. Spaces and the librarian](03-spaces.md) | Working with a project folder, mentions with @, picking the context |
 | [4. A consilium in progress](04-consilium.md) | What you see live, notes between rounds, stopping |

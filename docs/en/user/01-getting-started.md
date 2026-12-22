@@ -18,6 +18,14 @@ If a consilium is running, Consilium asks first: restarting stops the agents, an
 
 > **Under the hood.** The app reads the latest release on the [releases page](https://github.com/Nuclominus/consilium-app/releases) and installs an update only if it is signed with the same Apple certificate as the installed version. Automatic updates work from the version that introduced them: from an older version, update once by hand with the `.dmg`. The "Consilium Dev" build never updates itself.
 
+### Version and change log
+
+The version you have is on the last line of the **Settings** menu at the bottom of the sidebar. The list icon in the bottom right corner of the home screen opens the release page of this version on GitHub, with its changes in Ukrainian and English.
+
+## Reporting a bug
+
+The bug icon next to it opens a new GitHub issue in your browser with a short template: what happened, how to repeat it, what you expected. Consilium adds only its own version and your macOS version. Nothing is sent until you submit the issue yourself; you need a GitHub account, and issues are public, so leave out private data.
+
 ## First launch
 
 On first launch Consilium walks you through a short setup. You can open it again at any time: menu **File › Agent settings** or the "Agent settings" button in the sidebar.

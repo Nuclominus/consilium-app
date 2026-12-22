@@ -52,7 +52,7 @@ const THEMES: { mode: ThemeMode; label: () => string }[] = [
  * behind a single row (or the rail's limit bars). The menu lives in <body>, since the sidebar
  * clips what is inside it, and opens above the row or beside the rail.
  */
-export function SidebarSettings({ limits, loading, rail, onExpand }: { limits: Limit[]; loading: boolean; rail: boolean; onExpand?: () => void }) {
+export function SidebarSettings({ version, devTools, limits, loading, rail, onExpand }: { version?: string; devTools?: boolean; limits: Limit[]; loading: boolean; rail: boolean; onExpand?: () => void }) {
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -187,11 +187,24 @@ export function SidebarSettings({ limits, loading, rail, onExpand }: { limits: L
               <span class="grow">{t("Agent settings")}</span>
               <Icon name="chevronRight" size={14} stroke={2} />
             </a>
+            {devTools && (
+              <a class="menu-item" role="menuitem" href="/eval" onClick={() => setOpen(false)}>
+                <Icon name="check" size={16} />
+                <span class="grow">{t("Evaluation")}</span>
+                <Icon name="chevronRight" size={14} stroke={2} />
+              </a>
+            )}
             {rail && onExpand && (
               <button type="button" class="menu-item" role="menuitem" onClick={() => (setOpen(false), onExpand())}>
                 <Icon name="sidebar" size={16} />
                 <span class="grow">{t("Expand sidebar")}</span>
               </button>
+            )}
+            {version && (
+              <>
+                <div class="menu-sep" />
+                <div class="menu-note settings-version">{t("Version {version}", { version })}</div>
+              </>
             )}
           </div>,
           document.body,

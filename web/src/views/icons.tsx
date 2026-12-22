@@ -1,5 +1,6 @@
 /** Stroke icons from the agent-chat mockups (24px grid). */
 const PATHS = {
+  check: "m5 12.5 4.5 4.5L19 7.5",
   plus: "M12 5v14M5 12h14",
   search: "M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12zM20 20l-4.5-4.5",
   folder: "M3 7h6l2 2h10v10H3z",
@@ -31,12 +32,20 @@ const PATHS = {
   move: "M3 7h6l2 2h10v10H3zM11 14h6M14 11l3 3-3 3",
   /** Deep Research: a magnifier over lines of text. */
   research: "M10 4a6 6 0 1 0 0 12a6 6 0 1 0 0-12zM20 20l-5.2-5.2M7.5 8.5h5M7.5 11.5h3.5",
+  branch: "M6 4v16M6 14c0-5 12-2 12-8M15 8l3-3 3 3",
   followUp: "M4 6h11a5 5 0 0 1 0 10H8M11 12l-4 4 4 4",
   /** Write again: a circular arrow. */
   regenerate: "M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5",
+  /** What changed: a list with a spark. */
+  changelog: "M4 6h8M4 12h9M4 18h16M18 3v8M14 7h8",
+  bug: "M8 10a4 4 0 0 1 8 0v5a4 4 0 0 1-8 0zM9 7.5a3 3 0 0 1 6 0M12 11v8M8 11 4.5 9M16 11l3.5-2M8 14H4M16 14h4M8.3 16.5 5 19M15.7 16.5 19 19",
 } as const;
 
 export type IconName = keyof typeof PATHS;
+
+/** The same icon as an HTML string, for markup built outside JSX. */
+export const iconHtml = (name: IconName, size: number): string =>
+  `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${PATHS[name]}"/></svg>`;
 
 export function Icon({ name, size = 18, stroke = 1.8 }: { name: IconName; size?: number; stroke?: number }) {
   return (

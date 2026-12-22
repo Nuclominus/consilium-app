@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, realpath, stat } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
@@ -11,7 +11,9 @@ import { BUILTIN_DIR, ConfigError, deleteUserRole, listPresets, loadPanel, loadR
 import { DepthSchema, ParticipantSchema } from "../config/schema.js";
 import { LEDGER, type SessionRequest } from "../session/run.js";
 import { summarizeLedger } from "../usage/ledger.js";
-import { SessionBusyError, SessionManager } from "./sessions.js";
+import { EvalError, EvalManager } from "../eval/runner.js";
+import { ColumnChoiceSchema } from "../eval/types.js";
+import { endsStream, SessionBusyError, SessionManager } from "./sessions.js";
 import { writeZip } from "./zip.js";
 import { demoFactory } from "../agents/demo-agent.js";
 import { ALL_PROVIDERS, checkAgents, clearModelsCache, listModels, nodeVersion, verifyKey, readSettings, SETTINGS_FILE, writeSettings, type ProviderModels } from "../setup/setup.js";
@@ -204,10 +206,25 @@ const NoteSchema = z.object({
   to: z.enum(["all", "moderator"]).optional(),
 });
 
+const AskSchema = z.object({
+  /** Participant id, letter or role title, or "moderator". */
+  seat: z.string().trim().min(1).max(200),
+  question: z.string().trim().min(1).max(8000),
+});
+
+const BranchSchema = z.object({
+  /** The last round to keep; 0 is the opening round. */
+  afterRound: z.number().int().min(0),
+  note: z.string().trim().min(1).max(4000),
+  rounds: z.number().int().min(1).max(3).default(1),
+});
+
 /** Turns a refused note into the HTTP answer. */
 function noteRefused(r: "not_running" | "too_late"): HttpError {
   return new HttpError(409, r === "too_late" ? "the moderator is already writing the report; the note would not be read" : "session is not running");
 }
+
+const EvalPlanSchema = z.object({ set: z.string().min(1).max(64), columns: z.array(ColumnChoiceSchema).min(1).max(12) });
 
 const RoleBodySchema = z.object({
   title: z.string().trim().min(1).max(80),
@@ -256,6 +273,12 @@ export function mcpBridgePath(): string {
   return file.replace(`${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`);
 }
 
+/** The app's version: package.json sits two levels up both in the repo and in the app bundle. */
+export function appVersion(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  return (JSON.parse(readFileSync(path.resolve(here, "../../package.json"), "utf8")) as { version: string }).version;
+}
+
 class HttpError extends Error {
   constructor(
     readonly status: number,
@@ -265,11 +288,12 @@ class HttpError extends Error {
   }
 }
 
-export function createConsiliumServer(opts: ServerOptions): { server: http.Server; sessions: SessionManager } {
+export function createConsiliumServer(opts: ServerOptions): { server: http.Server; sessions: SessionManager; evals: EvalManager } {
   const sessions = new SessionManager({ sessionsDir: opts.sessionsDir, createAgent: opts.createAgent, ledger: opts.ledger, configDirs: opts.configDirs, limits: () => currentLimits(true) });
   const store = opts.connections ?? defaultConnections;
   const webDir = opts.webDir ?? defaultWebDir();
   const ledger = opts.ledger === undefined ? LEDGER : opts.ledger;
+  const evals = new EvalManager({ sessions, createAgent: opts.createAgent, configDirs: opts.configDirs, ledger });
   let uploads = new UploadStore(path.join(opts.sessionsDir, ".uploads"));
   let uploadsReady = uploads.reset();
   const settingsFile = opts.settingsFile ?? SETTINGS_FILE;
@@ -308,7 +332,7 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
 
   const server = http.createServer((req, res) => {
     handle(req, res).catch((err: unknown) => {
-      const status = err instanceof SessionBusyError ? 409 : err instanceof HttpError || err instanceof UploadError || err instanceof SpaceError ? err.status : err instanceof ConfigError ? 400 : 500;
+      const status = err instanceof SessionBusyError ? 409 : err instanceof HttpError || err instanceof UploadError || err instanceof SpaceError || err instanceof EvalError ? err.status : err instanceof ConfigError ? 400 : 500;
       const message = err instanceof Error ? err.message : String(err);
       if (!res.headersSent) sendJson(res, status, { error: message });
       else res.end();
@@ -352,7 +376,7 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
     if (req.method !== "GET" && req.method !== "HEAD") checkWriteRequest(req, isFileBody ? "application/octet-stream" : "application/json");
 
     // GET /api/meta
-    if (req.method === "GET" && parts.length === 2 && parts[1] === "meta") return sendJson(res, 200, { ...(await meta(opts.configDirs)), devTools: !!opts.devTools });
+    if (req.method === "GET" && parts.length === 2 && parts[1] === "meta") return sendJson(res, 200, { ...(await meta(opts.configDirs)), version: appVersion(), devTools: !!opts.devTools });
 
     // GET /api/usage
     if (req.method === "GET" && parts.length === 2 && parts[1] === "usage") {
@@ -433,6 +457,7 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
         if (sessionsDir !== undefined) {
           if (!opts.sessionsDirChangeable) throw new HttpError(403, "the sessions folder is fixed for this server");
           if (!path.isAbsolute(sessionsDir)) throw new HttpError(400, "sessions folder must be an absolute path");
+          if (evals.activeId) throw new HttpError(409, "an evaluation is running; pause it before moving the sessions folder");
           await mkdir(sessionsDir, { recursive: true });
           sessions.setSessionsDir(sessionsDir);
           uploads = new UploadStore(path.join(sessionsDir, ".uploads"));
@@ -513,11 +538,13 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
       throw new HttpError(405, "method not allowed");
     }
 
+    if (parts[1] === "evals" && opts.devTools) return handleEvals(req, res, parts);
+
     if (parts[1] !== "sessions") throw new HttpError(404, "not found");
 
     // GET /api/sessions, POST /api/sessions
     if (parts.length === 2) {
-      if (req.method === "GET") return sendJson(res, 200, await sessions.list());
+      if (req.method === "GET") return sendJson(res, 200, (await sessions.list()).filter((s) => !s.evalRun));
       if (req.method === "POST") {
         const body = NewSessionSchema.safeParse(await readJson(req));
         if (!body.success) throw new HttpError(400, z.prettifyError(body.error));
@@ -583,14 +610,14 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
       return sendJson(res, 200, { removed: true, trashed: !!opts.trash });
     }
 
-    // GET /api/sessions/:id/events?after=N  (server-sent events, live sessions only)
+    // GET /api/sessions/:id/events?after=N  (server-sent events: a live session, or a question asked after the report)
     if (parts.length === 4 && parts[3] === "events" && req.method === "GET") {
       const after = Number(url.searchParams.get("after") ?? 0) || 0;
       res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store", Connection: "keep-alive" });
       res.write(": consilium\n\n");
       const unsubscribe = sessions.subscribe(id, after, (e) => {
         res.write(`id: ${e.seq}\ndata: ${JSON.stringify(e)}\n\n`);
-        if (e.event.type === "saved" || e.event.type === "failed") res.end();
+        if (endsStream(e.event)) res.end();
       });
       if (!unsubscribe) {
         res.write(`event: end\ndata: {}\n\n`);
@@ -630,6 +657,9 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
       return sendJson(res, 202, { queued: true });
     }
 
+    // POST /api/sessions/:id/ask {seat, question}: ask one participant or the moderator after the report
+    if (parts.length === 4 && parts[3] === "ask" && req.method === "POST") return sendJson(res, 202, await ask(id, await readJson(req)));
+
     // POST /api/sessions/:id/stop {mode: "summarize" | "cancel"}
     if (parts.length === 4 && parts[3] === "stop" && req.method === "POST") {
       const body = StopSchema.safeParse(await readJson(req));
@@ -651,6 +681,18 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
       if (r === "missing") throw new HttpError(404, "nothing to resume: the session finished or has no checkpoint");
       if (r === "busy") throw new HttpError(409, "the session is already running");
       return sendJson(res, 202, { resumed: true });
+    }
+
+    // POST /api/sessions/:id/branch {afterRound, note, rounds?}: a new session that goes on from that round under a new condition
+    if (parts.length === 4 && parts[3] === "branch" && req.method === "POST") {
+      const body = BranchSchema.safeParse(await readJson(req));
+      if (!body.success) throw new HttpError(400, z.prettifyError(body.error));
+      const r = await sessions.branch(id, body.data);
+      if (r === "missing") throw new HttpError(404, "no finished consilium to branch from");
+      if (r === "no_round") throw new HttpError(400, "the consilium has no such round");
+      if (r === "too_few") throw new HttpError(409, "fewer than 2 participants were left after that round");
+      if (r === "busy") throw new HttpError(409, "the session is running or its report is being written");
+      return sendJson(res, 201, r);
     }
 
     // POST /api/sessions/:id/regenerate-report: the moderator writes the report again (dev tools only)
@@ -699,6 +741,42 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
       return;
     }
 
+    throw new HttpError(404, "not found");
+  }
+
+  /** Evaluations: question sets with known answers, run through panels and single agents. */
+  async function handleEvals(req: http.IncomingMessage, res: http.ServerResponse, parts: string[]): Promise<void> {
+    const plan = async () => {
+      const body = EvalPlanSchema.safeParse(await readJson(req));
+      if (!body.success) throw new HttpError(400, z.prettifyError(body.error));
+      return body.data;
+    };
+    // GET /api/evals; POST /api/evals {set, columns}; POST /api/evals/forecast {set, columns}
+    if (parts.length === 2 && req.method === "GET") return sendJson(res, 200, { sets: await evals.sets(), runs: await evals.list(), active: evals.activeId });
+    if (parts.length === 2 && req.method === "POST") {
+      const p = await plan();
+      return sendJson(res, 201, await evals.start(p.set, p.columns));
+    }
+    const id = parts[2]!;
+    if (parts.length === 3 && id === "forecast" && req.method === "POST") {
+      const p = await plan();
+      return sendJson(res, 200, await evals.forecast(p.set, p.columns));
+    }
+    // GET /api/evals/:id; GET /api/evals/:id/report.md; POST /api/evals/:id/pause|resume
+    if (parts.length === 3 && req.method === "GET") {
+      const run = await evals.get(id);
+      if (!run) throw new HttpError(404, "no such evaluation");
+      return sendJson(res, 200, run);
+    }
+    if (parts.length === 4 && parts[3] === "report.md" && req.method === "GET") {
+      const md = await evals.report(id);
+      if (md === null) throw new HttpError(404, "no such evaluation");
+      res.writeHead(200, { "Content-Type": "text/markdown; charset=utf-8", "Content-Disposition": `attachment; filename="consilium-eval-${id}.md"` });
+      res.end(md);
+      return;
+    }
+    if (parts.length === 4 && parts[3] === "pause" && req.method === "POST") return sendJson(res, 202, evals.pause(id));
+    if (parts.length === 4 && parts[3] === "resume" && req.method === "POST") return sendJson(res, 202, await evals.resume(id));
     throw new HttpError(404, "not found");
   }
 
@@ -792,6 +870,8 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
         if (!sessions.stop(id, body.data.mode)) throw new HttpError(409, "session is not running");
         return sendJson(res, 202, { stopping: body.data.mode });
       }
+      // POST /api/agent/sessions/:id/ask {seat, question}
+      if (parts.length === 5 && parts[4] === "ask" && req.method === "POST") return sendJson(res, 202, await ask(id, await readJson(req)));
       // POST /api/agent/sessions/:id/notes {text, to}
       if (parts.length === 5 && parts[4] === "notes" && req.method === "POST") {
         const body = NoteSchema.safeParse(await readJson(req));
@@ -865,11 +945,35 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
     return undefined;
   }
 
+  async function ask(id: string, raw: unknown): Promise<{ id: string; seat: string }> {
+    const body = AskSchema.safeParse(raw);
+    if (!body.success) throw new HttpError(400, z.prettifyError(body.error));
+    const r = await sessions.ask(id, body.data.seat, body.data.question);
+    if (r === "missing") throw new HttpError(404, "no finished consilium to ask about");
+    if (r === "busy") throw new HttpError(409, "the consilium is still running, or another question is being answered; wait for it");
+    if (r === "no_seat") {
+      const s = await sessions.get(id);
+      throw new HttpError(400, `no such participant: ${body.data.seat}. You can ask: ${s?.askable?.join(", ") || "nobody"}`);
+    }
+    return r;
+  }
+
   /** Status of a session an agent started; other chats stay private to the person. */
   async function agentStatus(id: string) {
     const s = await sessions.get(id);
     if (!s || !s.requestedBy) throw new HttpError(404, "no such session started by an agent");
     const reportFile = s.reportMd ? path.join(sessions.sessionsDir, id, "report.md") : undefined;
+    const start = s.events.find((e) => e.event.type === "starting")?.event;
+    const roleOf = (id: string) => {
+      const seat = start?.type === "starting" ? start.seats.find((x) => x.id === id) : undefined;
+      return seat ? `${seat.role.title}${seat.stance ? `, ${seat.stance}` : ""}` : id;
+    };
+    const followUps = new Map<string, { id: string; seat: string; question: string; status: "answering" | "answered" | "failed"; answer?: string; error?: string }>();
+    for (const { event: e } of s.events) {
+      if (e.type === "followup_asked") followUps.set(e.id, { id: e.id, seat: e.seat, question: e.question, status: "answering" });
+      else if (e.type === "followup_answered") Object.assign(followUps.get(e.id) ?? {}, { status: "answered", answer: e.text });
+      else if (e.type === "followup_failed") Object.assign(followUps.get(e.id) ?? {}, { status: "failed", error: e.error });
+    }
     const failed = [...s.events].reverse().find((e) => e.event.type === "failed");
     return {
       id,
@@ -884,10 +988,12 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
       link: `consilium://session/${encodeURIComponent(id)}/report`,
       ...(reportFile ? { reportFile } : {}),
       report: s.status === "done" || s.status === "stopped" ? s.report : null,
+      ...(s.askable?.length ? { participants: s.askable.map((seat) => ({ seat, role: roleOf(seat) })) } : {}),
+      ...(followUps.size ? { followUps: [...followUps.values()] } : {}),
     };
   }
 
-  return { server, sessions };
+  return { server, sessions, evals };
 }
 
 /**

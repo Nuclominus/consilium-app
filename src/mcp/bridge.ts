@@ -16,7 +16,7 @@ import { AGENT_API_FILE, readAgentApi, type AgentApiInfo } from "./discovery.js"
  */
 
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "consilium", title: "Consilium", version: "0.6.3" };
+const SERVER_INFO = { name: "consilium", title: "Consilium", version: "0.6.4" };
 
 const INSTRUCTIONS = `Consilium runs a role-play discussion of one question between several AI agents (Claude, Gemini, GPT) on this computer (in the Consilium app if it is open, otherwise in a background server with no window): independent answers, cross-critique, then a moderator's report.
 Use it when the person asks for a consilium, a second opinion from several models, or a structured debate.
@@ -24,6 +24,7 @@ If you work in a project, pass \`context\` to consilium_start: you pick the file
 Flow: consilium_options (scenarios, panels, spaces) -> consilium_start -> consilium_wait, repeated until status is done, stopped or failed. A consilium takes minutes (fast) to half an hour (deep).
 While it runs you can steer it with consilium_note: to "all" reaches the participants before the next critique round; to "moderator" reaches only the moderator, for how to judge the answers in the report. To brief the moderator from the start, pass moderatorBrief to consilium_start.
 If status is "review", the person must approve the project context in the app first: tell them, then keep waiting.
+After the report you can ask one participant or the moderator a follow-up question with consilium_ask: they remember the discussion, it takes one turn, and the report does not change.
 Give the person the report link (consilium://...) from the result: it opens the report in the app.`;
 
 const StartArgs = z.object({
@@ -89,6 +90,13 @@ const NoteArgs = z.object({
     ),
 });
 
+const AskArgs = z.object({
+  id: z.string().min(1).describe("Session id of a finished consilium."),
+  to: z.string().min(1).describe("Who to ask: a participant's id from the finished consilium's `participants` (consilium_status), its letter or role title, or \"moderator\"."),
+  question: z.string().min(1).max(8000).describe("The question, in the language you want the answer in."),
+  timeout_seconds: z.number().int().min(5).max(1800).optional().describe("How long to wait for the answer in this call (default 240). If it is not ready by then, read it later with consilium_status."),
+});
+
 const SpaceArgs = z.object({
   path: z.string().min(1).describe("Absolute path of the project folder (its root, e.g. the git repository)."),
   name: z.string().optional().describe("Name shown in the app; default: the folder name."),
@@ -114,6 +122,14 @@ const TOOLS = [
     schema: NoteArgs,
     readOnly: false,
   },
+  {
+    name: "consilium_ask",
+    title: "Ask a participant after the report",
+    description:
+      "Ask one participant or the moderator a follow-up question about a finished consilium and wait for the answer. It uses one turn of that agent's subscription limit; the report does not change, and the question and answer appear in the app's chat and export.",
+    schema: AskArgs,
+    readOnly: false,
+  },
   { name: "consilium_stop", title: "Stop a consilium", description: "Stop a running consilium.", schema: StopArgs, readOnly: false },
 ] as const;
 
@@ -136,6 +152,9 @@ export interface AgentStatus {
   link: string;
   reportFile?: string;
   report: string | null;
+  /** Whom consilium_ask can ask, once the consilium is over. */
+  participants?: { seat: string; role: string }[];
+  followUps?: { id: string; seat: string; question: string; status: "answering" | "answered" | "failed"; answer?: string; error?: string }[];
 }
 
 const LIVE = new Set(["preparing", "review", "running"]);
@@ -272,6 +291,21 @@ export function runBridge(opts: BridgeOptions = {}): Promise<void> {
         const r = await api("POST", `/api/agent/sessions/${encodeURIComponent(a.id as string)}/stop`, { mode: (a.mode as string | undefined) ?? "summarize" }, owners.get(a.id as string));
         return result(a.mode === "cancel" ? "Stopping without a report." : "Stopping; the moderator is writing the report from what is there. Call consilium_wait for it.", r as Json);
       }
+      case "consilium_ask": {
+        const id = a.id as string;
+        const asked = (await api("POST", `/api/agent/sessions/${encodeURIComponent(id)}/ask`, { seat: a.to, question: a.question }, owners.get(id))) as { id: string; seat: string };
+        const until = Date.now() + ((a.timeout_seconds as number | undefined) ?? 240) * 1000;
+        for (let tick = 1; ; tick++) {
+          const s = await status(id);
+          const f = s.followUps?.find((x) => x.id === asked.id);
+          const who = s.participants?.find((p) => p.seat === asked.seat)?.role ?? asked.seat;
+          if (f?.status === "answered") return result(`${who} answers:\n\n${f.answer}`, f as unknown as Json);
+          if (f?.status === "failed") throw new ToolError(`${who} did not answer: ${f.error}`);
+          if (Date.now() >= until) return result(`${who} is still answering. Call consilium_status with this session id in a while to read the answer.`, { id: asked.id, seat: asked.seat, status: "answering" });
+          if (progress !== undefined) send({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken: progress, progress: tick, message: `${who} is answering.` } });
+          await sleep(Math.min(pollMs, Math.max(0, until - Date.now())));
+        }
+      }
       case "consilium_note": {
         const to = (a.to as string | undefined) ?? "all";
         const r = await api("POST", `/api/agent/sessions/${encodeURIComponent(a.id as string)}/notes`, { text: a.text, to }, owners.get(a.id as string));
@@ -370,7 +404,10 @@ function describe(s: AgentStatus): Json {
   const lines = [statusLine(s), `Session id: ${s.id}`, `Report link (opens in the Consilium app): ${s.link}`];
   if (s.reportFile) lines.push(`Report file: ${s.reportFile}`);
   if (LIVE.has(s.status)) lines.push("Still going: call consilium_wait again.");
+  if (s.participants?.length) lines.push(`You can ask with consilium_ask: ${s.participants.map((p) => (p.seat === p.role ? p.seat : `${p.seat} (${p.role})`)).join(", ")}`);
   if (s.report) lines.push("", "--- Report ---", s.report);
+  if (s.followUps?.length)
+    lines.push("", "--- Questions after the report ---", ...s.followUps.map((f) => `To ${f.seat}: ${f.question}\n${f.status === "answered" ? f.answer : f.status === "failed" ? `(no answer: ${f.error})` : "(still answering)"}\n`));
   return result(lines.join("\n"), s as unknown as Json);
 }
 

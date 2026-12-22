@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
-import { PanelSchema, RoleSchema, ScenarioSchema, type Panel, type Role, type Scenario } from "./schema.js";
+import { EvalSetSchema, PanelSchema, RoleSchema, ScenarioSchema, type EvalSet, type Panel, type Role, type Scenario } from "./schema.js";
 
 /** Built-in presets shipped with the repo. */
 export const BUILTIN_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../presets");
@@ -31,7 +31,9 @@ async function loadYaml<T>(file: string, schema: z.ZodType<T>): Promise<T> {
   return parsed.data;
 }
 
-function locate(kind: "roles" | "panels" | "scenarios", name: string, dirs: ConfigDirs): string | undefined {
+type PresetKind = "roles" | "panels" | "scenarios" | "evals";
+
+function locate(kind: PresetKind, name: string, dirs: ConfigDirs): string | undefined {
   for (const base of [dirs.user, dirs.builtin]) {
     const file = path.join(base, kind, `${name}.yaml`);
     if (existsSync(file)) return file;
@@ -49,6 +51,13 @@ export async function loadScenario(id: string, dirs: ConfigDirs = defaultDirs): 
   const file = locate("scenarios", id, dirs);
   if (!file) throw new ConfigError(`scenario '${id}' not found in ${dirs.user}/scenarios or ${dirs.builtin}/scenarios`);
   return loadYaml(file, ScenarioSchema);
+}
+
+/** A set of questions with known answers for the evaluation. */
+export async function loadEvalSet(id: string, dirs: ConfigDirs = defaultDirs): Promise<EvalSet> {
+  const file = ROLE_ID_RE.test(id) ? locate("evals", id, dirs) : undefined;
+  if (!file) throw new ConfigError(`question set '${id}' not found in ${dirs.user}/evals or ${dirs.builtin}/evals`);
+  return loadYaml(file, EvalSetSchema);
 }
 
 /** Checks that a panel provides what its scenario needs. */
@@ -84,7 +93,7 @@ export async function loadPanel(
   return { panel, roles, scenario };
 }
 
-export async function listPresets(kind: "roles" | "panels" | "scenarios", dirs: ConfigDirs = defaultDirs): Promise<string[]> {
+export async function listPresets(kind: PresetKind, dirs: ConfigDirs = defaultDirs): Promise<string[]> {
   const names = new Set<string>();
   for (const base of [dirs.builtin, dirs.user]) {
     const dir = path.join(base, kind);

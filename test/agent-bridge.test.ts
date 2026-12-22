@@ -130,7 +130,7 @@ describe("consilium mcp", () => {
     c.input.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
 
     const tools = (await c.request("tools/list")).result as { tools: { name: string; inputSchema: { type: string; properties?: Record<string, unknown> } }[] };
-    expect(tools.tools.map((t) => t.name)).toEqual(["consilium_options", "consilium_create_space", "consilium_start", "consilium_wait", "consilium_status", "consilium_note", "consilium_stop"]);
+    expect(tools.tools.map((t) => t.name)).toEqual(["consilium_options", "consilium_create_space", "consilium_start", "consilium_wait", "consilium_status", "consilium_note", "consilium_ask", "consilium_stop"]);
     const startTool = tools.tools.find((t) => t.name === "consilium_start")!;
     expect(startTool.inputSchema.type).toBe("object");
     expect(Object.keys(startTool.inputSchema.properties ?? {})).toEqual(expect.arrayContaining(["question", "scenario", "depth", "space"]));
@@ -146,6 +146,19 @@ describe("consilium mcp", () => {
     expect(done.content[0]!.text).toContain("--- Report ---");
     const file = done.structuredContent!.reportFile as string;
     expect(await readFile(file, "utf8")).toContain(done.structuredContent!.report as string);
+
+    // After the report one participant can be asked; the report stays as it was.
+    const people = done.structuredContent!.participants as { seat: string; role: string }[];
+    expect(people.at(-1)!.seat).toBe("moderator");
+    const asked = await c.tool("consilium_ask", { id, to: people[0]!.seat, question: "Чому саме так?" });
+    expect(asked.isError).toBeFalsy();
+    expect(asked.structuredContent).toMatchObject({ seat: people[0]!.seat, status: "answered" });
+    const after = await c.tool("consilium_status", { id });
+    expect(after.content[0]!.text).toContain("Чому саме так?");
+    expect(after.structuredContent!.report).toBe(done.structuredContent!.report);
+    const wrong = await c.tool("consilium_ask", { id, to: "nobody", question: "?" });
+    expect(wrong.isError).toBe(true);
+    expect(wrong.content[0]!.text).toContain("You can ask:");
 
     // The app's sidebar marks it as the agent's.
     const list = (await (await call("/api/sessions", UI)).json()) as { id: string; requestedBy?: string }[];

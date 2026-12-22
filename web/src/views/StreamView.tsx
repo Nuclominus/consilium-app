@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Fragment, type ComponentChildren } from "preact";
 import { renderMarkdown } from "../markdown";
-import { formatDuration, initials, providerLine, seatColor, seatTitle, type Answer, type DossierItem, type SessionView } from "../model";
+import { formatDuration, initials, MODERATOR_COLOR, providerLine, seatColor, seatTitle, type Answer, type DossierItem, type FollowUpItem, type SessionView } from "../model";
 import { href } from "../router";
 import type { Seat, SessionDetail } from "../types";
 import { Icon } from "./icons";
@@ -26,11 +26,17 @@ interface Props {
   onResume?: () => void;
   resuming?: boolean;
   resumeError?: string | null;
+  /** Sends a question that got no answer again. */
+  onAskAgain?: (f: FollowUpItem) => void;
+  /** Opens the field for a "what if" branch after this round; absent while there is nothing to branch from. */
+  onBranch?: (afterRound: number) => void;
+  /** The round picked in that field, while it is open. */
+  branchFrom?: number;
 }
 
 export const roundTitle = (round: number) => (round === 0 ? t("Round 1 · independent positions") : t("Round {n} · critique", { n: round + 1 }));
 
-export function StreamView({ id, tab, detail, view, running, compact, stanceTitles, before, waiting, onResume, resuming, resumeError }: Props) {
+export function StreamView({ id, tab, detail, view, running, compact, stanceTitles, before, waiting, onResume, resuming, resumeError, onAskAgain, onBranch, branchFrom }: Props) {
   const lastRound = detail.analysis.rounds.at(-1) ?? -1;
   const seatIndex = new Map(view.seats.map((s, i) => [s.id, i]));
   const seatById = new Map(view.seats.map((s) => [s.id, s]));
@@ -51,12 +57,40 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
     if (el && atBottom.current) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   }, [view.timeline.length, view.thinking.size, view.synthesizing, running, view.context?.phase, view.context?.spaces.map((l) => l.stage).join()]);
 
+  // The field below grows and shrinks with its mode; whoever was at the end stays there.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const watch = new ResizeObserver(() => atBottom.current && el.scrollTo({ top: el.scrollHeight }));
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
+
+  // A new question always comes into view; its answer only while the reader is at the bottom.
+  const asked = view.followUps.length;
+  const lastAsk = view.followUps.at(-1)?.state;
+  useEffect(() => {
+    const el = scroller.current;
+    if (el && asked) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }, [asked]);
+  useEffect(() => {
+    const el = scroller.current;
+    if (el && atBottom.current) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }, [lastAsk]);
+
   const report = reportMarkdown(detail, view);
   const sections = report ? (report.match(/^##\s/gm) ?? []).length : 0;
   const finals = view.seats.map((s) => [...(view.positions.get(s.id)?.entries() ?? [])].sort(([a], [b]) => b - a)[0]?.[1]).filter((p) => p);
   const avg = finals.length ? Math.round((finals.reduce((t, p) => t + p!.confidence, 0) / finals.length) * 100) : null;
   const changes = view.timeline.filter((i) => i.kind === "answer" && i.round > 0 && i.position?.changes && i.position.changes !== "none").length;
   const roundsDone = new Set(view.timeline.filter((i) => i.kind === "round").map((i) => i.round)).size;
+  const branchButton = (afterRound: number) =>
+    onBranch && detail.analysis.rounds.includes(afterRound) ? (
+      <button type="button" class="ask-btn branch-btn" aria-pressed={branchFrom === afterRound} onClick={() => onBranch(afterRound)}>
+        <Icon name="branch" size={14} stroke={2} />
+        {t("Branch after round {n}", { n: afterRound + 1 })}
+      </button>
+    ) : null;
   const materials = detail.materials.map((m) => m.name.replace(/^materials\//, ""));
 
   return (
@@ -119,6 +153,7 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
               return (
                 <div class="round-sep enter" key={item.seq}>
                   {roundTitle(item.round)}
+                  {item.round > 0 && branchButton(item.round - 1)}
                 </div>
               );
             case "answer": {
@@ -129,7 +164,7 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
             case "note":
               return (
                 <div class="user-msg enter" key={item.seq}>
-                  <span class="note-kicker">{item.toModerator ? t("Your note for the moderator") : t("Your note before round {n}", { n: item.round + 1 })}</span>
+                  <span class="note-kicker">{item.toModerator ? t("Your note for the moderator") : detail.parent && item.round === detail.parent.afterRound + 1 ? t("New condition of this branch") : t("Your note before round {n}", { n: item.round + 1 })}</span>
                   <div class="bubble-user">{item.text}</div>
                 </div>
               );
@@ -163,12 +198,20 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
                   {t("Continued after the interruption")}
                 </div>
               );
-            case "synthesis":
+            case "branched":
               return (
+                <div class="round-sep branched enter" key={item.seq}>
+                  <Icon name="branch" size={14} stroke={2} />
+                  {t("Branch from round {n}", { n: item.afterRound + 1 })}
+                  {detail.parent && <a href={href({ page: "session", id: detail.parent.id, tab: "stream" })}>{t("Main branch")}</a>}
+                </div>
+              );
+            case "synthesis":
+              return running ? (
                 <div class="round-sep enter" key={item.seq}>
                   {t("Summary")}
                 </div>
-              );
+              ) : null;
           }
         })}
 
@@ -225,6 +268,12 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
         {view.failed && <div class="system-note bad enter">{t("The session ended with an error: {error}", { error: t(view.failed) })}</div>}
 
         {!running && report && (
+          <div class="round-sep">
+            {t("Summary")}
+            {branchButton(lastRound)}
+          </div>
+        )}
+        {!running && report && (
           <div class="msg enter">
             <span class="avatar mod" aria-hidden="true">
               {t("M")}
@@ -234,7 +283,7 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
                 <b>{t("Moderator")}</b>
                 {view.moderator && <span>{providerLine(view.moderator.provider, view.moderator.usedModel ?? view.moderator.model)}</span>}
               </div>
-              <div class="msg-text">{reportLead(report)}</div>
+              <div class="msg-text">{reportLead(report, !!detail.parent)}</div>
               <a class="result-card" href={href({ page: "session", id, tab: "report" })} aria-current={tab === "report" ? "page" : undefined}>
                 <span class="ico">
                   <Icon name="report" />
@@ -260,8 +309,76 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
         )}
         {!running && !waiting && !report && !view.failed && !detail.resumable && detail.status !== "running" && detail.status !== "stopped" && <div class="system-note bad enter">{t("The moderator did not write a summary. The participants' positions are kept above.")}</div>}
         {!running && !waiting && !report && !view.failed && detail.status === "stopped" && <div class="system-note enter">{t("The consilium was stopped without a summary. The answers that came in are kept above.")}</div>}
+
+        {asked > 0 && <div class="round-sep enter">{t("Clarifications")}</div>}
+        {view.followUps.map((f) => (
+          <FollowUpMsg key={f.id} f={f} view={view} title={f.seat === "moderator" ? t("Moderator") : name(f.seat)} compact={compact} onAgain={view.followUps.at(-1) === f ? onAskAgain : undefined} />
+        ))}
       </div>
     </div>
+  );
+}
+
+/** A question asked after the report and its answer. */
+function FollowUpMsg({ f, view, title, compact, onAgain }: { f: FollowUpItem; view: SessionView; title: string; compact: boolean; onAgain?: (f: FollowUpItem) => void }) {
+  const idx = view.seats.findIndex((s) => s.id === f.seat);
+  const seat = view.seats[idx];
+  const color = seat ? seatColor(idx) : MODERATOR_COLOR;
+  const who = seat ?? view.moderator;
+  const avatar = (
+    <span class={`avatar${seat ? "" : " mod"}`} aria-hidden="true" style={seat ? `background:${color}` : undefined}>
+      {seat ? initials(pt(seat.role.title)) : t("M")}
+    </span>
+  );
+  return (
+    <>
+      <div class="user-msg enter">
+        <span class="note-kicker ask-kicker">
+          <i class="seat-dot" style={`background:${color}`} />
+          {t("Your question · {name}", { name: title })}
+        </span>
+        <div class="bubble-user">{f.question}</div>
+      </div>
+      {f.state === "answering" && (
+        <div class="typing enter">
+          {avatar}
+          <b>{title}</b>
+          <span class="one-line">{f.tool ?? t("thinking")}</span>
+          <span class="dots" style={`--c:${color}`} aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+        </div>
+      )}
+      {f.state === "answered" && (
+        <div class="msg enter">
+          {avatar}
+          <div class="msg-body">
+            <div class="msg-meta">
+              <b>{title}</b>
+              {who && !compact && <span>{providerLine(who.provider, who.usedModel ?? who.model)}</span>}
+              <span>
+                {t("clarification")} · {formatDuration(f.durationMs ?? 0)}
+              </span>
+            </div>
+            <div class="msg-text">
+              <div class="prose" dangerouslySetInnerHTML={{ __html: renderMarkdown(f.text ?? "") }} />
+            </div>
+          </div>
+        </div>
+      )}
+      {f.state === "failed" && (
+        <div class="system-note bad resume-note enter">
+          <span>{t("{name} did not answer: {error}", { name: title, error: t(f.error ?? "") })}</span>
+          {onAgain && (
+            <button type="button" class="btn ghost small" onClick={() => onAgain(f)}>
+              {t("Ask again")}
+            </button>
+          )}
+        </div>
+      )}
+    </>
   );
 }
 

@@ -7,6 +7,8 @@ import { crc32, deflateRawSync } from "node:zlib";
 export interface ZipEntry {
   name: string;
   file: string;
+  /** Written instead of the file's own content. */
+  text?: string;
 }
 
 /** Finder and macOS write these next to real files; they are not part of a session. */
@@ -82,7 +84,7 @@ export async function writeZip(entries: ZipEntry[], out: Writable): Promise<void
   for (const entry of entries) {
     const info = await lstat(entry.file);
     if (!info.isFile()) continue;
-    const data = await readFile(entry.file);
+    const data = entry.text === undefined ? await readFile(entry.file) : Buffer.from(entry.text, "utf8");
     const packed = deflateRawSync(data);
     const method = packed.length < data.length ? DEFLATED : STORED;
     const body = method === DEFLATED ? packed : data;

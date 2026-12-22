@@ -100,9 +100,32 @@ release is signed and notarized, and its notes drop the right-click → Open hin
 
 ## Releasing
 
-`npm run release` tags the current `develop` as `v<version from package.json>` and pushes the
-tag; release.yml then builds, signs, notarizes and publishes. Bump the version through a pull
-request first.
+One command does the whole release:
+
+```bash
+npm run release -- minor
+```
+
+Instead of `minor` use `patch`, `major` or an exact version such as `0.7.0`. The command:
+
+1. raises the version on a `release/<version>` branch, writes the release notes to
+   `changelog/<version>.md` and opens a pull request;
+2. shows the notes and waits. `y` merges and publishes, `e` opens the notes in your editor
+   (`$VISUAL` or `$EDITOR`, otherwise nano), `r` writes them again, anything else stops. You can also
+   edit the file in the pull request on GitHub: the command shows the new text before it merges;
+3. after `y`, waits for a green CI check, merges the pull request and pushes the tag
+   `v<version>`. release.yml then builds, signs, notarizes and publishes the app.
+
+Nothing is merged or published before `y`. If you stop, run the same command to continue with
+the same notes. If the pull request is already merged but there is no tag, `npm run release`
+without a version publishes it after one more question. The command works in a temporary
+folder, so your current branch and unsaved changes do not matter. It needs the GitHub CLI
+(`gh`) and the Claude CLI, both signed in.
+
+The notes become the release page as is, with the install steps below them. They come from the
+commits since the previous tag, which the Claude CLI on this computer rewrites for users in
+Ukrainian and English. `npm run changelog` does only this step. For a version that is already
+tagged, run `npm run changelog -- 0.6.2`; `--force` replaces an existing file.
 
 With the repository variable `PUBLISH_SOURCE=true` (Settings → Secrets and variables →
 Actions → Variables) the workflow also pushes the source code to `Nuclominus/consilium-app`

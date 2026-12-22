@@ -1,6 +1,6 @@
 import type { Panel, Scenario } from "../config/schema.js";
 import type { Material } from "../materials/materials.js";
-import type { ConsiliumResult } from "../orchestrator/orchestrator.js";
+import type { BranchOrigin, ConsiliumResult } from "../orchestrator/orchestrator.js";
 import { kb } from "../project/indexer.js";
 import { PACK_DIR, type ProjectPack } from "../project/pack.js";
 import { stripJsonBlock } from "../prompts/position.js";
@@ -8,7 +8,7 @@ import { withChartTables } from "../report/chart.js";
 
 const PROVIDER_NAMES: Record<string, string> = { claude: "Claude", gemini: "Gemini", gpt: "GPT" };
 
-export function renderReport(args: { question: string; panel: Panel; materials: Material[]; result: ConsiliumResult; scenario?: Scenario; packs?: ProjectPack[] }): string {
+export function renderReport(args: { question: string; panel: Panel; materials: Material[]; result: ConsiliumResult; scenario?: Scenario; packs?: ProjectPack[]; parent?: BranchOrigin }): string {
   const packs = args.packs ?? [];
   const { result, panel } = args;
   const own = args.materials.filter((m) => !m.path.startsWith(`${PACK_DIR}/`));
@@ -30,6 +30,7 @@ export function renderReport(args: { question: string; panel: Panel; materials: 
     "",
     `> ${args.question.trim().split("\n").join("\n> ")}`,
     "",
+    args.parent ? `- Гілка від раунду ${args.parent.afterRound + 1} сесії ${args.parent.id}, нова умова: ${args.parent.note.trim().replace(/\s*\n\s*/g, " ")}` : null,
     `- Панель: ${panel.name}`,
     `- Сценарій: ${args.scenario?.title ?? panel.scenario}`,
     `- Модератор: ${PROVIDER_NAMES[result.moderator.provider]}${modelNote(result.moderator)}${result.moderator.usedFallback ? " (резервний)" : ""}`,

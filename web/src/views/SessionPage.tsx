@@ -3,24 +3,35 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { RefObject } from "preact";
 import { api } from "../api";
 import { host } from "../host";
-import { buildView, chatTitle, formatDuration } from "../model";
+import { buildView, chatTitle, formatDuration, initials, PROVIDER_NAMES, seatColor, seatTitle, type SessionView } from "../model";
 import { href, navigate } from "../router";
 import { spaceColor } from "../spaces";
-import { isLive, type LoggedEvent, type Meta, type SessionDetail, type Space } from "../types";
+import { isLive, type LoggedEvent, type Meta, type SessionDetail, type SessionSummary, type Space } from "../types";
 import { ContextChips, dropHandlers, useContextItems } from "./ContextPicker";
 import { depthLabel, PlusMenu, PreviousChips, roundsLabel, SeatStack, type PreviousSession } from "./HomePage";
 import { Icon } from "./icons";
 import { MapView } from "./MapView";
 import { useMenus } from "./menu";
 import { ApprovedContext, ContextReviewCard, LibrarianCards } from "./ProjectContext";
-import { ReportView, reportMarkdown } from "./ReportView";
+import { Fold, ReportView, reportMarkdown } from "./ReportView";
 import { ProgressRow, StreamView } from "./StreamView";
 import { t, tn } from "../i18n";
 import { pt } from "../i18n/presets";
 
 type Tab = "stream" | "report" | "map";
 
-export function SessionPage({ id, tab, meta, spaces, onChanged }: { id: string; tab: Tab; meta: Meta | null; spaces: Space[]; onChanged: () => void }) {
+/** The field under a finished consilium: the next question, or a question to one participant. */
+interface ComposerState {
+  mode: "new" | "ask" | "branch";
+  /** Seat id or "moderator"; empty until someone is picked. */
+  seat: string;
+  /** "What if": the last round the branch keeps; the last one there is until someone picks. */
+  afterRound?: number;
+  /** Bumped to move the focus into the question field. */
+  focus: number;
+}
+
+export function SessionPage({ id, tab, meta, spaces, sessions, onChanged }: { id: string; tab: Tab; meta: Meta | null; spaces: Space[]; sessions: SessionSummary[]; onChanged: () => void }) {
   const [detail, setDetail] = useState<SessionDetail | null>(null);
   const [events, setEvents] = useState<LoggedEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -44,6 +55,8 @@ export function SessionPage({ id, tab, meta, spaces, onChanged }: { id: string; 
       },
     );
   };
+  const [composer, setComposer] = useState<ComposerState>({ mode: "new", seat: "", focus: 0 });
+  useEffect(() => setComposer({ mode: "new", seat: "", focus: 0 }), [id]);
   // With the report or map open the chat is hidden; this slides it back in as a drawer over the pane.
   const [drawer, setDrawer] = useState(false);
   useEffect(() => setDrawer(false), [id, tab]);
@@ -74,7 +87,7 @@ export function SessionPage({ id, tab, meta, spaces, onChanged }: { id: string; 
     let stop: (() => void) | undefined;
     let cancelled = false;
     void load().then((d) => {
-      if (cancelled || !d || !isLive(d.status)) return;
+      if (cancelled || !d || !(isLive(d.status) || d.asking)) return;
       stop = api.stream(
         id,
         lastSeq.current,
@@ -216,7 +229,18 @@ export function SessionPage({ id, tab, meta, spaces, onChanged }: { id: string; 
     </span>
   );
   const split = tab !== "stream";
-  const title = chatTitle({ question: detail.question, title: view.title ?? detail.title });
+  const canAsk = !live && !!detail.askable?.length && !detail.regenerating;
+  const askFrom = (seat: string) => {
+    setComposer((c) => ({ ...c, mode: "ask", seat, focus: c.focus + 1 }));
+    if (split) setDrawer(true);
+  };
+  const ask = async (seat: string, question: string) => {
+    await api.ask(id, seat, question);
+    setGeneration((g) => g + 1);
+  };
+  const branchRound = composer.afterRound ?? detail.analysis.rounds.at(-1);
+  const branchFrom = (afterRound: number) => setComposer((c) => ({ ...c, mode: "branch", afterRound, focus: c.focus + 1 }));
+  const title = chatTitle({ ...detail, title: view.title ?? detail.title });
   const tabLink = (t: Tab) => href({ page: "session", id, tab: t });
 
   return (
@@ -249,7 +273,7 @@ export function SessionPage({ id, tab, meta, spaces, onChanged }: { id: string; 
             </nav>
           )}
         </header>
-        <StreamView id={id} tab={tab} detail={detail} view={view} running={running} compact={split} stanceTitles={stanceTitles} before={before} waiting={!!phase} onResume={resume} resuming={resuming} resumeError={resumeError} />
+        <StreamView id={id} tab={tab} detail={detail} view={view} running={running} compact={split} stanceTitles={stanceTitles} before={before} waiting={!!phase} onResume={resume} resuming={resuming} resumeError={resumeError} onAskAgain={canAsk && !detail.asking ? (f) => void ask(f.seat, f.question).catch(() => setGeneration((g) => g + 1)) : undefined} onBranch={canAsk ? branchFrom : undefined} branchFrom={canAsk && composer.mode === "branch" ? branchRound : undefined} />
         <div class="chat-foot">
           <div>
             {running && <ProgressRow view={view} startedAt={detail.startedAt} stanceTitles={stanceTitles} />}
@@ -258,7 +282,7 @@ export function SessionPage({ id, tab, meta, spaces, onChanged }: { id: string; 
             ) : running ? (
               <NoteComposer id={id} view={view} participants={view.seats.length || detail.panel.participants.length} line={`${pt(scenario?.title) ?? detail.panel.scenario} · ${detail.panel.depth && detail.panel.depth !== "standard" && !detail.panel.participants.some((p) => p.deep_research) ? `${depthLabel(detail.panel.depth).toLowerCase()} · ` : ""}${detail.panel.participants.some((p) => p.deep_research) ? `${t("Deep Research")} · ` : ""}${roundsLabel(detail.panel.rounds.critique)}`} />
             ) : (
-              <FollowUp detail={detail} meta={meta} compact={split} onStarted={onChanged} />
+              <FollowUp detail={detail} meta={meta} compact={split} onStarted={onChanged} view={view} stanceTitles={stanceTitles} state={canAsk ? composer : { ...composer, mode: "new" }} setState={canAsk ? setComposer : undefined} onAsk={ask} />
             )}
           </div>
         </div>
@@ -297,7 +321,7 @@ export function SessionPage({ id, tab, meta, spaces, onChanged }: { id: string; 
             </a>
           </header>
           <div class={`pane-body${detail.regenerating ? " regenerating" : ""}`}>
-            {tab === "report" ? <ReportView detail={detail} view={view} running={running} scenarioTitle={scenario?.title} stanceTitles={stanceTitles} mapHref={tabLink("map")} /> : <MapView detail={detail} view={view} stanceTitles={stanceTitles} />}
+            {tab === "report" ? <ReportView detail={detail} view={view} branches={sessions.filter((s) => s.parent?.id === id)} running={running} scenarioTitle={scenario?.title} stanceTitles={stanceTitles} mapHref={tabLink("map")} onAsk={canAsk ? askFrom : undefined} /> : <MapView detail={detail} view={view} stanceTitles={stanceTitles} />}
           </div>
         </section>
       )}
@@ -349,7 +373,7 @@ function ReportActions({ id, detail, view, running }: { id: string; detail: Sess
     }
     setState("busy");
     try {
-      const saved = await host.exportPdf(chatTitle({ question: detail.question, title: view.title ?? detail.title }, 80));
+      const saved = await host.exportPdf(chatTitle({ ...detail, title: view.title ?? detail.title }, 80));
       flash(saved ? "saved" : "idle");
     } catch {
       flash("failed");
@@ -501,14 +525,215 @@ function NoteComposer({ id, view, participants, line }: { id: string; view: Retu
   );
 }
 
-/** After the summary: the next question to the same panel. */
-function FollowUp({ detail, meta, compact, onStarted }: { detail: SessionDetail; meta: Meta | null; compact: boolean; onStarted: () => void }) {
+/** What one more turn of this seat costs, as far as the session can tell. */
+function turnCost(detail: SessionDetail, view: SessionView, seat: string): string {
+  if (detail.demo) return t("demo, uses no limits");
+  const provider = view.seats.find((s) => s.id === seat)?.provider ?? view.moderator?.provider ?? "";
+  const name = PROVIDER_NAMES[provider] ?? provider;
+  if (view.seats.some((s) => s.provider === provider && s.transport === "api")) return t("paid through the {name} API key", { name });
+  const points = detail.turnCosts?.[seat];
+  if (points === undefined) return t("uses the {name} limit", { name });
+  return points < 1 ? t("less than 1% of the {name} 5-hour limit", { name }) : t("about {p}% of the {name} 5-hour limit", { p: Math.round(points), name });
+}
+
+/** A question to one participant or the moderator: who, the text, and what the turn costs. */
+function AskFields({ detail, view, stanceTitles, state, setState, onAsk }: { detail: SessionDetail; view: SessionView; stanceTitles: Record<string, string>; state: ComposerState; setState: (s: ComposerState) => void; onAsk: (seat: string, question: string) => Promise<void> }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (state.focus && state.mode === "ask") field.current?.focus({ preventScroll: true });
+  }, [state.focus, state.mode]);
+  const people = (detail.askable ?? []).map((id) => {
+    const i = view.seats.findIndex((s) => s.id === id);
+    const s = view.seats[i];
+    return s ? { id, title: seatTitle(s, stanceTitles), avatar: initials(pt(s.role.title)), color: seatColor(i) } : { id, title: t("Moderator"), avatar: t("M"), color: null };
+  });
+  const who = people.find((p) => p.id === state.seat) ?? people[0];
+  const waiting = !!detail.asking;
+  const send = async () => {
+    if (!who || !text.trim() || busy || waiting) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onAsk(who.id, text.trim());
+      setText("");
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(false);
+  };
+  if (!who) return null;
+  return (
+    <div class="ask-fields">
+      <div class="ask-who" role="group" aria-label={t("Who to ask")}>
+        {people.map((p) => (
+          <button key={p.id} type="button" class="ask-pill" aria-pressed={p.id === who.id} onClick={() => setState({ ...state, seat: p.id, focus: state.focus + 1 })}>
+            <span class={`avatar xs${p.color ? "" : " mod"}`} aria-hidden="true" style={p.color ? `background:${p.color}` : undefined}>
+              {p.avatar}
+            </span>
+            {p.title}
+          </button>
+        ))}
+      </div>
+      <label for="ask" class="sr-only">
+        {t("Question to a participant")}
+      </label>
+      <textarea
+        id="ask"
+        ref={field}
+        rows={1}
+        value={text}
+        placeholder={t("Ask about their position…")}
+        onInput={(e) => (setText((e.target as HTMLTextAreaElement).value), setError(null))}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+            e.preventDefault();
+            void send();
+          }
+        }}
+      />
+      <div class="composer-bar">
+        <span class={`composer-hint grow${error ? " error" : ""}`} role="status">
+          {error ? t("Failed: {error}", { error }) : waiting ? t("Wait for the answer to ask the next question") : `${t("One turn: {name}", { name: who.title })} · ${turnCost(detail, view, who.id)}`}
+        </span>
+        <button type="button" class="send-btn" aria-label={t("Ask: {name}", { name: who.title })} disabled={!text.trim() || busy || waiting} onClick={() => void send()}>
+          {busy || waiting ? <span class="dots" style="--c:currentColor"><i /><i /><i /></span> : <Icon name="send" stroke={2.2} />}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const BRANCH_ROUNDS = [1, 2, 3];
+
+/** What the branch costs: a turn of every participant in each round, then the moderator's checks and report. */
+function branchCost(detail: SessionDetail, view: SessionView, rounds: number): string {
+  if (detail.demo) return t("demo, uses no limits");
+  const gone = new Set(detail.dropped.map((d) => d.seat));
+  const checks = detail.panel.rounds.early_stop ? rounds - 1 : 0;
+  const turns = [
+    ...view.seats.filter((s) => !gone.has(s.id) && s.transport !== "api").map((s) => ({ seat: s.id, provider: s.provider as string, n: rounds })),
+    ...(view.moderator ? [{ seat: "moderator", provider: view.moderator.provider as string, n: 1 + checks }] : []),
+  ];
+  const known = new Map<string, number>();
+  for (const x of turns) {
+    const points = detail.turnCosts?.[x.seat];
+    if (points === undefined) return t("Uses the participants' subscription limits");
+    known.set(x.provider, (known.get(x.provider) ?? 0) + points * x.n);
+  }
+  const list = [...known].map(([p, points]) => `${PROVIDER_NAMES[p] ?? p} ${points < 1 ? "<1" : Math.round(points)}%`).join(", ");
+  return t("About {list} of the 5-hour limit", { list });
+}
+
+interface BranchFieldsProps {
+  detail: SessionDetail;
+  view: SessionView;
+  state: ComposerState;
+  setState: (s: ComposerState) => void;
+  rounds: number;
+  menuOpen: boolean;
+  onMenu: () => void;
+  onStarted: () => void;
+}
+
+/** "What if": the round to branch after, the new condition, and what it costs. */
+function BranchFields({ detail, view, state, setState, rounds, menuOpen, onMenu, onStarted }: BranchFieldsProps) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const active = state.mode === "branch";
+  useEffect(() => {
+    if (state.focus && active) field.current?.focus({ preventScroll: true });
+  }, [state.focus, active]);
+  const available = detail.analysis.rounds;
+  const from = state.afterRound ?? available.at(-1);
+  if (from === undefined) return null;
+  const send = async () => {
+    if (!text.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const { id } = await api.branch(detail.id, { afterRound: from, note: text.trim(), rounds });
+      onStarted();
+      navigate(href({ page: "session", id, tab: "stream" }));
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
+  return (
+    <div class="ask-fields">
+      <div class="ask-who branch-rounds" role="group" aria-label={t("Branch after")}>
+        <span class="composer-hint" aria-hidden="true">
+          {t("Branch after")}
+        </span>
+        {available.map((r) => (
+          <button key={r} type="button" class="ask-pill" aria-pressed={r === from} onClick={() => setState({ ...state, afterRound: r, focus: state.focus + 1 })}>
+            {t("Round {n}", { n: r + 1 })}
+          </button>
+        ))}
+      </div>
+      <label for="branch-note" class="sr-only">
+        {t("What changes")}
+      </label>
+      <textarea
+        id="branch-note"
+        ref={field}
+        rows={1}
+        maxLength={4000}
+        value={text}
+        placeholder={t("What if… A new condition or fact")}
+        onInput={(e) => (setText((e.target as HTMLTextAreaElement).value), setError(null))}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+            e.preventDefault();
+            void send();
+          }
+        }}
+      />
+      <div class="composer-bar">
+        <button type="button" class="ask-btn rounds-btn" aria-haspopup="menu" aria-expanded={menuOpen} onClick={onMenu}>
+          {tn(rounds, "{n} more critique round", "{n} more critique rounds")}
+          <Icon name="chevronDown" size={12} stroke={2} />
+        </button>
+        <span class={`composer-hint grow${error ? " error" : ""}`} role="status">
+          {error ? t("Failed: {error}", { error }) : branchCost(detail, view, rounds)}
+        </span>
+        <button type="button" class="send-btn" aria-label={t("Start the branch")} title={t("Start the branch")} disabled={!text.trim() || busy} onClick={() => void send()}>
+          {busy ? <span class="dots" style="--c:currentColor"><i /><i /><i /></span> : <Icon name="send" stroke={2.2} />}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+interface FollowUpProps {
+  detail: SessionDetail;
+  meta: Meta | null;
+  compact: boolean;
+  onStarted: () => void;
+  view: SessionView;
+  stanceTitles: Record<string, string>;
+  state: ComposerState;
+  /** Absent when nobody can be asked: the field only takes the next question. */
+  setState?: (s: ComposerState) => void;
+  onAsk: (seat: string, question: string) => Promise<void>;
+}
+
+/** After the summary: the next question to the same panel, a question to one of its participants, or a "what if" branch. */
+function FollowUp({ detail, meta, compact, onStarted, view, stanceTitles, state, setState, onAsk }: FollowUpProps) {
+  const { mode } = state;
+  const [rounds, setRounds] = useState(1);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [drag, setDrag] = useState(false);
   const ctx = useContextItems();
-  const menus = useMenus<"plus">();
+  const menus = useMenus<"plus" | "rounds">();
+  useEffect(() => menus.set(null), [mode]);
   const panel = meta?.panels.find((p) => p.name === detail.panelName || p.id === detail.panelName);
   // The answer to this question is the natural context for the next one.
   const [previous, setPrevious] = useState<PreviousSession[]>([]);
@@ -532,7 +757,8 @@ function FollowUp({ detail, meta, compact, onStarted }: { detail: SessionDetail;
         panel: panel.id,
         participants: detail.panel.participants.map(({ id, provider, role, model, stance, deep_research }) => ({ id, provider, role, ...(model ? { model } : {}), ...(stance ? { stance } : {}), ...(deep_research ? { deep_research } : {}) })),
         ...(detail.panel.scenario !== panel.scenario ? { scenario: detail.panel.scenario } : {}),
-        rounds: detail.panel.rounds.critique,
+        // A branch may have run more critique rounds than a new consilium allows.
+        rounds: Math.min(5, detail.panel.rounds.critique),
         earlyStop: detail.panel.rounds.early_stop,
         ...(detail.panel.depth ? { depth: detail.panel.depth } : {}),
         ...(detail.panel.anonymous_critique !== undefined ? { anonymous: detail.panel.anonymous_critique } : {}),
@@ -550,7 +776,27 @@ function FollowUp({ detail, meta, compact, onStarted }: { detail: SessionDetail;
 
   return (
     <form class="composer-wrap" style="width:100%" ref={menus.root as RefObject<HTMLFormElement>} onSubmit={(e) => void send(e)}>
-      <div class={`composer compact${drag ? " drag" : ""}`} {...dropHandlers(ctx, setDrag)}>
+      <div class={`composer compact${setState ? " modes" : ""}${drag ? " drag" : ""}`} {...(mode !== "new" ? {} : dropHandlers(ctx, setDrag))}>
+        {setState && (
+          <div class="composer-modes">
+            <span class="seg" role="group" aria-label={t("What to ask")}>
+              <button type="button" aria-pressed={mode === "new"} onClick={() => setState({ ...state, mode: "new" })}>
+                {t("New consilium")}
+              </button>
+              <button type="button" aria-pressed={mode === "ask"} onClick={() => setState({ ...state, mode: "ask", focus: state.focus + 1 })}>
+                {t("Ask a participant")}
+              </button>
+              <button type="button" aria-pressed={mode === "branch"} onClick={() => setState({ ...state, mode: "branch", focus: state.focus + 1 })}>
+                {t("What if")}
+              </button>
+            </span>
+            <span class={`composer-hint mode-note${mode !== "new" ? " on" : ""}`} aria-hidden={mode === "new"}>
+              {mode === "branch" ? t("This chat stays as is") : t("The report stays as is")}
+            </span>
+          </div>
+        )}
+        <Fold open={mode === "new"}>
+        <div class="composer-body">
         {(ctx.items.length > 0 || previous.length > 0) && (
           <div class="ctx-chips">
             <PreviousChips items={previous} current={detail.id} onRemove={(pid) => setPrevious((l) => l.filter((p) => p.id !== pid))} />
@@ -586,9 +832,31 @@ function FollowUp({ detail, meta, compact, onStarted }: { detail: SessionDetail;
             {busy ? <span class="dots" style="--c:currentColor"><i /><i /><i /></span> : <Icon name="send" stroke={2.2} />}
           </button>
         </div>
+        </div>
+        </Fold>
+        {setState && (
+          <Fold open={mode === "ask"}>
+            <AskFields detail={detail} view={view} stanceTitles={stanceTitles} state={state} setState={setState} onAsk={onAsk} />
+          </Fold>
+        )}
+        {setState && (
+          <Fold open={mode === "branch"}>
+            <BranchFields detail={detail} view={view} state={state} setState={setState} rounds={rounds} menuOpen={menus.open === "rounds"} onMenu={() => menus.toggle("rounds")} onStarted={onStarted} />
+          </Fold>
+        )}
       </div>
-      {menus.open === "plus" && <PlusMenu ctx={ctx} up previous={previous} onPrevious={(p) => setPrevious((l) => (l.some((x) => x.id === p.id) ? l.filter((x) => x.id !== p.id) : [...l, p]))} onClose={() => menus.set(null)} />}
-      {error && (
+      {menus.open === "rounds" && (
+        <div class="menu up rounds-menu" role="menu" aria-label={t("Critique rounds")}>
+          {BRANCH_ROUNDS.map((n) => (
+            <button key={n} type="button" class={`menu-item${n === rounds ? " on" : ""}`} role="menuitemradio" aria-checked={n === rounds} onClick={() => (setRounds(n), menus.set(null))}>
+              <span class="grow">{tn(n, "{n} more critique round", "{n} more critique rounds")}</span>
+              {n === rounds && <Icon name="check" size={16} stroke={2} />}
+            </button>
+          ))}
+        </div>
+      )}
+      {menus.open === "plus" && mode === "new" && <PlusMenu ctx={ctx} up previous={previous} onPrevious={(p) => setPrevious((l) => (l.some((x) => x.id === p.id) ? l.filter((x) => x.id !== p.id) : [...l, p]))} onClose={() => menus.set(null)} />}
+      {error && mode === "new" && (
         <div class="error form-error enter" role="alert">
           {error}
         </div>

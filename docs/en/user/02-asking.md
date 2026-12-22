@@ -27,7 +27,7 @@ The button with the agents' circles opens the line-up. A consilium has 2 to 6 pa
 
 - **the agent** (Claude, Gemini or GPT). One agent can take several seats;
 - **the role**: analyst, skeptic, pragmatist, engineer, economist, risk analyst, researcher or advocate (in debates);
-- **the model**: the list comes from the agent itself.
+- **the model**: the list comes from the agent itself. If a new Claude model is missing, update Claude Code (`claude update`) and restart Consilium.
 
 <img src="img/participants.webp" width="640" alt="The participants menu: ready panels, each participant's role and model, the moderator">
 

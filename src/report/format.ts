@@ -12,22 +12,36 @@
  */
 
 /** The same sections in every report, whatever the scenario: a scenario only says what goes in them. */
-export const REPORT_SECTIONS = `Write the report in Markdown with exactly these six sections, in this order:
-1. Short answer: 3-5 sentences.
-2. Positions of the participants: one short paragraph each, by role and label.
-3. Points of agreement.
-4. Disagreements: for each, the arguments of each side and your assessment.
-5. Sources: every source the participants cited, deduplicated.
-6. Confidence and what remains open.`;
+const SECTIONS = [
+  "Short answer: 3-5 sentences.",
+  "Positions of the participants: one short paragraph each, by role and label.",
+  "Points of agreement.",
+  "Disagreements: for each, the arguments of each side and your assessment.",
+  "Sources: every source the participants cited, deduplicated.",
+  "Confidence and what remains open.",
+];
 
-export const REPORT_FORMAT_RULES = `Formatting rules (follow them exactly, the app parses this layout):
+const sectionList = (count: string, sections: string[]) => `Write the report in Markdown with exactly these ${count} sections, in this order:\n${sections.map((s, i) => `${i + 1}. ${s}`).join("\n")}`;
+
+export const REPORT_SECTIONS = sectionList("six", SECTIONS);
+
+/** The report of a "what if" branch opens with what the new condition changed. */
+export const BRANCH_REPORT_SECTIONS = sectionList("seven", [
+  `What differs from the main branch: a table with the columns "" (empty), "Main branch" and "This branch" and exactly four rows: "Recommendation", "Main argument", "Who changed their mind" (by role, after the point where the branches part; "nobody" if so) and "Confidence" (the average final confidence given above, in percent). Translate the column and row names. After the table, one or two sentences on why the new condition changed the outcome, or that it did not. The other sections are about this branch only.`,
+  ...SECTIONS,
+]);
+
+const formatRules = (first: string) => `Formatting rules (follow them exactly, the app parses this layout):
 - Start directly with the first section. No title, preface or horizontal rule above it.
 - Each section is a level-2 Markdown heading ("## "), with only the section name, translated into the report's language. Do not number the headings and do not make them bold.
 - Use "### " and deeper only inside a section.
-- Keep the sections and their order; the first one is always the short answer.
+- Keep the sections and their order; the first one is always ${first}.
 - In the section about the participants, write one paragraph per participant that starts with the role in bold, e.g. "**Analyst (A).** text".
 - In the last section, give the questions that remain open as one numbered list. Merge questions that several participants asked into one item, and end each item with the labels of the participants who raised it in square brackets, e.g. "1. Which problem does the migration solve? [A, C]". Questions only you raise get no brackets.
 - Do not wrap the report in a code block.`;
+
+export const REPORT_FORMAT_RULES = formatRules("the short answer");
+export const BRANCH_REPORT_FORMAT_RULES = formatRules("what differs from the main branch, and the second one is the short answer");
 
 const HEADING = /^(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$/;
 const FENCE = /^\s*(`{3,}|~{3,})/;

@@ -2,21 +2,28 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { renderMarkdown } from "../markdown";
 import { chatTitle, formatDate, formatDuration, MODERATOR_COLOR, PROVIDER_NAMES, providerLine, seatColor, seatTitle, type SessionView } from "../model";
-import type { LinksReport, SessionDetail } from "../types";
+import type { LinksReport, SessionDetail, SessionSummary } from "../types";
 import { api } from "../api";
 import { locale, t, tn } from "../i18n";
 import { pt } from "../i18n/presets";
 import { normalizeReport } from "../../../src/report/format";
+import { href } from "../router";
+import { Icon, iconHtml } from "./icons";
+import { sessionHref, statusLabel } from "./Sidebar";
 import { DossierFactCard, DossierRailCard, dossierRows } from "./Dossiers";
 
 interface Props {
   detail: SessionDetail;
   view: SessionView;
+  /** The "what if" branches that start from this session. */
+  branches: SessionSummary[];
   running: boolean;
   scenarioTitle?: string;
   stanceTitles: Record<string, string>;
   /** Link to the position map, for the overview rail. */
   mapHref?: string;
+  /** Opens the chat with the question field addressed to this seat (or "moderator"); absent while nobody can be asked. */
+  onAsk?: (seat: string) => void;
 }
 
 /** The moderator's report in the common layout; reports saved before the server enforced it are fixed here. */
@@ -27,9 +34,15 @@ export function reportMarkdown(detail: SessionDetail, view: SessionView): string
 
 const LEAD_HEADING = /коротк|short|відповід|answer|вердикт|verdict|висновок|summary|підсум/i;
 
+/** A branch's report opens with what differs from the main one; the short answer comes after it. */
+function withoutDifference(md: string): string {
+  const heads = [...md.matchAll(/^##\s+(.*)$/gm)];
+  return heads[1] && !LEAD_HEADING.test(heads[0]![1]!) ? md.slice(heads[1].index) : md;
+}
+
 /** The first paragraph of the short answer, as plain text, for the moderator's message in the chat. */
-export function reportLead(md: string): string {
-  const body = md
+export function reportLead(md: string, branch = false): string {
+  const body = (branch ? withoutDifference(md) : md)
     .split("\n")
     .filter((l) => !/^\s*#{1,6}\s/.test(l))
     .join("\n");
@@ -48,6 +61,9 @@ const SOURCES_HEADING = /^\s*(\d+[.)]\s*)?(джерела|sources)(?!\p{L})/iu;
 /** Report HTML with the short-answer section framed, as in the mockup, and without the moderator's
  * Sources section when the "Sources and context" card shows the same list. */
 interface SeatInfo {
+  id: string;
+  /** The person can ask this participant a question. */
+  ask: boolean;
   title: string;
   /** "A", "B": how the moderator refers to the participant. */
   label: string;
@@ -75,6 +91,7 @@ function sectionOf(head: Element): Element[] {
 }
 
 const PARTICIPANT_PATTERN = /^(учасни|participant)/i;
+const LETTER_PATTERN = /^(?:Учасни\p{L}*|Participant)\s+([A-Z])(?!\p{L})|\(([A-Z])\)/u;
 /** "Participant A (Analyst), confidence 0.7" -> "Participant A (Analyst)": the card shows the confidence itself. */
 const CONFIDENCE_PATTERN = /[\s,;:—–-]*(впевненість|confidence)(?![\p{L}]).*$/iu;
 
@@ -92,7 +109,14 @@ function boldLead(el: Element): Element | null {
 function positionCards(head: Element, seats: SeatInfo[], namesOnly = false): boolean {
   const body = sectionOf(head);
   const list = body.length === 1 && /^(UL|OL)$/.test(body[0]!.tagName) ? [...body[0]!.children] : body;
-  const seatOf = (name: string) => seats.find((x) => x.title && name.toLowerCase().includes(x.title.toLowerCase()));
+  // The letter in "Participant A" or "(A)" is exact; otherwise the longest title wins ("Risk analyst" over "Analyst").
+  const seatOf = (name: string) => {
+    const m = LETTER_PATTERN.exec(name);
+    return (
+      seats.find((x) => m && x.label === (m[1] ?? m[2])) ??
+      seats.filter((x) => x.title && name.toLowerCase().includes(x.title.toLowerCase())).sort((a, b) => b.title.length - a.title.length)[0]
+    );
+  };
   const nameOf = (el: Element) => (boldLead(el)?.textContent ?? "").trim();
   const named = list.filter((el) => {
     const name = nameOf(el);
@@ -141,6 +165,16 @@ function positionCards(head: Element, seats: SeatInfo[], namesOnly = false): boo
     lead.innerHTML = el.innerHTML.replace(/^\s*[—–:.,-]?\s*/, "");
     text.append(lead);
     card.append(top, text);
+    if (seat?.ask) {
+      const ask = document.createElement("button");
+      ask.type = "button";
+      ask.className = "ask-btn";
+      ask.dataset.ask = seat.id;
+      ask.setAttribute("aria-label", t("Ask: {name}", { name: seat.title }));
+      ask.innerHTML = iconHtml("followUp", 15);
+      ask.append(t("Ask"));
+      card.append(ask);
+    }
     grid.append(card);
     used.push(el);
   }
@@ -191,7 +225,7 @@ function askedByDots(root: DocumentFragment, seats: SeatInfo[]): number {
   return n;
 }
 
-function reportHtml(md: string, avg: number | null, dropSources: boolean, seats: SeatInfo[]): { html: string; boxed: boolean; toc: TocItem[]; asked: number } {
+function reportHtml(md: string, avg: number | null, dropSources: boolean, seats: SeatInfo[], branch: boolean): { html: string; boxed: boolean; toc: TocItem[]; asked: number } {
   const html = renderMarkdown(md, { seats: seats.map((s) => s.title) });
   if (typeof document === "undefined") return { html, boxed: false, toc: [], asked: 0 };
   let boxed = false;
@@ -214,7 +248,12 @@ function reportHtml(md: string, avg: number | null, dropSources: boolean, seats:
       src.remove();
     }
   }
-  const head = [...root.children].find((el) => /^H[1-3]$/.test(el.tagName));
+  let head = [...root.children].find((el) => /^H[1-3]$/.test(el.tagName));
+  if (branch && head && !LEAD_HEADING.test(head.textContent ?? "")) {
+    const difference = sectionOf(head);
+    for (const el of difference) (el.tagName === "TABLE" ? el : el.querySelector("table"))?.classList.add("diff-table");
+    head = [...root.children].slice([...root.children].indexOf(difference.at(-1) ?? head) + 1).find((el) => /^H[1-3]$/.test(el.tagName));
+  }
   if (head && LEAD_HEADING.test(head.textContent ?? "")) {
     const box = document.createElement("section");
     box.className = "lead-box";
@@ -275,7 +314,7 @@ function reportHtml(md: string, avg: number | null, dropSources: boolean, seats:
   return { html: div.innerHTML, boxed, toc, asked };
 }
 
-export function ReportView({ detail, view, running, scenarioTitle, stanceTitles, mapHref }: Props) {
+export function ReportView({ detail, view, branches, running, scenarioTitle, stanceTitles, mapHref, onAsk }: Props) {
   const report = reportMarkdown(detail, view);
   const finals = view.seats.map((s) => {
     const byRound = view.positions.get(s.id);
@@ -284,10 +323,10 @@ export function ReportView({ detail, view, running, scenarioTitle, stanceTitles,
   const confs = finals.filter((p) => p).map((p) => p!.confidence);
   const avg = confs.length ? Math.round((confs.reduce((a, b) => a + b, 0) / confs.length) * 100) : null;
   const hasSourcesCard = detail.materials.length > 0 || citedSources(view).length > 0;
-  const seatInfo: SeatInfo[] = view.seats.map((s, i) => ({ title: seatTitle(s, stanceTitles), label: s.label, color: seatColor(i), confidence: finals[i]?.confidence ?? null }));
+  const seatInfo: SeatInfo[] = view.seats.map((s, i) => ({ id: s.id, ask: !!onAsk && !!detail.askable?.includes(s.id), title: seatTitle(s, stanceTitles), label: s.label, color: seatColor(i), confidence: finals[i]?.confidence ?? null }));
   const seatKey = JSON.stringify(seatInfo);
   const { html, boxed, toc, asked } = useMemo(
-    () => (report ? reportHtml(report, avg, hasSourcesCard, seatInfo) : { html: "", boxed: false, toc: [] as TocItem[], asked: 0 }),
+    () => (report ? reportHtml(report, avg, hasSourcesCard, seatInfo, !!detail.parent) : { html: "", boxed: false, toc: [] as TocItem[], asked: 0 }),
     [report, avg, hasSourcesCard, seatKey],
   );
   const dossiers = dossierRows(detail.research, view, stanceTitles);
@@ -298,6 +337,7 @@ export function ReportView({ detail, view, running, scenarioTitle, stanceTitles,
 
   // When the moderator's list already names who asks each question, the participants' list only repeats it.
   const questions = asked ? [] : openQuestions(view);
+  const answered = view.followUps.filter((f) => f.state === "answered");
   const ctx = contextFiles(detail, view);
   const facts: TocItem[] = [
     { id: "report-fact-seats", title: t("Participants") },
@@ -308,6 +348,14 @@ export function ReportView({ detail, view, running, scenarioTitle, stanceTitles,
   return (
     <div class="report-wrap">
     <div class="report enter">
+      {detail.parent && (
+        <div class="branch-banner">
+          <Icon name="branch" stroke={2} />
+          <span>{t("Branch from round {n}. New condition: “{note}”", { n: detail.parent.afterRound + 1, note: detail.parent.note })}</span>
+          <a href={href({ page: "session", id: detail.parent.id, tab: "report" })}>{t("Main branch")}</a>
+        </div>
+      )}
+      {branches.length > 0 && <BranchList branches={branches} />}
       <div>
         <div class="kicker">
           {kicker}
@@ -319,7 +367,7 @@ export function ReportView({ detail, view, running, scenarioTitle, stanceTitles,
           )}
           {` · ${date}`}
         </div>
-        <h1 class="q">{chatTitle({ question: detail.question, title: view.title ?? detail.title })}</h1>
+        <h1 class="q">{chatTitle({ ...detail, title: view.title ?? detail.title })}</h1>
         {(view.title ?? detail.title) && <p class="q-full">{detail.question}</p>}
       </div>
       {report && toc.length + facts.length > 2 && (
@@ -327,7 +375,7 @@ export function ReportView({ detail, view, running, scenarioTitle, stanceTitles,
         <nav class="print-toc" aria-hidden="true">
           <div class="print-toc-label">{t("Contents")}</div>
           <ol>
-            {[...toc, ...facts].map((t) => (
+            {[...toc, ...facts, ...(answered.length ? [{ id: "report-followups", title: t("Clarifications") }] : [])].map((t) => (
               // The list numbers the sections; drop the moderator's own "1." / "4.2." so they are not doubled.
               <li key={t.id}>{t.title.replace(/^\s*\d+(\.\d+)*[.)]?\s+/, "")}</li>
             ))}
@@ -336,7 +384,14 @@ export function ReportView({ detail, view, running, scenarioTitle, stanceTitles,
       )}
       {report ? (
         <>
-          <div class="prose report-prose" dangerouslySetInnerHTML={{ __html: html }} />
+          <div
+            class="prose report-prose"
+            dangerouslySetInnerHTML={{ __html: html }}
+            onClick={(e) => {
+              const seat = (e.target as HTMLElement).closest<HTMLElement>("[data-ask]")?.dataset.ask;
+              if (seat) onAsk?.(seat);
+            }}
+          />
           {avg !== null && !boxed && (
             <div class="conf-bar">
               <span>{t("Participants' average final confidence")}</span>
@@ -353,7 +408,23 @@ export function ReportView({ detail, view, running, scenarioTitle, stanceTitles,
         <p class="error">{t("The moderator did not write a summary. The participants' positions are kept in the consilium's progress.")}</p>
       )}
 
-      <ReportFacts detail={detail} view={view} stanceTitles={stanceTitles} totalMs={totalMs} questions={questions} dossiers={<DossierFactCard id={detail.id} rows={dossiers} />} />
+      <ReportFacts detail={detail} view={view} stanceTitles={stanceTitles} totalMs={totalMs} questions={questions} dossiers={<DossierFactCard id={detail.id} rows={dossiers} />} onAsk={onAsk} />
+      {answered.length > 0 && (
+        // Only in print and PDF: on screen the clarifications live in the chat, and the report stays as it was.
+        <section class="print-followups" id="report-followups" aria-hidden="true">
+          <h2>{t("Clarifications")}</h2>
+          {answered.map((f) => {
+            const i = view.seats.findIndex((s) => s.id === f.seat);
+            return (
+              <div class="print-followup" key={f.id} style={`--seat:${i < 0 ? MODERATOR_COLOR : seatColor(i)}`}>
+                <b>{i < 0 ? t("Moderator") : seatTitle(view.seats[i]!, stanceTitles)}</b>
+                <p class="q-ask">{f.question}</p>
+                <div class="prose" dangerouslySetInnerHTML={{ __html: renderMarkdown(f.text ?? "") }} />
+              </div>
+            );
+          })}
+        </section>
+      )}
     </div>
       <ReportRail
         detail={detail}
@@ -540,6 +611,7 @@ interface FactsProps {
   totalMs: number | null;
   /** Deep Research dossiers, first among the facts; hidden while the rail shows them. */
   dossiers: ComponentChildren;
+  onAsk?: (seat: string) => void;
 }
 
 interface Cite {
@@ -600,7 +672,39 @@ function contextFiles(detail: SessionDetail, view: SessionView) {
 }
 
 /** Content that folds open and closed by animating its height and fade; always open in print. */
-function Fold({ open, children }: { open: boolean; children: ComponentChildren }) {
+const BRANCHES_SHOWN = 3;
+
+/** The way from a report to the reports of its branches. */
+function BranchList({ branches }: { branches: SessionSummary[] }) {
+  const [all, setAll] = useState(false);
+  const item = (s: SessionSummary) => (
+    <a key={s.id} class="branch-item" href={sessionHref(s)} title={s.parent!.note}>
+      <span class="grow one-line">{chatTitle(s)}</span>
+      <span class="branch-meta">{[t("after round {n}", { n: s.parent!.afterRound + 1 }), statusLabel(s.status)].filter(Boolean).join(" · ")}</span>
+      <Icon name="chevronRight" size={16} />
+    </a>
+  );
+  return (
+    <nav class="branch-list enter" aria-label={t("Branches of this chat")}>
+      <div class="branch-list-head">
+        <Icon name="branch" size={16} stroke={2} />
+        <span class="grow">{t("Branches of this chat")}</span>
+        <span class="branch-meta">{branches.length}</span>
+      </div>
+      {branches.slice(0, BRANCHES_SHOWN).map(item)}
+      {branches.length > BRANCHES_SHOWN && (
+        <>
+          <Fold open={all}>{branches.slice(BRANCHES_SHOWN).map(item)}</Fold>
+          <button type="button" class="show-all" aria-expanded={all} onClick={() => setAll(!all)}>
+            {all ? t("Collapse") : t("Show all · {n}", { n: branches.length })}
+          </button>
+        </>
+      )}
+    </nav>
+  );
+}
+
+export function Fold({ open, children }: { open: boolean; children: ComponentChildren }) {
   return (
     <div class={`fold${open ? " open" : ""}`} aria-hidden={!open} inert={!open}>
       <div class="fold-in">{children}</div>
@@ -608,7 +712,18 @@ function Fold({ open, children }: { open: boolean; children: ComponentChildren }
   );
 }
 
-function ReportFacts({ detail, view, stanceTitles, totalMs, questions: qList, dossiers }: FactsProps) {
+function ReportFacts({ detail, view, stanceTitles, totalMs, questions: qList, dossiers, onAsk }: FactsProps) {
+  const askCell = (seat: string, name: string) =>
+    onAsk && (
+      <td class="ask-col">
+        {detail.askable?.includes(seat) && (
+          <button type="button" class="ask-btn" aria-label={t("Ask: {name}", { name })} onClick={() => onAsk(seat)}>
+            <Icon name="followUp" size={15} />
+            {t("Ask")}
+          </button>
+        )}
+      </td>
+    );
   const [allQuestions, setAllQuestions] = useState(false);
   const [allSources, setAllSources] = useState(false);
   const [links, setLinks] = useState<LinksReport | undefined>(detail.links);
@@ -704,6 +819,7 @@ function ReportFacts({ detail, view, stanceTitles, totalMs, questions: qList, do
               <th scope="col">{t("Model")}</th>
               <th scope="col" class="num">{t("Answers")}</th>
               <th scope="col" class="num">{t("Time")}</th>
+              {onAsk && <th scope="col" class="ask-col">{t("Clarifications")}</th>}
             </tr>
           </thead>
           <tbody>
@@ -722,6 +838,7 @@ function ReportFacts({ detail, view, stanceTitles, totalMs, questions: qList, do
                   <td class="muted">{providerLine(s.provider, s.usedModel ?? s.model)}</td>
                   <td class="num">{answers.length}</td>
                   <td class="num">{formatDuration(answers.reduce((t, a) => t + a.durationMs, 0))}</td>
+                  {askCell(s.id, seatTitle(s, stanceTitles))}
                 </tr>
               );
             })}
@@ -736,6 +853,7 @@ function ReportFacts({ detail, view, stanceTitles, totalMs, questions: qList, do
                 <td class="muted">{providerLine(view.moderator.provider, view.moderator.usedModel ?? view.moderator.model)}</td>
                 <td class="num muted">{t("summary")}</td>
                 <td class="num muted">—</td>
+                {askCell("moderator", t("Moderator"))}
               </tr>
             )}
           </tbody>
@@ -920,7 +1038,7 @@ function UsageCard({ rows }: { rows: { provider: string; tokens: Tokens }[] }) {
 }
 
 /** "412K" in English, the same compact form in the UI language. */
-function compact(n: number): string {
+export function compact(n: number): string {
   return n.toLocaleString(locale(), { notation: "compact", maximumFractionDigits: 1 });
 }
 

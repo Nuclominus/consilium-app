@@ -3,7 +3,7 @@ import type { Material } from "../materials/materials.js";
 import type { Position } from "./position.js";
 import type { Consensus } from "../session/analysis.js";
 import { TABLES_AND_CHARTS_RULES } from "../report/chart.js";
-import { REPORT_FORMAT_RULES, REPORT_SECTIONS } from "../report/format.js";
+import { BRANCH_REPORT_FORMAT_RULES, BRANCH_REPORT_SECTIONS, REPORT_FORMAT_RULES, REPORT_SECTIONS } from "../report/format.js";
 import { DEEP_RESEARCH_METHOD } from "./deep-research.js";
 
 export interface SeatView {
@@ -87,7 +87,7 @@ function depthRule(depth: TurnDepth): string {
   return "- Be concise: at most about 400 words before the JSON block.";
 }
 
-function rules(readsViaShell: boolean, depth: TurnDepth = "standard"): string {
+function rules(readsViaShell: boolean, depth: TurnDepth | null = "standard"): string {
   const access = readsViaShell
     ? "- You may search the web and read the provided materials. To read files in the current working directory, use read-only shell commands (cat, sed -n, head, ls, rg); the sandbox allows this. Do not create, edit or delete files, and do not run any other commands."
     : "- You may search the web and read the provided materials. Do not create, edit or delete files, and do not run commands.";
@@ -95,8 +95,7 @@ function rules(readsViaShell: boolean, depth: TurnDepth = "standard"): string {
 - You are one of several independent participants. Others are other AI agents with different roles.
 ${access}
 - Separate facts from assumptions. Use web search to verify key facts before citing them.
-- Cite a source for every important factual claim. Mark a source you did not actually open in this session as "(unverified)".
-${depthRule(depth)}`;
+- Cite a source for every important factual claim. Mark a source you did not actually open in this session as "(unverified)".${depth ? `\n${depthRule(depth)}` : ""}`;
 }
 
 function extra(text: string | undefined): string {
@@ -158,9 +157,9 @@ ${POSITION_FORMAT}`;
 }
 
 /**
- * Context for a participant whose consilium was interrupted and now continues in a new agent
- * session: who they are, the question and materials, and their own latest position. The prompt
- * for the next turn follows it.
+ * Context for a participant whose consilium was interrupted, or branched off another one, and
+ * continues in a new agent session: who they are, the question and materials, and their own
+ * latest position. The prompt for the next turn follows it.
  */
 export function resumePreamble(args: {
   question: string;
@@ -175,6 +174,10 @@ export function resumePreamble(args: {
   afterRound: number;
   own: PeerPosition;
   ownDossier?: string;
+  /** Notes the person sent to everyone before this point. */
+  notes?: string[];
+  /** The run was not interrupted: it branches off a finished consilium. */
+  branched?: boolean;
 }): string {
   const stance = args.stance ? args.scenario?.stances[args.stance] : undefined;
   const stanceBlock = stance ? `\nYour assigned stance: ${stance.title}.\n${stance.instructions.trim()}\n` : "";
@@ -192,8 +195,8 @@ ${materialsBlock(args.materials)}
 Question:
 ${args.question}
 
-This consilium was interrupted and now continues in a new session, so you do not see your earlier turns.
-${dossier}Your latest position, after ${after}:
+${args.branched ? "This consilium goes on from an earlier round in a new session" : "This consilium was interrupted and now continues in a new session"}, so you do not see your earlier turns.
+${dossier}${args.notes?.length ? `During the discussion the person who asked added:\n${args.notes.map((n) => `- ${n}`).join("\n")}\n` : ""}Your latest position, after ${after}:
 <position>
 ${renderPosition(args.own)}
 </position>
@@ -204,10 +207,97 @@ Continue from this position in the turn below.
 `;
 }
 
+/** One question to a participant or the moderator after the report, and what it answered. */
+export interface EarlierFollowUp {
+  question: string;
+  answer: string;
+}
+
+function earlierBlock(earlier: EarlierFollowUp[]): string {
+  return earlier.length ? `\nSince the report, the person has already asked you, and you answered:\n${earlier.map((e) => `<question>\n${e.question.trim()}\n</question>\n<answer>\n${e.answer.trim()}\n</answer>`).join("\n")}\n` : "";
+}
+
+/**
+ * Context for a participant asked after the report when its own session cannot be resumed: its
+ * turns, the others' last positions (anonymous as in the discussion) and earlier follow-ups.
+ */
+export function participantFollowUpPreamble(args: {
+  question: string;
+  role: Role;
+  seat: SeatView;
+  materials: Material[];
+  language: string;
+  scenario?: Scenario;
+  stance?: string;
+  readsViaShell?: boolean;
+  own: { round: number; text: string }[];
+  peers: PeerPosition[];
+  ownDossier?: string;
+  earlier: EarlierFollowUp[];
+}): string {
+  const stance = args.stance ? args.scenario?.stances[args.stance] : undefined;
+  const stanceBlock = stance ? `\nYour assigned stance: ${stance.title}.\n${stance.instructions.trim()}\n` : "";
+  const dossier = args.ownDossier ? `\nBefore the discussion you ran a Deep Research phase. Your dossier from it:\n<dossier>\n${args.ownDossier.trim()}\n</dossier>\n` : "";
+  const own = args.own.map((t) => `### ${t.round === 0 ? "Opening round" : `Critique round ${t.round}`}\n${t.text.trim()}`).join("\n\n");
+  const peers = args.peers.map((p) => `### Participant ${p.label} (role: ${p.roleTitle})\n${renderPosition(p)}`).join("\n\n");
+  return `You took part in a consilium that researched a question from several angles.
+You are Participant ${args.seat.label}. Your role: ${args.role.title}.
+${args.role.prompt.trim()}
+${stanceBlock}
+${rules(args.readsViaShell ?? false, null)}
+
+${materialsBlock(args.materials)}
+
+Question of the consilium:
+${args.question}
+
+This is a new session, so you do not see your earlier turns. They were:
+${dossier}
+${own}
+${peers ? `\nThe last positions of the other participants:\n\n${peers}\n` : ""}${earlierBlock(args.earlier)}
+---
+
+`;
+}
+
+/** The same for the moderator: the whole discussion it moderated. */
+export function moderatorFollowUpPreamble(args: DiscussionView & { earlier: EarlierFollowUp[] }): string {
+  return `You moderated a consilium of AI agents. This is a new session, so you do not see your earlier turns.
+
+${discussionBlock(args)}
+${earlierBlock(args.earlier)}
+---
+
+`;
+}
+
+/** A question from the person to one participant, or to the moderator, after the consilium is over. */
+export function followUpPrompt(args: { question: string; language: string; seat: SeatView | "moderator"; /** Left out when this session has already seen it. */ report?: string }): string {
+  const moderator = args.seat === "moderator";
+  const who = args.seat === "moderator" ? "the moderator" : `Participant ${args.seat.label} (${args.seat.roleTitle})`;
+  const report = args.report ? `${moderator ? "Your report" : "The moderator's report"} for the person who asked:\n<report>\n${args.report.trim()}\n</report>\n\n` : "";
+  return `The consilium is over. ${report}The person now has a follow-up question for you, ${who}:
+<follow_up>
+${args.question.trim()}
+</follow_up>
+
+Answer it yourself, directly and to the point. ${
+    moderator
+      ? "Rely on the discussion you moderated, and say which participants held which view where it matters."
+      : "Speak from your role and the positions you took. Say plainly if the question changes your mind, or if you do not know."
+  }
+- This is a conversation, not a new round: no position format and no JSON block. Usually up to about 300 words is enough; write more only if the question needs it.
+- The report stays as it is; do not rewrite it.
+- Cite a source for important factual claims you add. Mark one you did not open as "(unverified)".
+- ${args.language === "auto" ? languageRule("auto").replace("the question", "the follow-up question") : languageRule(args.language)}`;
+}
+
 export function critiquePrompt(args: {
   round: number;
   peers: PeerPosition[];
   userNote?: string;
+  /** The note is the new condition of a "what if" branch. */
+  condition?: boolean;
   language: string;
   scenario?: Scenario;
   stance?: string;
@@ -220,7 +310,7 @@ export function critiquePrompt(args: {
   const stance = args.stance ? args.scenario?.stances[args.stance] : undefined;
   const reminder = stance ? `\nRemember your assigned stance: ${stance.title}.\n` : "";
   const peers = args.peers.map((p) => `### Participant ${p.label} (role: ${p.roleTitle})\n${renderPosition(p)}`).join("\n\n");
-  const note = args.userNote ? `\nThe person who asked the question adds:\n${args.userNote}\n` : "";
+  const note = args.userNote ? `\n${args.condition ? "The person who asked the question changes the conditions. Take this as given from now on, even where it contradicts the question or earlier positions" : "The person who asked the question adds"}:\n${args.userNote}\n` : "";
   const dossiers = args.dossiers?.length
     ? `\nBefore the discussion, some participants ran a Deep Research phase. Their dossiers are shared evidence: check their sources and use them where they hold.\n\n${args.dossiers.map((d) => `### Dossier of Participant ${d.label} (role: ${d.roleTitle})\n${d.text.trim()}`).join("\n\n")}\n`
     : "";
@@ -273,7 +363,8 @@ export const DETAILED_REPORT_RULES = `Participants ran Deep Research before this
 - Keep concrete details from the discussion (numbers, versions, names, trade-offs, recommendations) rather than generalising them. Use tables where they help compare options.
 - There is no length limit; the report may be long. Do not pad and do not repeat yourself.`;
 
-export function synthesisPrompt(args: {
+/** The finished discussion as the moderator sees it. */
+export interface DiscussionView {
   question: string;
   rounds: TranscriptRoundView[];
   dropped: string[];
@@ -284,7 +375,40 @@ export function synthesisPrompt(args: {
   scenario?: Scenario;
   /** Deep Research dossiers written before round 1. */
   dossiers?: DossierView[];
-}): string {
+  /** Set for a "what if" branch: the report compares it with the main one. */
+  branch?: BranchView;
+}
+
+export interface BranchView {
+  /** The last round both branches share; 0 is the opening round. */
+  afterRound: number;
+  note: string;
+  /** How the main branch ended. */
+  main: { positions: PeerPosition[]; report: string | null };
+}
+
+const averageConfidence = (positions: PeerPosition[]): string => {
+  const known = positions.flatMap((p) => (p.position ? [p.position.confidence] : []));
+  return known.length ? `${Math.round((known.reduce((a, b) => a + b, 0) / known.length) * 100)}%` : "unknown";
+};
+
+function branchBlock(b: BranchView, last: PeerPosition[]): string {
+  return `This consilium is a "what if" branch of another one, the main branch. Both share the discussion up to and including ${b.afterRound === 0 ? "the independent positions" : `critique round ${b.afterRound}`}. Then the person changed the conditions, for this branch only:
+<condition>
+${b.note.trim()}
+</condition>
+
+How the main branch ended, without that condition:
+<main_branch>
+${b.main.positions.map((p) => `### Participant ${p.label} (role: ${p.roleTitle})\n${renderPosition(p)}`).join("\n\n")}
+${b.main.report ? `\nThe report of the main branch:\n${b.main.report.trim()}\n` : ""}</main_branch>
+
+Average final confidence: main branch ${averageConfidence(b.main.positions)}, this branch ${averageConfidence(last)}.
+
+`;
+}
+
+function discussionBlock(args: DiscussionView): string {
   const research = args.dossiers?.length
     ? `## Deep Research dossiers (before round 1)\n\n${args.dossiers.map((d) => `### Participant ${d.label} (role: ${d.roleTitle})\n${d.text.trim()}`).join("\n\n")}\n\n`
     : "";
@@ -296,18 +420,22 @@ export function synthesisPrompt(args: {
   const forModerator = args.moderatorNotes?.length
     ? `\nNotes for you, the moderator, from the person who asked (the participants did not see them). Follow them when you weigh the answers and write the report:\n${args.moderatorNotes.map((n) => `- ${n}`).join("\n")}\n`
     : "";
-  return `You moderated a consilium of AI agents. Write the final report for the person who asked.
-
-Question:
+  return `Question:
 ${args.question}
 ${dropped}${notes}${forModerator}
 Full discussion:
 
-${research}${rounds}
+${research}${rounds}`;
+}
 
-${REPORT_SECTIONS}
+export function synthesisPrompt(args: DiscussionView): string {
+  return `You moderated a consilium of AI agents. Write the final report for the person who asked.
+
+${discussionBlock(args)}
+
+${args.branch ? branchBlock(args.branch, args.rounds.at(-1)?.seats ?? []) : ""}${args.branch ? BRANCH_REPORT_SECTIONS : REPORT_SECTIONS}
 ${args.dossiers?.length ? `\n${DETAILED_REPORT_RULES}\n` : ""}${args.scenario?.synthesis?.trim() ? `\nThis consilium follows the scenario "${args.scenario.title}". Its guidance below says what to put in those sections; it does not add, rename or reorder them. Put anything extra it asks for as "### " sub-sections inside the closest section.\n${args.scenario.synthesis.trim()}\n` : ""}
-${REPORT_FORMAT_RULES}
+${args.branch ? BRANCH_REPORT_FORMAT_RULES : REPORT_FORMAT_RULES}
 
 ${TABLES_AND_CHARTS_RULES}
 - Tables and charts go inside the sections above (for example under the disagreements), never as sections of their own.

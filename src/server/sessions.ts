@@ -1,26 +1,35 @@
+import { randomUUID } from "node:crypto";
 import { copyFile, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { demoFactory } from "../agents/demo-agent.js";
 import type { AgentFactory } from "../agents/factory.js";
 import { loadScenario, type ConfigDirs } from "../config/load.js";
 import type { Panel } from "../config/schema.js";
-import { regenerateReport, StopControl, type ConsiliumResult, type ProgressEvent } from "../orchestrator/orchestrator.js";
+import { notesByRound, ownTurns, regenerateReport, StopControl, type BranchOrigin, type ConsiliumResult, type ProgressEvent } from "../orchestrator/orchestrator.js";
+import { askableSeats, askSeat, findSeat, MODERATOR, type FollowUp } from "../orchestrator/followup.js";
 import { reportedModel } from "../agents/acp-agent.js";
 import { parseModeratorCheck, stripJsonBlock } from "../prompts/position.js";
 import { analyzePositions, type PositionAnalysis } from "../session/analysis.js";
 import { prepareContext, previewDraft, reviewedSelection, type ContextDraft, type DraftPreview } from "../project/context.js";
 import type { Space } from "../project/spaces.js";
-import { attachPacks, prepareSession, readCheckpoint, runSession, type PackRequest, type PreparedSession, type SessionRequest } from "../session/run.js";
+import { readFollowUps, withFollowUps, writeFollowUps } from "../session/followups.js";
+import { prepareBranch, type BranchRequest } from "../session/branch.js";
+import { attachPacks, LEDGER, prepareSession, readCheckpoint, runSession, type PackRequest, type PreparedSession, type SessionRequest } from "../session/run.js";
 import { renderReport } from "../session/report.js";
 import { dossierParts, researchOverview, saveSession, type ResearchOverview, type SessionRecord } from "../session/store.js";
 import { withoutChartTables } from "../report/chart.js";
 import { checkLinks, extractUrls, type LinksReport } from "../report/links.js";
+import { appendTurn } from "../usage/ledger.js";
 import { folderEntries, type ZipEntry } from "./zip.js";
-import { earliestRateLimits, expireWindows, latestRateLimits, limitsSpent, tokensUsed, type ProviderTokens, type LimitSpend, type ProviderRateLimits } from "./usage.js";
+import { earliestRateLimits, expireWindows, latestRateLimits, limitsSpent, tokensUsed, turnCosts, type ProviderTokens, type LimitSpend, type ProviderRateLimits } from "./usage.js";
 
 /** One entry of a session's event log, as the web UI receives it. */
 export type StreamEvent =
   | ProgressEvent
   | ContextEvent
+  | FollowUpEvent
+  /** A "what if" branch: the rounds before this came from its parent. */
+  | { type: "branched"; afterRound: number }
   | { type: "saved" }
   | { type: "failed"; error: string };
 
@@ -36,6 +45,17 @@ export type ContextEvent =
   | { type: "context_review" }
   | { type: "context_approved"; packs: { space: string; name: string; entries: number; bytes: number; assetBytes: number; budgetKb: number }[] }
   | { type: "context_skipped" };
+
+/** A question to one participant or the moderator after the report. */
+export type FollowUpEvent =
+  | { type: "followup_asked"; id: string; seat: string; question: string }
+  /** What the agent does meanwhile; not kept once it has answered. */
+  | { type: "followup_tool"; id: string; title: string }
+  | { type: "followup_answered"; id: string; seat: string; text: string; durationMs: number }
+  | { type: "followup_failed"; id: string; seat: string; error: string };
+
+/** The events after which a session's stream has nothing more to send. */
+export const endsStream = (e: StreamEvent): boolean => e.type === "saved" || e.type === "failed" || e.type === "followup_answered" || e.type === "followup_failed";
 
 /** The person's answer to the context review: the items kept per space, or no context at all. */
 export type ContextApproval = { skip: true } | { skip?: false; spaces: { space: string; items: { path: string; lines?: { from: number; to: number }; reason?: string }[]; agentNotes?: boolean }[] };
@@ -68,11 +88,19 @@ export interface SessionSummary {
   space?: string;
   /** An outside agent that started it over MCP, e.g. "Claude Code". */
   requestedBy?: string;
+  /** The evaluation run it belongs to. */
+  evalRun?: string;
   /** Pinned to the top of the sidebar. */
   pinned?: boolean;
   /** At least one participant ran Deep Research before the discussion. */
   deepResearch?: boolean;
+  /** Set for a "what if" branch: the session it came from, the last shared round and the new condition. */
+  parent?: SessionParent;
 }
+
+export type SessionParent = Pick<BranchOrigin, "id" | "afterRound" | "note">;
+
+const parentField = (p?: BranchOrigin): { parent?: SessionParent } => (p ? { parent: { id: p.id, afterRound: p.afterRound, note: p.note } } : {});
 
 /** What the sidebar's session menu may change in a saved session. */
 export interface SessionPatch {
@@ -107,6 +135,32 @@ export interface SessionDetail extends SessionSummary {
   limitsSpent?: LimitSpend[];
   /** Tokens each provider's agents reported over the session. */
   tokensUsed?: ProviderTokens[];
+  /** Scripted demo agents ran it (and answer questions after the report). */
+  demo?: boolean;
+  /** Seat ids (and "moderator") that can be asked a question after the report. */
+  askable?: string[];
+  /** Someone is answering such a question now; its events come over the session's stream. */
+  asking?: boolean;
+  /** About how many percentage points of the provider's 5-hour window one turn of a seat uses. */
+  turnCosts?: Record<string, number>;
+}
+
+export interface Consultation {
+  id: string;
+  /** null: the run failed, see `error`. */
+  result: ConsiliumResult | null;
+  error?: string;
+  limits: LimitSpend[];
+  /** It continued an interrupted session, so its wall time says nothing. */
+  resumed: boolean;
+}
+
+export interface TurnHistory {
+  sessions: number;
+  /** Average length of one turn. */
+  turnMs?: number;
+  /** Points of the 5-hour window and the turns that used them, per provider. */
+  points: Record<string, { points: number; turns: number }>;
 }
 
 /** A reading of the start older than this is not a fair baseline: use the first one in the session instead. */
@@ -149,6 +203,8 @@ class LiveSession {
   title?: string;
   /** Librarian drafts per space, while the context waits for review. */
   readonly drafts = new Map<string, { space: Space; draft?: ContextDraft }>();
+  /** Settles when the run ends; null after a failure. */
+  finished: Promise<ConsiliumResult | null> = Promise.resolve(null);
   /** The prepared session waiting for context approval. */
   pending?: { prepared: PreparedSession; override?: { createAgent: AgentFactory; ledger: string | null } };
   constructor(
@@ -160,6 +216,8 @@ class LiveSession {
     readonly startedAt: string,
     readonly space?: string,
     readonly requestedBy?: string,
+    readonly evalRun?: string,
+    readonly parent?: BranchOrigin,
   ) {}
 
   push(event: StreamEvent): void {
@@ -183,8 +241,26 @@ class LiveSession {
       hasReport: this.report !== null,
       ...(this.space ? { space: this.space } : {}),
       ...(this.requestedBy ? { requestedBy: this.requestedBy } : {}),
+      ...(this.evalRun ? { evalRun: this.evalRun } : {}),
       ...(researched(this.panel) ? { deepResearch: true } : {}),
+      ...parentField(this.parent),
     };
+  }
+}
+
+/** The events of one question asked after the report, numbered after the saved session's own. */
+class AskLog {
+  readonly events: LoggedEvent[] = [];
+  readonly listeners = new Set<(e: LoggedEvent) => void>();
+  /** Set once the session is checked and the question is saved. */
+  followUp?: FollowUp;
+  base = 0;
+  done = false;
+
+  push(event: FollowUpEvent): void {
+    const e: LoggedEvent = { seq: this.base + this.events.length + 1, at: new Date().toISOString(), event };
+    this.events.push(e);
+    for (const l of this.listeners) l(e);
   }
 }
 
@@ -196,6 +272,8 @@ export class SessionManager {
   /** Saved sessions whose report the moderator is writing again, and the last failure of each. */
   private readonly regenerating = new Set<string>();
   private readonly regenerateErrors = new Map<string, string>();
+  /** The last question asked in each session since the app started, answered or not. */
+  private readonly asks = new Map<string, AskLog>();
   private readonly finishedListeners = new Set<(s: SessionSummary) => void>();
   private readonly contextListeners = new Set<(s: SessionSummary, spaces: string[]) => void>();
 
@@ -230,6 +308,7 @@ export class SessionManager {
    */
   async start(req: SessionRequest, override?: { createAgent: AgentFactory; ledger: string | null }, contexts?: Space[]): Promise<string> {
     const prepared = await prepareSession(req, this.opts.sessionsDir, this.opts.configDirs);
+    if (override) prepared.demo = true;
     const s = new LiveSession(
       prepared.id,
       prepared.question,
@@ -239,6 +318,7 @@ export class SessionManager {
       new Date().toISOString(),
       prepared.space,
       prepared.requestedBy,
+      prepared.evalRun,
     );
     this.live.set(s.id, s);
     if (!contexts?.length) {
@@ -334,7 +414,7 @@ export class SessionManager {
     s.status = "running";
     // Demo runs (an override) use no subscription.
     const before = !override && this.opts.limits ? this.opts.limits().then((l) => l.map((x) => expireWindows(x)), () => []) : null;
-    void runSession(prepared, {
+    s.finished = runSession(prepared, {
       createAgent: override?.createAgent ?? this.opts.createAgent,
       ledger: override ? override.ledger : this.opts.ledger,
       stop: s.stop,
@@ -351,17 +431,19 @@ export class SessionManager {
       },
     }).then(
       async ({ result }) => {
-        if (before) await this.saveLimits(s.id, result, await before).catch(() => {});
+        if (before) await this.saveLimits(s.id, ownTurns(result, prepared.parent), await before).catch(() => {});
         s.status = statusOf(result);
         s.finishedAt = result.finishedAt;
         s.push({ type: "saved" });
         this.emitFinished(s);
+        return result;
       },
       (err: unknown) => {
         s.status = "failed";
         s.finishedAt = new Date().toISOString();
         s.push({ type: "failed", error: err instanceof Error ? err.message : String(err) });
         this.emitFinished(s);
+        return null;
       },
     );
   }
@@ -373,6 +455,8 @@ export class SessionManager {
   }
 
   private emitFinished(s: LiveSession): void {
+    // An evaluation runs dozens of sessions and reports once, when the whole run ends.
+    if (s.evalRun) return;
     const summary = s.summary();
     for (const l of this.finishedListeners) {
       try {
@@ -431,9 +515,12 @@ export class SessionManager {
   }
 
   subscribe(id: string, after: number, listener: (e: LoggedEvent) => void): (() => void) | null {
-    const s = this.live.get(id);
+    const ask = this.asks.get(id);
+    const s = ask?.followUp ? ask : this.live.get(id);
     if (!s) return null;
-    for (const e of s.events) if (e.seq > after) listener(e);
+    // An answer that came before the client subscribed is sent again, so the stream always ends.
+    const last = s === ask && ask.done ? ask.events.at(-1) : undefined;
+    for (const e of s.events) if (e.seq > after || e === last) listener(e);
     s.listeners.add(listener);
     return () => s.listeners.delete(listener);
   }
@@ -441,6 +528,84 @@ export class SessionManager {
   isRunning(id: string): boolean {
     const s = this.live.get(id);
     return !!s && isLive(s.status);
+  }
+
+  /** A participant or the moderator is answering a question about this finished session. */
+  isAsking(id: string): boolean {
+    const a = this.asks.get(id);
+    return !!a && !a.done;
+  }
+
+  /** How many such answers are in progress, for the app's quit warning and the idle exit. */
+  asking(): number {
+    return [...this.asks.values()].filter((a) => !a.done).length;
+  }
+
+  /**
+   * Asks one participant or the moderator a question about a finished session, in the background.
+   * The report stays as it is; the question and the answer go to followups.json. One at a time
+   * per session, so every answer knows the ones before it.
+   */
+  async ask(id: string, ref: string, question: string): Promise<{ id: string; seat: string } | "busy" | "missing" | "no_seat"> {
+    if (!this.validId(id)) return "missing";
+    if (this.isRunning(id) || this.regenerating.has(id) || this.isAsking(id)) return "busy";
+    const before = this.asks.get(id);
+    const log = new AskLog();
+    this.asks.set(id, log);
+    const refuse = <T>(r: T): T => {
+      if (before) this.asks.set(id, before);
+      else this.asks.delete(id);
+      return r;
+    };
+    const dir = path.join(this.opts.sessionsDir, id);
+    try {
+      const rec = await this.readRecord(id);
+      if (!rec || !rec.result.rounds.length) return refuse("missing");
+      const seat = findSeat(rec.result, ref);
+      if (!seat) return refuse("no_seat");
+      const earlier = await readFollowUps(dir);
+      const f: FollowUp = { id: randomUUID(), seat, question, askedAt: new Date().toISOString() };
+      await writeFollowUps(dir, [...earlier, f]);
+      log.base = savedEvents(rec, earlier).length;
+      log.followUp = f;
+      log.push({ type: "followup_asked", id: f.id, seat, question });
+      void this.answer(dir, rec, earlier, f, log);
+      return { id: f.id, seat };
+    } catch (e) {
+      refuse(null);
+      throw e;
+    }
+  }
+
+  private async answer(dir: string, rec: SessionRecord, earlier: FollowUp[], f: FollowUp, log: AskLog): Promise<void> {
+    try {
+      const scenario = await loadScenario(rec.scenario ?? rec.panel.scenario, this.opts.configDirs).catch(() => undefined);
+      const out = await askSeat({
+        seat: f.seat,
+        ask: f.question,
+        question: rec.question,
+        panel: rec.panel,
+        scenario,
+        materials: rec.materials,
+        result: rec.result,
+        earlier,
+        createAgent: rec.demo ? demoFactory(1500) : this.opts.createAgent,
+        workdir: dir,
+        onEvent: (e) => {
+          if (e.type === "tool_call" && e.title && e.status !== "completed") log.push({ type: "followup_tool", id: f.id, title: e.title });
+        },
+      });
+      Object.assign(f, out);
+      const ledger = rec.demo ? null : this.opts.ledger === undefined ? LEDGER : this.opts.ledger;
+      const provider = f.seat === MODERATOR ? rec.result.moderator.provider : rec.result.seats.find((s) => s.id === f.seat)!.provider;
+      if (ledger) await appendTurn(ledger, { at: new Date().toISOString(), session: path.basename(dir), provider, seat: f.seat, seconds: Math.round((f.durationMs ?? 0) / 1000), ok: !!f.answer }).catch(() => {});
+      await writeFollowUps(dir, [...earlier, f]);
+    } catch (e) {
+      delete f.answer;
+      f.error = e instanceof Error ? e.message : String(e);
+    }
+    log.done = true;
+    log.push(followUpResult(f));
   }
 
   async list(): Promise<SessionSummary[]> {
@@ -482,7 +647,7 @@ export class SessionManager {
       const c = await readCheckpoint(path.join(this.opts.sessionsDir, id));
       if (s) return { ...s.summary(), panel: s.panel, materials: s.materials, events: [...s.events], report: s.report, reportMd: false, dropped: [], analysis: analysisOf(s.events), ...(c ? { resumable: true } : {}) };
       if (!c) return null;
-      const events = eventsFromResult(c.result).filter((e) => e.event.type !== "done");
+      const events = eventsFromResult(c.result, c.prepared.parent).filter((e) => e.event.type !== "done");
       return {
         ...interruptedSummary(id, c.prepared, c.result),
         panel: c.prepared.panel,
@@ -496,7 +661,14 @@ export class SessionManager {
       };
     }
     const reportMd = await this.hasFile(id, "report.md");
-    const events = eventsFromResult(rec.result);
+    const saved = await readFollowUps(path.join(this.opts.sessionsDir, id));
+    const ask = this.asks.get(id);
+    const current = ask && !ask.done && ask.followUp ? ask : undefined;
+    // The answer may have come after the file was read: a finished ask knows more than the file.
+    const answered = ask?.done ? ask.followUp : undefined;
+    const followUps = saved.filter((f) => f.id !== current?.followUp?.id).map((f) => (f.id === answered?.id ? answered : f));
+    const events = [...savedEvents(rec, followUps), ...(current?.events ?? [])];
+    const spent = await this.readLimits(id);
     return {
       ...summaryOf(id, rec, reportMd),
       panel: rec.panel,
@@ -508,9 +680,12 @@ export class SessionManager {
       dropped: rec.result.dropped,
       research: await this.researchEntries(id, rec),
       ...(await this.readLinks(id).then((l) => (l ? { links: l } : {}))),
-      ...(await this.readLimits(id).then((l) => (l ? { limitsSpent: l } : {}))),
+      ...(spent ? { limitsSpent: spent, turnCosts: turnCosts(ownTurns(rec.result, rec.parent), spent) } : {}),
+      ...(rec.demo ? { demo: true } : {}),
+      askable: askableSeats(rec.result),
+      ...(current ? { asking: true } : {}),
       ...(() => {
-        const used = tokensUsed(rec.result);
+        const used = tokensUsed(ownTurns(rec.result, rec.parent));
         return used.length ? { tokensUsed: used } : {};
       })(),
       ...(this.regenerating.has(id) ? { regenerating: true } : {}),
@@ -556,18 +731,40 @@ export class SessionManager {
     if (await this.readRecord(id)) return "missing";
     const c = await readCheckpoint(path.join(this.opts.sessionsDir, id));
     if (!c) return "missing";
-    const p = c.prepared;
-    const s = new LiveSession(id, p.question, p.panel, p.scenario?.id, p.materials.map((m) => ({ name: m.path, source: m.source })), c.result.startedAt, p.space, p.requestedBy);
-    // The chat shows what was done before the interruption, then the run goes on.
-    for (const e of eventsFromResult(c.result)) if (e.event.type !== "done") s.push(e.event);
-    this.live.set(id, s);
-    this.run(s, p, override, c.result);
+    this.continueFrom(c.prepared, c.result, override);
     return "started";
+  }
+
+  /**
+   * Starts a "what if" branch in a session of its own: the parent's rounds up to `afterRound`,
+   * then the new condition in the next critique round. The parent does not change.
+   */
+  async branch(id: string, req: BranchRequest): Promise<{ id: string } | "busy" | "missing" | "no_round" | "too_few"> {
+    if (!this.validId(id)) return "missing";
+    if (this.isRunning(id) || this.regenerating.has(id)) return "busy";
+    const rec = await this.readRecord(id);
+    if (!rec || !rec.result.rounds.length) return "missing";
+    const round = rec.result.rounds.find((r) => r.round === req.afterRound);
+    if (!round) return "no_round";
+    if (Object.keys(round.positions).length < 2) return "too_few";
+    const scenario = await loadScenario(rec.scenario ?? rec.panel.scenario, this.opts.configDirs).catch(() => undefined);
+    const { prepared, result } = await prepareBranch(path.join(this.opts.sessionsDir, id), rec, req, scenario);
+    this.continueFrom(prepared, result);
+    return { id: prepared.id };
+  }
+
+  /** A new live session whose chat opens with what `result` already holds; then the run goes on. */
+  private continueFrom(p: PreparedSession, result: ConsiliumResult, override?: { createAgent: AgentFactory; ledger: string | null }): void {
+    const s = new LiveSession(p.id, p.question, p.panel, p.scenario?.id, p.materials.map((m) => ({ name: m.path, source: m.source })), result.startedAt, p.space, p.requestedBy, p.evalRun, p.parent);
+    for (const e of eventsFromResult(result, p.parent)) if (e.event.type !== "done") s.push(e.event);
+    this.live.set(p.id, s);
+    // A demo session never goes on with real agents.
+    this.run(s, p, override ?? (p.demo ? { createAgent: demoFactory(1500), ledger: null } : undefined), result);
   }
 
   async regenerateReport(id: string, override?: { createAgent: AgentFactory }): Promise<"started" | "busy" | "missing"> {
     if (!this.validId(id)) return "missing";
-    if (this.isRunning(id) || this.regenerating.has(id)) return "busy";
+    if (this.isRunning(id) || this.regenerating.has(id) || this.isAsking(id)) return "busy";
     const rec = await this.readRecord(id);
     if (!rec || !rec.result.rounds.length) return "missing";
     this.regenerating.add(id);
@@ -580,6 +777,7 @@ export class SessionManager {
         panel: rec.panel,
         scenario,
         result: rec.result,
+        parent: rec.parent,
         createAgent: override?.createAgent ?? this.opts.createAgent,
         workdir: dir,
       });
@@ -596,8 +794,12 @@ export class SessionManager {
         turns: [...fresh.result.turns, out.turn],
         reportRegenerated: [...(fresh.result.reportRegenerated ?? []), stamp],
       };
+      const sessions = { ...fresh.result.sessions };
+      delete sessions[MODERATOR];
+      if (out.sessionId) sessions[MODERATOR] = out.sessionId;
+      fresh.result.sessions = sessions;
       const packs = fresh.packs ?? (fresh.pack ? [fresh.pack] : []);
-      await saveSession(dir, fresh, renderReport({ question: fresh.question, panel: fresh.panel, materials: fresh.materials, result: fresh.result, scenario, packs }));
+      await saveSession(dir, fresh, renderReport({ question: fresh.question, panel: fresh.panel, materials: fresh.materials, result: fresh.result, scenario, packs, parent: fresh.parent }));
     })()
       .catch((e: unknown) => this.regenerateErrors.set(id, e instanceof Error ? e.message : String(e)))
       .finally(() => this.regenerating.delete(id));
@@ -651,12 +853,19 @@ export class SessionManager {
       (s) => s.isDirectory(),
       () => false,
     );
-    return found ? folderEntries(dir, id) : null;
+    if (!found) return null;
+    const report = await this.reportMarkdown(id);
+    return (await folderEntries(dir, id)).map((e) => (report !== null && e.name === `${id}/report.md` ? { ...e, text: report } : e));
   }
 
+  /** report.md for export, with the questions asked after it as a section of their own. */
   async reportMarkdown(id: string): Promise<string | null> {
     if (!this.validId(id)) return null;
-    return readFile(path.join(this.opts.sessionsDir, id, "report.md"), "utf8").catch(() => null);
+    const dir = path.join(this.opts.sessionsDir, id);
+    const report = await readFile(path.join(dir, "report.md"), "utf8").catch(() => null);
+    const items = report === null ? [] : await readFollowUps(dir);
+    const rec = items.length ? await this.readRecord(id) : null;
+    return report !== null && rec ? withFollowUps(report, items, rec.result) : report;
   }
 
   /**
@@ -688,11 +897,13 @@ export class SessionManager {
   async remove(id: string, trash?: (dir: string) => Promise<void>): Promise<boolean> {
     if (!this.validId(id)) return false;
     if (this.isRunning(id)) throw new SessionBusyError("the session is still running; stop it first");
+    if (this.isAsking(id)) throw new SessionBusyError("a participant is still answering a question in this session; wait for the answer");
     const dir = path.join(this.opts.sessionsDir, id);
     const found = await stat(dir).then(
       (s) => s.isDirectory(),
       () => false,
     );
+    this.asks.delete(id);
     if (!found) return this.live.delete(id);
     if (trash) await trash(dir);
     else await rm(dir, { recursive: true, force: true });
@@ -700,11 +911,62 @@ export class SessionManager {
     return true;
   }
 
+  /**
+   * One consilium of an evaluation, from start to end. `previousId` is the session an interrupted
+   * run left behind: a finished one is read as is, an unfinished one continues from its checkpoint.
+   */
+  async consult(req: SessionRequest, opts: { moderatorNote: string; previousId?: string; onStarted: (id: string) => Promise<void> }): Promise<Consultation> {
+    let id = opts.previousId;
+    let resumed = false;
+    if (id) {
+      const rec = await this.readRecord(id);
+      if (rec?.result.report) return { id, result: rec.result, limits: (await this.readLimits(id)) ?? [], resumed: false };
+      resumed = !rec && (await this.resume(id)) === "started";
+    }
+    if (!id || !resumed) id = await this.start(req);
+    this.addNote(id, opts.moderatorNote, "moderator");
+    const finished = this.live.get(id)!.finished;
+    await opts.onStarted(id);
+    const result = await finished;
+    const failure = result ? undefined : this.live.get(id)?.events.findLast((e) => e.event.type === "failed")?.event;
+    return { id, result, limits: (await this.readLimits(id)) ?? [], resumed, ...(failure?.type === "failed" ? { error: failure.error } : {}) };
+  }
+
+  /** What recent finished sessions used per turn, for forecasts. Quick ones only, when there are any. */
+  async turnHistory(limit = 20): Promise<TurnHistory> {
+    const list = (await this.list()).filter((s) => s.status === "done" && !s.deepResearch).slice(0, limit);
+    const all = (await Promise.all(list.map(async (s) => ({ rec: await this.readRecord(s.id), limits: await this.readLimits(s.id) })))).filter((x) => x.rec);
+    const fast = all.filter((x) => x.rec!.panel.depth === "fast");
+    const used = fast.length ? fast : all;
+    const points: TurnHistory["points"] = {};
+    let ms = 0;
+    let turns = 0;
+    for (const { rec, limits } of used) {
+      const r = ownTurns(rec!.result, rec!.parent);
+      const providerOf = new Map<string, string>(r.seats.map((s) => [s.id, s.provider]));
+      const perProvider = new Map<string, number>();
+      for (const t of r.turns) {
+        const p = providerOf.get(t.seat) ?? r.moderator.provider;
+        perProvider.set(p, (perProvider.get(p) ?? 0) + 1);
+        if (!t.ok) continue;
+        ms += t.durationMs;
+        turns++;
+      }
+      for (const l of limits ?? []) {
+        if (!l.fiveHour) continue;
+        const sum = (points[l.provider] ??= { points: 0, turns: 0 });
+        sum.points += l.fiveHour.points;
+        sum.turns += perProvider.get(l.provider) ?? 0;
+      }
+    }
+    return { sessions: used.length, ...(turns ? { turnMs: ms / turns } : {}), points };
+  }
+
   /** Newest transcripts first, for usage hints. */
   async recentResults(limit: number): Promise<ConsiliumResult[]> {
     const list = (await this.list()).filter((s) => s.status !== "running").slice(0, limit);
     const recs = await Promise.all(list.map((s) => this.readRecord(s.id)));
-    return recs.filter((r): r is SessionRecord => !!r).map((r) => r.result);
+    return recs.filter((r): r is SessionRecord => !!r).map((r) => ownTurns(r.result, r.parent));
   }
 
   /** Writes limits.json: what the session used of each provider's subscription windows. */
@@ -776,8 +1038,10 @@ function summaryOf(id: string, rec: SessionRecord, hasReportFile: boolean): Sess
     hasReport: hasReportFile && rec.result.report !== null,
     ...(rec.space ? { space: rec.space } : {}),
     ...(rec.requestedBy ? { requestedBy: rec.requestedBy } : {}),
+    ...(rec.evalRun ? { evalRun: rec.evalRun } : {}),
     ...(rec.pinned ? { pinned: true } : {}),
     ...(researched(rec.panel) ? { deepResearch: true } : {}),
+    ...parentField(rec.parent),
   };
 }
 
@@ -794,7 +1058,9 @@ function interruptedSummary(id: string, p: PreparedSession, r: ConsiliumResult):
     hasReport: false,
     ...(p.space ? { space: p.space } : {}),
     ...(p.requestedBy ? { requestedBy: p.requestedBy } : {}),
+    ...(p.evalRun ? { evalRun: p.evalRun } : {}),
     ...(researched(p.panel) ? { deepResearch: true } : {}),
+    ...parentField(p.parent),
   };
 }
 
@@ -804,7 +1070,7 @@ function researched(panel: Panel): boolean {
 }
 
 /** Rebuilds the live event stream from a saved transcript, so one view serves both. */
-export function eventsFromResult(r: ConsiliumResult): LoggedEvent[] {
+export function eventsFromResult(r: ConsiliumResult, parent?: BranchOrigin): LoggedEvent[] {
   // Sessions saved before `usedModel`: the last turn's events may still name the model.
   const modelOf = (id: string) => reportedModel(r.turns.filter((t) => t.seat === id).at(-1)?.events ?? []);
   const { provider, model } = r.moderator;
@@ -825,12 +1091,14 @@ export function eventsFromResult(r: ConsiliumResult): LoggedEvent[] {
       else if (!t.ok && !researchTurns.some((x) => x.seat === t.seat && x.ok)) events.push({ type: "researched", seat: t.seat, ok: false, durationMs: t.durationMs, text: "", summary: "", sources: [], error: `${t.error?.kind}: ${t.error?.message}` });
     }
   }
+  const notes = notesByRound(r);
   let round = -1;
-  for (const t of r.turns) {
+  for (const [i, t] of r.turns.entries()) {
+    if (i === parent?.turns) events.push({ type: "branched", afterRound: parent.afterRound });
     if ((t.kind === "position" || t.kind === "critique") && t.round !== round) {
       round = t.round;
       events.push({ type: "round_start", round });
-      const note = round > 0 ? r.userNotes[round - 1] : undefined;
+      const note = notes.get(round);
       if (note) events.push({ type: "user_note", round, text: note });
     }
     if ((t.kind === "position" || t.kind === "critique") && t.ok) {
@@ -857,12 +1125,26 @@ export function eventsFromResult(r: ConsiliumResult): LoggedEvent[] {
       if (c) events.push({ type: "moderator_check", round: t.round, continue: c.continue, reason: c.reason });
     }
   }
+  if (r.turns.length === parent?.turns) events.push({ type: "branched", afterRound: parent.afterRound });
   if (r.stoppedByUser) events.push({ type: "stopped", round: r.stoppedByUser.round, summarize: r.stoppedByUser.summarized });
   for (const text of r.moderatorNotes ?? []) events.push({ type: "user_note", round: r.rounds.length, text, to: "moderator" });
   for (const d of r.dropped) events.push({ type: "dropped", seat: d.seat, reason: d.reason });
   if (r.report) events.push({ type: "report", text: r.report });
   events.push({ type: "done" });
   return events.map((event, i) => ({ seq: i + 1, at: r.finishedAt, event }));
+}
+
+const followUpResult = (f: FollowUp): FollowUpEvent =>
+  f.answer
+    ? { type: "followup_answered", id: f.id, seat: f.seat, text: f.answer, durationMs: f.durationMs ?? 0 }
+    : { type: "followup_failed", id: f.id, seat: f.seat, error: f.error ?? "Interrupted before the answer came" };
+
+/** A saved session's events with the questions asked after the report at the end. */
+function savedEvents({ result, parent }: SessionRecord, followUps: FollowUp[]): LoggedEvent[] {
+  const events = eventsFromResult(result, parent);
+  for (const f of followUps)
+    for (const event of [{ type: "followup_asked", id: f.id, seat: f.seat, question: f.question }, followUpResult(f)] satisfies FollowUpEvent[]) events.push({ seq: events.length + 1, at: f.askedAt, event });
+  return events;
 }
 
 function analysisOf(events: LoggedEvent[]): PositionAnalysis {

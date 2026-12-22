@@ -12,7 +12,7 @@
   - **Gemini**: Antigravity CLI `agy` з входом у Google AI Pro
   - **GPT**: Codex CLI `codex` з входом у ChatGPT (`codex login`)
 
-ACP-адаптери для Claude і GPT (`@agentclientprotocol/claude-agent-acp`, `@agentclientprotocol/codex-acp`) підтягуються через `npx` автоматично. API-ключі (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY` тощо) Consilium навмисно прибирає з оточення агентів, щоб використання йшло з підписки.
+ACP-адаптери для Claude і GPT (`@agentclientprotocol/claude-agent-acp`, `@agentclientprotocol/codex-acp`) підтягуються через `npx` автоматично. Адаптер Claude запускає ваш встановлений `claude`, тому нові моделі з'являються після його оновлення; якщо він старіший за 2.1.352, працює копія Claude Code з адаптера. API-ключі (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY` тощо) Consilium навмисно прибирає з оточення агентів, щоб використання йшло з підписки.
 
 Перевірити, що все готово:
 
@@ -114,7 +114,7 @@ claude mcp add --scope user consilium -- "/Applications/Consilium.app/Contents/R
 # з репозиторію: consilium mcp  (або bin/consilium-mcp)
 ```
 
-Інструменти: `consilium_options` (сценарії, панелі, простори), `consilium_create_space` (додати теку проєкту як простір), `consilium_start`, `consilium_wait` (викликати, доки статус не done), `consilium_status`, `consilium_note` (уточнення під час консиліуму: `to: "all"` для всіх учасників перед наступним раундом критики, `to: "moderator"` лише модератору для оцінки відповідей у звіті), `consilium_stop`. У `consilium_start` можна одразу передати `moderatorBrief`, інструкції лише для модератора. Відповідь містить текст звіту, шлях до `report.md` і посилання `consilium://session/<id>/report`, яке відкриває звіт у застосунку.
+Інструменти: `consilium_options` (сценарії, панелі, простори), `consilium_create_space` (додати теку проєкту як простір), `consilium_start`, `consilium_wait` (викликати, доки статус не done), `consilium_status`, `consilium_note` (уточнення під час консиліуму: `to: "all"` для всіх учасників перед наступним раундом критики, `to: "moderator"` лише модератору для оцінки відповідей у звіті), `consilium_ask` (після звіту: питання одному учаснику або модератору, `to` приймає id, літеру чи роль), `consilium_stop`. У `consilium_start` можна одразу передати `moderatorBrief`, інструкції лише для модератора. Відповідь містить текст звіту, шлях до `report.md` і посилання `consilium://session/<id>/report`, яке відкриває звіт у застосунку.
 
 Застосунок (або `consilium serve`) пише порт і окремий токен у `~/.config/consilium/agent-api.json` (права 0600). Цей токен відкриває лише `/api/agent/*`: агент бачить тільки сесії, які запустили агенти, і не може сам увімкнути собі доступ. Якщо застосунок відкритий, сесія одразу з'являється в бічній панелі. Якщо закритий, міст запускає у фоні `consilium serve --headless` без вікна: той пише в теку сесій застосунку і сам завершується після 10 хвилин простою (лог: `~/.config/consilium/headless.log`). У фоні недоступні API-ключі, збережені в Keychain застосунку; підписки й ключі зі змінних середовища працюють.
 
@@ -142,7 +142,8 @@ claude mcp add --scope user consilium -- "/Applications/Consilium.app/Contents/R
 Кожна сесія зберігається в `sessions/<дата>-<питання>/`:
 
 - `report.md`: звіт модератора, позиції учасників, метадані;
-- `transcript.json`: усі ходи;
+- `transcript.json`: усі ходи, а в гілки «а що якщо» ще й сесія, раунд і умова, від яких вона почалась;
+- `followups.json`: уточнення після звіту, якщо вони були;
 - `materials/`: копії наданих матеріалів.
 
 Ті самі сесії видно у вебінтерфейсі.

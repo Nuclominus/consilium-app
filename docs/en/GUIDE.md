@@ -12,7 +12,7 @@ This page collects every detail that did not fit into the [README](../../README.
   - **Gemini**: the Antigravity CLI `agy` signed in to Google AI Pro
   - **GPT**: the Codex CLI `codex` signed in to ChatGPT (`codex login`)
 
-The ACP adapters for Claude and GPT (`@agentclientprotocol/claude-agent-acp`, `@agentclientprotocol/codex-acp`) are fetched through `npx` automatically. Consilium deliberately removes API keys (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY` and so on) from the agents' environment, so usage comes from the subscription.
+The ACP adapters for Claude and GPT (`@agentclientprotocol/claude-agent-acp`, `@agentclientprotocol/codex-acp`) are fetched through `npx` automatically. The Claude adapter runs your installed `claude`, so new models appear once you update it; if it is older than 2.1.352, the Claude Code bundled with the adapter is used. Consilium deliberately removes API keys (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY` and so on) from the agents' environment, so usage comes from the subscription.
 
 Check that everything is ready:
 
@@ -114,7 +114,7 @@ claude mcp add --scope user consilium -- "/Applications/Consilium.app/Contents/R
 # from the repository: consilium mcp  (or bin/consilium-mcp)
 ```
 
-Tools: `consilium_options` (scenarios, panels, spaces), `consilium_create_space` (add a project folder as a space), `consilium_start`, `consilium_wait` (call until the status is done), `consilium_status`, `consilium_note` (a note during the consilium: `to: "all"` for all participants before the next critique round, `to: "moderator"` only for the moderator, to weigh the answers in the report), `consilium_stop`. `consilium_start` can take `moderatorBrief` right away, instructions for the moderator only. The answer holds the report text, the path to `report.md` and a `consilium://session/<id>/report` link that opens the report in the app.
+Tools: `consilium_options` (scenarios, panels, spaces), `consilium_create_space` (add a project folder as a space), `consilium_start`, `consilium_wait` (call until the status is done), `consilium_status`, `consilium_note` (a note during the consilium: `to: "all"` for all participants before the next critique round, `to: "moderator"` only for the moderator, to weigh the answers in the report), `consilium_ask` (after the report: a question to one participant or the moderator; `to` takes an id, a letter or a role), `consilium_stop`. `consilium_start` can take `moderatorBrief` right away, instructions for the moderator only. The answer holds the report text, the path to `report.md` and a `consilium://session/<id>/report` link that opens the report in the app.
 
 The app (or `consilium serve`) writes the port and a separate token into `~/.config/consilium/agent-api.json` (mode 0600). That token only opens `/api/agent/*`: an agent sees only sessions that agents started, and cannot turn access on for itself. If the app is open, the session shows up in the sidebar right away. If it is closed, the bridge starts `consilium serve --headless` in the background without a window: it writes into the app's sessions folder and exits by itself after 10 minutes idle (log: `~/.config/consilium/headless.log`). In the background, API keys saved in the app's Keychain are not available; subscriptions and keys from environment variables work.
 
@@ -142,7 +142,8 @@ Put your own roles, panels and scenarios into `~/.config/consilium/{roles,panels
 Each session is stored in `sessions/<date>-<question>/`:
 
 - `report.md`: the moderator's report, the participants' positions, metadata;
-- `transcript.json`: all turns;
+- `transcript.json`: all turns, and for a "what if" branch also the session, round and condition it started from;
+- `followups.json`: clarifications after the report, if there were any;
 - `materials/`: copies of the materials given.
 
 The same sessions are visible in the web UI.

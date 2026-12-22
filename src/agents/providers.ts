@@ -80,9 +80,23 @@ export const CLAUDE_ISOLATION_ENV = {
   ENABLE_CLAUDEAI_MCP_SERVERS: "false",
 };
 
-async function onPath(bin: string): Promise<boolean> {
+async function findOnPath(bin: string): Promise<string | null> {
   const r = await runProcess("which", [bin], { timeoutMs: 5000 });
-  return r.ok && r.stdout.trim().length > 0;
+  return r.ok ? r.stdout.trim().split("\n")[0] || null : null;
+}
+
+async function onPath(bin: string): Promise<boolean> {
+  return (await findOnPath(bin)) !== null;
+}
+
+/** The adapter bundles its own Claude Code, which lags behind the installed one and misses new models. */
+async function claudeExecutable(): Promise<string | undefined> {
+  if (process.env.CLAUDE_CODE_EXECUTABLE) return process.env.CLAUDE_CODE_EXECUTABLE;
+  const bin = await findOnPath(claude.cli.command);
+  if (!bin) return undefined;
+  const r = await runProcess(bin, claude.cli.versionArgs, { timeoutMs: 20_000 });
+  const version = r.ok ? /\d+\.\d+\.\d+/.exec(r.stdout)?.[0] : undefined;
+  return version && !outdated(claude, version) ? bin : undefined;
 }
 
 function parseJson(stdout: string): Record<string, unknown> | null {
@@ -162,7 +176,7 @@ export const claude: ProviderSpec = {
     return { claudeCode: { options: { ...base, ...research, ...(model ? { model } : {}) } } };
   },
   async resolveAcp() {
-    const env = { ...NO_API_KEYS, ...CLAUDE_ISOLATION_ENV };
+    const env = { ...NO_API_KEYS, ...CLAUDE_ISOLATION_ENV, CLAUDE_CODE_EXECUTABLE: await claudeExecutable() };
     if (await onPath("claude-agent-acp")) return { command: "claude-agent-acp", args: [], env };
     return { command: "npx", args: ["-y", "@agentclientprotocol/claude-agent-acp"], env };
   },

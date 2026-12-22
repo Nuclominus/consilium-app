@@ -28,8 +28,19 @@ export async function appendLedger(file: string, session: string, result: Consil
     e.seconds += Math.round(t.durationMs / 1000);
     agg.set(t.seat, e);
   }
+  await appendEntries(file, [...agg.values()]);
+}
+
+export async function appendEntries(file: string, entries: LedgerEntry[]): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true });
-  await appendFile(file, [...agg.values()].map((e) => JSON.stringify(e)).join("\n") + "\n");
+  await appendFile(file, entries.map((e) => JSON.stringify(e)).join("\n") + "\n");
+}
+
+/** One question asked after the report: a single turn of one agent. */
+export async function appendTurn(file: string, e: Omit<LedgerEntry, "turns" | "failedTurns"> & { ok: boolean }): Promise<void> {
+  const { ok, ...rest } = e;
+  await mkdir(path.dirname(file), { recursive: true });
+  await appendFile(file, JSON.stringify({ ...rest, turns: 1, failedTurns: ok ? 0 : 1 } satisfies LedgerEntry) + "\n");
 }
 
 export async function summarizeLedger(file: string, month: string): Promise<{ provider: string; sessions: number; turns: number; failedTurns: number; minutes: number }[]> {

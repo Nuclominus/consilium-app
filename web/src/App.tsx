@@ -10,6 +10,7 @@ import { Sidebar } from "./views/Sidebar";
 import { HomePage } from "./views/HomePage";
 import { SessionPage } from "./views/SessionPage";
 import { DossierPage } from "./views/DossierPage";
+import { EvalPage } from "./views/EvalPage";
 import { Onboarding } from "./views/Onboarding";
 import { SpaceSettings } from "./views/SpaceSettings";
 import { t, useLang } from "./i18n";
@@ -60,6 +61,10 @@ export function App() {
     api.sessions().then(setSessions, () => {}).finally(() => setSessionsReady(true));
     api.usage().then(setUsage, () => {}).finally(() => setUsageReady(true));
   }, []);
+
+  useEffect(() => {
+    if (route.page === "eval" && meta && !meta.devTools) navigate("/");
+  }, [route.page, meta]);
 
   useEffect(() => {
     api.meta().then(setMeta, (e: Error) => setMetaError(e.message));
@@ -125,7 +130,7 @@ export function App() {
 
   useEffect(() => {
     const current = route.page === "session" ? sessions.find((s) => s.id === route.id) : undefined;
-    document.title = route.page === "welcome" ? `${t("Consilium")} · ${t("settings")}` : route.page === "new" ? t("Consilium") : `${current ? chatTitle(current, 60) : t("Session")} · ${t("Consilium")}`;
+    document.title = route.page === "welcome" ? `${t("Consilium")} · ${t("settings")}` : route.page === "eval" ? `${t("Evaluation")} · ${t("Consilium")}` : route.page === "new" ? t("Consilium") : `${current ? chatTitle(current, 60) : t("Session")} · ${t("Consilium")}`;
   }, [route, sessions, lang]);
 
   // The dossier window (or tab) shows only the dossier: main.tsx renders it without the app around it.
@@ -143,6 +148,8 @@ export function App() {
       <Sidebar
         sessions={sessions}
         usage={usage}
+        version={meta?.version}
+        devTools={meta?.devTools}
         loading={{ sessions: !sessionsReady || !spacesReady, space: !!spaceId && !spacesReady, usage: !usageReady }}
         currentId={route.page === "session" ? route.id : null}
         collapsed={collapsed}
@@ -172,8 +179,10 @@ export function App() {
       <main class="main">
         {route.page === "new" ? (
           <HomePage meta={meta} metaError={metaError} onStarted={refresh} onMetaChanged={() => api.meta().then(setMeta)} spaces={spaces} space={space} spacePending={!!spaceId && !spacesReady} onSettings={setSettings} followUp={followUp} onFollowUpTaken={() => setFollowUp(null)} usage={usage} />
+        ) : route.page === "eval" ? (
+          meta?.devTools && <EvalPage key={route.id ?? "setup"} id={route.id} meta={meta} />
         ) : (
-          <SessionPage key={route.id} id={route.id} tab={route.tab} meta={meta} spaces={spaces} onChanged={refresh} />
+          <SessionPage key={route.id} id={route.id} tab={route.tab} meta={meta} spaces={spaces} sessions={sessions} onChanged={refresh} />
         )}
       </main>
       {settings && (

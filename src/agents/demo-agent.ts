@@ -44,7 +44,7 @@ class DemoAgent implements ConsiliumAgent {
       }
     }
     await new Promise((r) => setTimeout(r, this.delayMs * (0.6 + Math.random() * 0.8)));
-    const text = this.name === "librarian" ? librarianReply(prompt) : this.name.startsWith("moderator") ? moderatorReply(prompt) : participantReply(this.name, t, prompt);
+    const text = prompt.includes("<follow_up>") ? followUpReply(this.name, prompt) : this.name === "judge" ? judgeReply(prompt) : this.name === "solo" ? soloReply(prompt) : this.name === "librarian" ? librarianReply(prompt) : this.name.startsWith("moderator") ? moderatorReply(prompt) : participantReply(this.name, t, prompt);
     // Plausible token counts: most input comes from the cache after the first turn, as with real agents.
     const fresh = Math.round(prompt.length / 4);
     const tokens = { input: t === 0 ? fresh + 18_000 : fresh, output: Math.round(text.length / 4), cachedRead: t === 0 ? 0 : 18_000 + t * 2_500, cachedWrite: t === 0 ? 0 : fresh };
@@ -54,6 +54,11 @@ class DemoAgent implements ConsiliumAgent {
   async close(): Promise<void> {}
 }
 
+function followUpReply(name: string, prompt: string): string {
+  const q = prompt.split("<follow_up>\n")[1]?.split("\n</follow_up>")[0]?.trim() ?? "";
+  return `(Демо) ${name === "moderator" ? "Модератор" : name} відповідає на уточнення «${q.length > 80 ? `${q.slice(0, 79)}…` : q}». Звіт при цьому не змінюється.\n\n- **Головне:** позиція лишається тією ж, доки не з'являться нові дані.\n- **Що її змінило б:** заміри на власному навантаженні.`;
+}
+
 /** Picks the README and the first documentation files from the index in the prompt. */
 function librarianReply(prompt: string): string {
   const paths = [...prompt.matchAll(/^###\s+(\S+\.(?:md|mdx|rst|txt))\s/gm)].map((m) => m[1]!);
@@ -61,6 +66,25 @@ function librarianReply(prompt: string): string {
   const items = unique.map((p, i) => ({ path: p, reason: i === 0 ? "(Демо) огляд проєкту" : "(Демо) документація, що стосується питання" }));
   return `(Демо) Відібрав ${items.length} файл(и).\n\n\`\`\`json\n${JSON.stringify({ summary: "(Демо) Короткий нейтральний опис проєкту від бібліотекаря.", items, not_included: [] })}\n\`\`\``;
 }
+
+/** Question sets come in both languages, so an evaluation's demo texts do too. */
+const inEnglish = (prompt: string) => prompt.includes("this language: en");
+
+/** An evaluation with demo agents: made-up verdicts, right more often than not. */
+function judgeReply(prompt: string): string {
+  const correct = Math.random() < 0.7;
+  const reason = inEnglish(prompt)
+    ? `(Demo) The answer ${correct ? "agrees with" : "differs from"} the reference.`
+    : `(Демо) Відповідь ${correct ? "збігається з еталоном" : "розходиться з еталоном"}.`;
+  return `\`\`\`json\n${JSON.stringify({ correct, reason })}\n\`\`\``;
+}
+
+const soloReply = (prompt: string) => (inEnglish(prompt) ? "(Demo) One agent's answer without a consilium." : "(Демо) Відповідь одного агента без консиліуму.");
+
+const evalReport = (prompt: string) =>
+  inEnglish(prompt)
+    ? "## Short answer\n(Demo) The consilium's shared answer.\n\n## Positions of the participants\n(Demo) The participants agreed after the critique."
+    : "## Коротка відповідь\n(Демо) Спільна відповідь консиліуму.\n\n## Позиції учасників\n(Демо) Учасники дійшли згоди після критики.";
 
 function participantReply(name: string, turn: number, prompt: string): string {
   if (prompt.includes("Deep Research phase")) {
@@ -72,7 +96,7 @@ function participantReply(name: string, turn: number, prompt: string): string {
     };
     return `${DOSSIER}\n\n\`\`\`json\n${JSON.stringify(dossier)}\n\`\`\``;
   }
-  const critique = /Round \d|critique|peers/i.test(prompt) && turn > 0;
+  const critique = /Critique round \d+\. These are/.test(prompt);
   const confidence = Math.min(0.9, 0.55 + turn * 0.08 + (name.length % 3) * 0.05);
   const body = critique
     ? `(Демо) ${name} переглядає позиції інших учасників і уточнює свою: частину аргументів прийнято, з частиною не згоден.`
@@ -98,8 +122,20 @@ function moderatorReply(prompt: string): string {
     return `\`\`\`json\n${JSON.stringify({ title: words ? `(Демо) ${words}` : "Демо-консиліум" })}\n\`\`\``;
   }
   if (prompt.includes('"continue"')) return '```json\n{"continue": true, "reason": "(Демо) з\'явились нові аргументи"}\n```';
+  if (prompt.includes("ANSWER:")) return evalReport(prompt);
+  if (prompt.includes("<condition>")) return `${BRANCH_SECTION}\n\n${REPORT}`;
   return REPORT;
 }
+
+const BRANCH_SECTION = `## Чим відрізняється від основної гілки
+| | Основна гілка | Ця гілка |
+|---|---|---|
+| Рекомендація | (Демо) Go для всього бекенду | (Демо) Go, а сервіс маршрутизації одразу на Rust |
+| Головний аргумент | Швидкість розробки | Запас за затримкою p99 при зростанні |
+| Хто змінив думку | Ніхто | Аналітик ризиків |
+| Впевненість | 74% | 66% |
+
+(Демо) Нова умова змінила відповідь лише для сервісу маршрутизації.`;
 
 /** A demo report with a chart and a table, to try how the app draws them. */
 const REPORT = `## Коротка відповідь

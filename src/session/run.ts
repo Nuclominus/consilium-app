@@ -4,7 +4,7 @@ import type { AgentFactory } from "../agents/factory.js";
 import { checkScenario, ConfigError, loadPanel, loadRole, USER_DIR, type ConfigDirs } from "../config/load.js";
 import { PanelSchema, type Depth, type Panel, type ParticipantSpec, type Role, type Scenario } from "../config/schema.js";
 import { prepareMaterials, type Material } from "../materials/materials.js";
-import { runConsilium, type ConsiliumResult, type ProgressEvent, type StopControl } from "../orchestrator/orchestrator.js";
+import { ownTurns, runConsilium, type BranchOrigin, type ConsiliumResult, type ProgressEvent, type StopControl } from "../orchestrator/orchestrator.js";
 import type { ProjectIndex } from "../project/indexer.js";
 import { buildPack, type ProjectPack } from "../project/pack.js";
 import type { Selection } from "../project/selection.js";
@@ -45,6 +45,8 @@ export interface SessionRequest {
   space?: string;
   /** Who started it from outside the app, e.g. "Claude Code" over MCP; absent for the person's own chats. */
   requestedBy?: string;
+  /** The evaluation run it belongs to; the sidebar leaves such sessions out. */
+  evalRun?: string;
 }
 
 /** One reviewed pack per space, built when the person approves the context. */
@@ -69,6 +71,9 @@ export interface PreparedSession {
   packs: ProjectPack[];
   space?: string;
   requestedBy?: string;
+  evalRun?: string;
+  demo?: boolean;
+  parent?: BranchOrigin;
 }
 
 /** Loads the panel, creates the session folder and copies the materials into it. */
@@ -125,7 +130,7 @@ export async function prepareSession(req: SessionRequest, outDir: string, dirs?:
     packs.push(built.pack);
     materials.push(...built.materials);
   }
-  return { id: path.basename(dir), dir, question, panel, roles, scenario, materials, packs, ...(req.space ? { space: req.space } : {}), ...(req.requestedBy ? { requestedBy: req.requestedBy } : {}) };
+  return { id: path.basename(dir), dir, question, panel, roles, scenario, materials, packs, ...(req.space ? { space: req.space } : {}), ...(req.requestedBy ? { requestedBy: req.requestedBy } : {}), ...(req.evalRun ? { evalRun: req.evalRun } : {}) };
 }
 
 /** Builds the reviewed packs into materials/project/<key>/ (one per space) and adds them to the materials. */
@@ -186,6 +191,7 @@ export async function runSession(s: PreparedSession, hooks: RunHooks): Promise<{
     moderatorNotes: hooks.moderatorNotes,
     stop: hooks.stop,
     ...(hooks.resume ? { resume: hooks.resume } : {}),
+    ...(s.parent ? { parent: s.parent } : {}),
     // Checkpoints are written one after another, so a slow write never lands after a newer one.
     onCheckpoint: (partial) => {
       const c: Checkpoint = { version: 1, prepared: { ...s, roles: [...s.roles] }, result: partial };
@@ -193,14 +199,14 @@ export async function runSession(s: PreparedSession, hooks: RunHooks): Promise<{
     },
   });
   await writes;
-  const record = { question: s.question, panel: s.panel, materials: s.materials, result, scenario: s.scenario?.id, ...(s.packs.length ? { packs: s.packs } : {}), ...(s.space ? { space: s.space } : {}), ...(s.requestedBy ? { requestedBy: s.requestedBy } : {}) };
+  const record = { question: s.question, panel: s.panel, materials: s.materials, result, scenario: s.scenario?.id, ...(s.packs.length ? { packs: s.packs } : {}), ...(s.space ? { space: s.space } : {}), ...(s.requestedBy ? { requestedBy: s.requestedBy } : {}), ...(s.evalRun ? { evalRun: s.evalRun } : {}), ...(s.demo ? { demo: true } : {}), ...(s.parent ? { parent: s.parent } : {}) };
   // Dossier files first, so the report can point to them.
   await writeDossierFiles(s.dir, record);
-  const report = renderReport({ question: s.question, panel: s.panel, materials: s.materials, result, scenario: s.scenario, packs: s.packs });
+  const report = renderReport({ question: s.question, panel: s.panel, materials: s.materials, result, scenario: s.scenario, packs: s.packs, parent: s.parent });
   const files = await saveSession(s.dir, record, report);
   // The run finished: there is nothing to continue.
   await rm(path.join(s.dir, CHECKPOINT_FILE), { force: true });
   const ledger = hooks.ledger === undefined ? LEDGER : hooks.ledger;
-  if (ledger) await appendLedger(ledger, s.id, result).catch(() => {});
+  if (ledger) await appendLedger(ledger, s.id, ownTurns(result, s.parent)).catch(() => {});
   return { result, ...files };
 }

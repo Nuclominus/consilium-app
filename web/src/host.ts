@@ -38,6 +38,8 @@ export interface ConsiliumHost {
   setLanguage?: (lang: "uk" | "en") => void;
   /** Set by the desktop shell: "darwin" on macOS. */
   platform?: string;
+  /** The macOS version, for the bug report. */
+  systemVersion?: string;
 }
 
 declare global {

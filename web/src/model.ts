@@ -69,7 +69,22 @@ export type TimelineItem =
   | { kind: "retry"; seq: number; seat: string; attempt: number; reason: string }
   | { kind: "synthesis"; seq: number; moderator: string }
   | { kind: "stopped"; seq: number; summarize: boolean }
-  | { kind: "resumed"; seq: number; afterRound: number };
+  | { kind: "resumed"; seq: number; afterRound: number }
+  | { kind: "branched"; seq: number; afterRound: number };
+
+/** A question to one participant or the moderator after the report. */
+export interface FollowUpItem {
+  id: string;
+  seq: number;
+  /** Seat id, or "moderator". */
+  seat: string;
+  question: string;
+  state: "answering" | "answered" | "failed";
+  text?: string;
+  durationMs?: number;
+  error?: string;
+  tool?: string;
+}
 
 /** One space's librarian before the consilium: its steps, then its proposal. */
 export interface LibrarianState {
@@ -112,16 +127,18 @@ export interface SessionView {
   answersBySeat: Map<string, Answer[]>;
   /** Deep Research phase: seats researching, their progress, and the dossiers that came in. */
   research?: { seats: string[]; startedAt: string; done: Map<string, DossierItem>; progress: Map<string, ResearchProgress> };
+  /** Questions asked after the report, oldest first. */
+  followUps: FollowUpItem[];
   lastSeq: number;
 }
 
 /**
  * The name a chat goes by: the moderator's short title, or for chats without one (older ones,
- * or before it arrives) the question's first line, cut at a word.
+ * or before it arrives) the first line of the question, or of a branch's condition, cut at a word.
  */
-export function chatTitle(s: { question: string; title?: string }, max = 70): string {
+export function chatTitle(s: { question: string; title?: string; parent?: { note: string } }, max = 70): string {
   if (s.title) return s.title;
-  const first = s.question.trim().split("\n").find((l) => l.trim())?.trim() ?? "";
+  const first = (s.parent?.note ?? s.question).trim().split("\n").find((l) => l.trim())?.trim() ?? "";
   const line = first.replace(/\s+/g, " ");
   if (line.length <= max) return line;
   const cut = line.slice(0, max + 1);
@@ -140,6 +157,7 @@ export function buildView(events: LoggedEvent[]): SessionView {
     synthesizing: false,
     positions: new Map(),
     answersBySeat: new Map(),
+    followUps: [],
     lastSeq: 0,
   };
   for (const { seq, at, event: e } of events) {
@@ -206,6 +224,9 @@ export function buildView(events: LoggedEvent[]): SessionView {
       case "resumed":
         v.timeline.push({ kind: "resumed", seq, afterRound: e.afterRound });
         break;
+      case "branched":
+        v.timeline.push({ kind: "branched", seq, afterRound: e.afterRound });
+        break;
       case "round_start":
         v.currentRound = e.round;
         v.timeline.push({ kind: "round", seq, round: e.round });
@@ -266,6 +287,19 @@ export function buildView(events: LoggedEvent[]): SessionView {
         v.report = e.text;
         v.synthesizing = false;
         break;
+      case "followup_asked":
+        v.followUps.push({ id: e.id, seq, seat: e.seat, question: e.question, state: "answering" });
+        break;
+      case "followup_tool":
+      case "followup_answered":
+      case "followup_failed": {
+        const f = v.followUps.find((x) => x.id === e.id);
+        if (!f) break;
+        if (e.type === "followup_tool") f.tool = e.title;
+        else if (e.type === "followup_answered") Object.assign(f, { state: "answered", text: e.text, durationMs: e.durationMs });
+        else Object.assign(f, { state: "failed", error: e.error });
+        break;
+      }
       case "done":
       case "saved":
         v.finished = true;

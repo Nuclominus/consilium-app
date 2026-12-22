@@ -5,6 +5,8 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 contextBridge.exposeInMainWorld("consiliumHost", {
   platform: process.platform,
+  /** The macOS version, such as "15.2" (the page's user agent always says 10.15.7). */
+  systemVersion: process.getSystemVersion(),
   /** The interface language, so the app's menu, dialogs and notifications follow the page. */
   setLanguage: (lang) => ipcRenderer.send("consilium:lang", lang),
   /** Native file/folder picker: absolute paths on this Mac. */

@@ -40,9 +40,42 @@ The position map shows how each participant's confidence changed from the openin
 
 > **Under the hood.** A changed conclusion weighs 1, a refinement 0.2. In older sessions without that mark, movement is measured by the change in confidence between rounds: a move of 20 points or more counts as a full change.
 
+## Ask a participant
+
+After the report you can ask one participant or the moderator a follow-up question without starting a new consilium. The same agent answers in the same role, and it remembers the whole discussion.
+
+<img src="img/ask.webp" width="640" alt="A clarification in the chat: a question to the economist, the answer and the box with the Ask a participant switch">
+
+1. In the box under the chat, switch **New consilium** to **Ask a participant** and pick who to ask. Or press **Ask** on a position card or in the participants table under the report: the chat opens with that person already picked.
+2. Type the question and send it. The line under the box shows about how much of the limit one turn uses.
+3. The answer appears in the chat after the moderator's summary, under "Clarifications".
+
+The report does not change. Clarifications are saved with the session and go into the export as a separate section. Questions go one at a time: you can send the next one after the answer. If the agent did not answer, the chat shows the reason and an **Ask again** button. A participant who dropped out without a single answer cannot be asked.
+
+> **Under the hood.** Consilium resumes the agent's saved session. If the agent no longer has it, a new one opens, and the agent gets its own answers, the other participants' positions and the report. The share of the limit comes from the average use per turn in this consilium, so it is approximate. Clarifications are kept in `followups.json` in the session folder.
+
+## A "what if" branch
+
+If a condition changes after the report, you don't have to start over. A branch continues the discussion from the round you pick, under the new condition, and this chat and its report stay as they were. The rounds before the branching point and the Deep Research dossiers are not run again, so no limits are spent on them.
+
+<img src="img/branch.webp" width="640" alt="The What if mode: the Branch after round 2 button on the divider, the choice of round, the new condition and the approximate use of the limit">
+
+1. In the box under the chat, switch **New consilium** to **What if** and pick the round the branch starts after. Or press **Branch after round…** on a divider in the chat: the box opens with that round already picked.
+2. Write what changes: a new condition, fact or constraint.
+3. Choose how many critique rounds to add: 1, 2 or 3. The line next to it shows about how much of the limit this uses.
+4. Send it. A new chat opens, and the participants go straight to critique under the new condition.
+
+A branch's report opens with "What differs from the main branch": the recommendation, the main argument, who changed their mind and the confidence, side by side for both branches. At the top you see the new condition and a link to the **main branch**. Above the main chat's report there is a list, **Branches of this chat**, that takes you to the report of any branch.
+
+<img src="img/branch-report.webp" width="100%" alt="A branch's report: the new condition, the table of differences from the main branch, the short answer; in the sidebar the branch sits under its chat">
+
+You can make several branches, and branch from a branch too. A branch keeps the same participants. To change them, ask a new question with this report.
+
+> **Under the hood.** A branch is a separate session in its own folder. The participants work in new agent sessions and get their own position, the others' positions and the notes up to the chosen round, so they do not see the later rounds. The moderator gets both outcomes and compares them. The share of the limit comes from the average use per turn in this consilium, so it is approximate.
+
 ## What next
 
-- **The next question with the same line-up:** the box under the report.
+- **The next question with the same line-up:** the box under the chat, in the New consilium mode.
 - **A new question with this report:** the report goes to the participants as context.
 
 ## Export
@@ -50,8 +83,8 @@ The position map shows how each participant's confidence changed from the openin
 <img src="img/export.webp" width="320" alt="The export menu: .md, PDF and .zip">
 
 - **Copy** the short answer;
-- **Export .md:** the report in Markdown;
-- **Export PDF:** the report with contents and the participants' positions;
+- **Export .md:** the report in Markdown, with the clarifications at the end;
+- **Export PDF:** the report with contents, the participants' positions and the clarifications;
 - **Export .zip:** the whole consilium folder, that is the transcript, materials and dossiers.
 
 > **Under the hood.** The moderator gets the same report template in every scenario and mode, so the app always finds the short answer and positions in their places. Participants state their confidence themselves on every turn, and the map is built from that data.

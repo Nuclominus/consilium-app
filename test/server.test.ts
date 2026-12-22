@@ -180,7 +180,7 @@ describe("web server", () => {
   });
 
   it("runs a session and streams its events, then serves it from disk", async () => {
-    const { base, post } = await setup();
+    const { base, post, root } = await setup();
     const res = await post("/api/sessions", { question: "Чи варто?", panel: "smoke", rounds: 1 });
     expect(res.status).toBe(201);
     const { id } = (await res.json()) as { id: string };
@@ -216,6 +216,35 @@ describe("web server", () => {
     expect(bytes.includes(Buffer.from(`${id}/transcript.json`))).toBe(true);
     expect(bytes.includes(Buffer.from(`${id}/report.md`))).toBe(true);
     expect((await fetch(`${base}/api/sessions/no-such-session/archive.zip`)).status).toBe(404);
+
+    const url = `/api/sessions/${encodeURIComponent(id)}`;
+    expect((await post(`${url}/ask`, { seat: "moderator", question: " " })).status).toBe(400);
+    expect((await post(`${url}/ask`, { seat: "nobody", question: "Чому?" })).status).toBe(400);
+    expect((await post(`/api/sessions/no-such-session/ask`, { seat: "moderator", question: "Чому?" })).status).toBe(404);
+    expect((await post(`${url}/ask`, { seat: "moderator", question: "Чому?" })).status).toBe(202);
+    const answer = await readEvents(`${base}${url}/events?after=0`);
+    expect(answer.map((e) => e.event.type)).toEqual(["followup_asked", "followup_answered"]);
+    expect(await (await fetch(`${base}${url}/report.md`)).text()).toContain("## Уточнення після звіту");
+
+    expect((await post(`${url}/branch`, { afterRound: 0, note: " " })).status).toBe(400);
+    expect((await post(`${url}/branch`, { afterRound: 0, note: "Бюджет удвічі менший", rounds: 4 })).status).toBe(400);
+    expect((await post(`${url}/branch`, { afterRound: 9, note: "Бюджет удвічі менший" })).status).toBe(400);
+    expect((await post(`/api/sessions/no-such-session/branch`, { afterRound: 0, note: "Бюджет удвічі менший" })).status).toBe(404);
+    const branch = await post(`${url}/branch`, { afterRound: 0, note: "Бюджет удвічі менший" });
+    expect(branch.status).toBe(201);
+    const branchId = ((await branch.json()) as { id: string }).id;
+    const branched = await readEvents(`${base}/api/sessions/${encodeURIComponent(branchId)}/events?after=0`);
+    expect(branched.map((e) => e.event.type)).toContain("branched");
+    const child = (await (await fetch(`${base}/api/sessions/${encodeURIComponent(branchId)}`)).json()) as { parent?: object };
+    expect(child.parent).toMatchObject({ id, afterRound: 0, note: "Бюджет удвічі менший" });
+
+    // A reader that got the file just before the answer was written still sees the answer.
+    const file = path.join(root, "sessions", id, "followups.json");
+    const stored = JSON.parse(await readFile(file, "utf8")) as { items: { answer?: string }[] };
+    delete stored.items[0]!.answer;
+    await writeFile(file, JSON.stringify(stored));
+    const raced = (await (await fetch(base + url)).json()) as { events: { event: { type: string } }[] };
+    expect(raced.events.at(-1)!.event.type).toBe("followup_answered");
 
     const late = await post(`/api/sessions/${encodeURIComponent(id)}/notes`, { text: "уточнення" });
     expect(late.status).toBe(409);
@@ -316,8 +345,10 @@ describe("web server", () => {
   it("writes the report of a saved Deep Research session again, only with dev tools on", async () => {
     for (const devTools of [false, true]) {
       const { base, post, f, root } = await setup({ devTools });
-      const meta = (await (await fetch(`${base}/api/meta`)).json()) as { devTools: boolean };
+      const meta = (await (await fetch(`${base}/api/meta`)).json()) as { devTools: boolean; version: string };
       expect(meta.devTools).toBe(devTools);
+      expect((await fetch(`${base}/api/evals`)).status).toBe(devTools ? 200 : 404);
+      expect(meta.version).toMatch(/^\d+\.\d+\.\d+/);
       const res = await post("/api/sessions", {
         question: "Чи варто?",
         panel: "smoke",

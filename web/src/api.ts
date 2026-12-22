@@ -1,4 +1,4 @@
-import type { AgentStatus, ResearchDossier, ConnectionMode, Depth, LinksReport, LoggedEvent, Meta, PanelParticipant, ProjectPeek, ProviderModels, ReviewItem, SessionDetail, SessionSummary, SetupStatus, Space, SpacesInfo, Usage } from "./types";
+import type { AgentStatus, EvalChoice, EvalForecast, EvalInfo, EvalRun, ResearchDossier, ConnectionMode, Depth, LinksReport, LoggedEvent, Meta, PanelParticipant, ProjectPeek, ProviderModels, ReviewItem, SessionDetail, SessionSummary, SetupStatus, Space, SpacesInfo, Usage } from "./types";
 
 async function get<T>(url: string): Promise<T> {
   const res = await fetch(url, { headers: { accept: "application/json" } });
@@ -86,17 +86,29 @@ export const api = {
   checkLinks: (id: string) => post<LinksReport>(`/api/sessions/${enc(id)}/check-links`, {}),
   /** Continue an interrupted consilium from its last finished round. */
   resume: (id: string) => post<{ resumed: boolean }>(`/api/sessions/${enc(id)}/resume`, {}),
+  /** A new session that goes on from `afterRound` of this one under a new condition. */
+  branch: (id: string, body: { afterRound: number; note: string; rounds: number }) => post<{ id: string }>(`/api/sessions/${enc(id)}/branch`, body),
   note: (id: string, text: string) => post<{ queued: boolean }>(`/api/sessions/${enc(id)}/notes`, { text }),
+  evals: () => get<EvalInfo>("/api/evals"),
+  evalRun: (id: string) => get<EvalRun>(`/api/evals/${enc(id)}`),
+  evalForecast: (set: string, columns: EvalChoice[]) => post<EvalForecast>("/api/evals/forecast", { set, columns }),
+  startEval: (set: string, columns: EvalChoice[]) => post<EvalRun>("/api/evals", { set, columns }),
+  /** The answer in progress is finished before the run pauses. */
+  pauseEval: (id: string) => post<EvalRun>(`/api/evals/${enc(id)}/pause`, {}),
+  resumeEval: (id: string) => post<EvalRun>(`/api/evals/${enc(id)}/resume`, {}),
+  evalReportUrl: (id: string) => `/api/evals/${enc(id)}/report.md`,
+  /** Asks one participant or the moderator after the report; the answer comes over `stream`. */
+  ask: (id: string, seat: string, question: string) => post<{ id: string; seat: string }>(`/api/sessions/${enc(id)}/ask`, { seat, question }),
   reportUrl: (id: string) => `/api/sessions/${enc(id)}/report.md`,
   /** The whole session folder as a .zip: transcript, report, materials, dossiers. */
   archiveUrl: (id: string) => `/api/sessions/${enc(id)}/archive.zip`,
-  /** Live events after `after`; calls onEvent until the session is saved. */
+  /** Live events after `after`; calls onEvent until the session is saved or the question asked after the report is answered. */
   stream(id: string, after: number, onEvent: (e: LoggedEvent) => void, onEnd: () => void): () => void {
     const es = new EventSource(`/api/sessions/${enc(id)}/events?after=${after}`);
     es.onmessage = (m) => {
       const e = JSON.parse(m.data as string) as LoggedEvent;
       onEvent(e);
-      if (e.event.type === "saved" || e.event.type === "failed") {
+      if (["saved", "failed", "followup_answered", "followup_failed"].includes(e.event.type)) {
         es.close();
         onEnd();
       }

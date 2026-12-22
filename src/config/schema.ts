@@ -64,6 +64,32 @@ export const PanelSchema = z
   });
 export type Panel = z.infer<typeof PanelSchema>;
 
+const AnswerText = z.union([z.string(), z.number()]).transform(String).pipe(z.string().trim().min(1));
+
+/** One question with a known answer, and how an answer to it is checked. */
+export const EvalQuestionSchema = z
+  .object({
+    id: z.string().regex(/^[a-z0-9_-]+$/i, "id: letters, digits, - and _ only"),
+    question: z.string().trim().min(1),
+    answer: AnswerText,
+    /** Other wordings that `exact` also takes. */
+    accept: z.array(AnswerText).default([]),
+    /** exact: the same words; number: within `tolerance`; judge: an agent compares the meaning. */
+    check: z.enum(["exact", "number", "judge"]),
+    tolerance: z.number().min(0).default(0),
+  })
+  .refine((q) => q.check !== "number" || Number.isFinite(Number(q.answer.replace(",", "."))), "check 'number' needs a number in 'answer'");
+export type EvalQuestion = z.infer<typeof EvalQuestionSchema>;
+
+export const EvalSetSchema = z
+  .object({
+    name: z.string().trim().min(1),
+    language: z.string().default("auto"),
+    questions: z.array(EvalQuestionSchema).min(1).max(100),
+  })
+  .refine((s) => new Set(s.questions.map((q) => q.id)).size === s.questions.length, "question ids must be unique");
+export type EvalSet = z.infer<typeof EvalSetSchema>;
+
 /**
  * A scenario is data: extra instructions layered on the shared round engine
  * (opening -> critique rounds -> moderator checks -> synthesis).

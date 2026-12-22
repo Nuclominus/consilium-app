@@ -56,6 +56,9 @@ const UK = {
   Cancel: "Скасувати",
   "A consilium is still running": "Консиліум ще триває",
   "Consiliums running: {n}": "Тривають консиліуми: {n}",
+  "Evaluation finished": "Оцінку завершено",
+  "Evaluation paused": "Оцінку призупинено",
+  "Click to open the results.": "Натисніть, щоб відкрити результати.",
   "If you quit, the agents stop and there will be no report. In the background the consilium finishes, and you get a notification with the report.":
     "Якщо вийти, агенти зупиняться і звіту не буде. У фоні консиліум завершиться, і ви отримаєте сповіщення зі звітом.",
   "If you quit now, the agents stop and there will be no report.": "Якщо вийти зараз, агенти зупиняться і звіту не буде.",
@@ -231,7 +234,7 @@ async function startServer() {
   const token = randomBytes(24).toString("base64url");
   // Outside agents (`consilium mcp`) get their own token: it opens only /api/agent/*.
   const agentToken = randomBytes(24).toString("base64url");
-  const { server: http, sessions } = createConsiliumServer({
+  const { server: http, sessions, evals } = createConsiliumServer({
     agentToken,
     onAgentStart: notifyAgentStart,
     onAgentChange: () => win?.webContents.send("consilium:sessions-changed"),
@@ -251,8 +254,10 @@ async function startServer() {
   });
   const origin = `http://127.0.0.1:${http.address().port}`;
   writeAgentApi({ origin, token: agentToken, pid: process.pid, kind: "app" });
-  const running = async () => (await sessions.list()).filter((x) => ["preparing", "review", "running"].includes(x.status)).length;
+  // An evaluation counts as one, whichever of its answers is in progress.
+  const running = async () => (await sessions.list()).filter((x) => !x.evalRun && ["preparing", "review", "running"].includes(x.status)).length + (evals.activeId ? 1 : 0) + sessions.asking();
   sessions.onFinished(notifyFinished);
+  evals.onStopped(notifyEvalStopped);
   sessions.onContextReady(notifyContextReady);
   return { url: `${origin}/?token=${token}`, origin, close: () => http.close(), running, sessionsDir: () => sessions.sessionsDir };
 }
@@ -420,6 +425,20 @@ function notifyFinished(summary) {
   n.on("click", () => {
     forget();
     goTo(`/s/${encodeURIComponent(summary.id)}/report`);
+  });
+  n.on("close", forget);
+  n.show();
+}
+
+/** An evaluation ended, or paused by itself (a limit ran out, several answers in a row failed). */
+function notifyEvalStopped(run) {
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title: run.status === "done" ? tr("Evaluation finished") : tr("Evaluation paused"), body: `${run.set.name}\n${tr("Click to open the results.")}` });
+  shownNotifications.add(n);
+  const forget = () => shownNotifications.delete(n);
+  n.on("click", () => {
+    forget();
+    goTo(`/eval/${encodeURIComponent(run.id)}`);
   });
   n.on("close", forget);
   n.show();

@@ -3,7 +3,7 @@ import path from "node:path";
 import { slug } from "../materials/materials.js";
 import type { Material } from "../materials/materials.js";
 import type { ProjectPack } from "../project/pack.js";
-import type { ConsiliumResult } from "../orchestrator/orchestrator.js";
+import type { BranchOrigin, ConsiliumResult } from "../orchestrator/orchestrator.js";
 import type { Panel } from "../config/schema.js";
 import { withChartTables } from "../report/chart.js";
 
@@ -40,8 +40,14 @@ export interface SessionRecord {
   space?: string;
   /** An outside agent that started the session (MCP), e.g. "Claude Code". */
   requestedBy?: string;
+  /** The evaluation run the session belongs to. */
+  evalRun?: string;
   /** Pinned to the top of the sidebar (web UI). */
   pinned?: boolean;
+  /** Scripted demo agents ran it, so questions after the report must not go to real ones. */
+  demo?: boolean;
+  /** Set for a "what if" branch of another session. */
+  parent?: BranchOrigin;
 }
 
 export async function saveSession(dir: string, rec: SessionRecord, report: string): Promise<{ transcript: string; report: string }> {

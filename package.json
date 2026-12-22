@@ -1,6 +1,6 @@
 {
   "name": "consilium",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "private": true,
   "description": "Рольовий консіліум агентів (Claude, Gemini, GPT) на підписках",
   "type": "module",
@@ -24,7 +24,8 @@
     "prepare": "git config core.hooksPath .githooks || true",
     "desktop": "npm run build && electron .",
     "desktop:dist": "npm run build && electron-builder --mac --config desktop/electron-builder.cjs --publish never",
-    "release": "sh scripts/release.sh",
+    "changelog": "node scripts/changelog.mjs",
+    "release": "node scripts/release.mjs",
     "desktop:dist:dev": "npm run build && electron-builder --mac --config desktop/electron-builder.dev.cjs --publish never"
   },
   "dependencies": {

@@ -1,0 +1,44 @@
+name: Basic set
+language: en
+questions:
+  - id: digit-sum
+    question: What is the sum of the digits of 2 to the power of 50?
+    answer: 76
+    check: number
+  - id: last-digits
+    question: What are the last three digits of 2 to the power of 100?
+    answer: 376
+    check: number
+  - id: not-divisible
+    question: How many integers from 1 to 1000 are divisible by none of 2, 3 and 5?
+    answer: 266
+    check: number
+  - id: clock
+    question: How many times in a day (from 00:00 to 24:00) do the hour and minute hands form a right angle?
+    answer: 44
+    check: number
+  - id: bayes
+    question: A disease affects 1% of people. A test finds it in 90% of the sick and gives a false positive for 5% of the healthy. A person tests positive. What is the probability, in percent, that they are sick?
+    answer: 15.4
+    tolerance: 0.5
+    check: number
+  - id: weekday
+    question: What day of the week will 1 March 2100 be in the Gregorian calendar?
+    answer: Monday
+    check: exact
+  - id: js-sort
+    question: What does the expression [10, 9, 1, 100].sort() return in JavaScript? Give the answer as an array.
+    answer: "[1, 10, 100, 9]"
+    check: exact
+  - id: nobel
+    question: In what year did Albert Einstein receive the Nobel Prize for the theory of relativity?
+    answer: Never. He received the 1921 prize (awarded in 1922) for the law of the photoelectric effect, not for relativity.
+    check: judge
+  - id: simpson
+    question: Treatment A does better than B among both mild and severe cases, yet B looks better in the overall statistics. Is this possible without an error in the data, and why?
+    answer: Yes, this is Simpson's paradox. The groups differ in make-up, for example A is given to severe cases more often, so its overall success rate is lower.
+    check: judge
+  - id: python-default
+    question: "Python has the function def f(x, acc=[]): acc.append(x); return acc. First f(1) is called, then f(2). What does the second call return, and why?"
+    answer: "[1, 2]. The default argument value is created once, when the function is defined, so both calls change the same list."
+    check: judge

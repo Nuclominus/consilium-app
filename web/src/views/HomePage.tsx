@@ -10,6 +10,7 @@ import { budgetLabel, SpaceBadge, spaceColor } from "../spaces";
 import type { Depth, Meta, MetaPanel, MetaRole, SessionSummary, Space, Usage } from "../types";
 import { hotLimits, type HotLimit } from "../limits";
 import { ContextChips, dropHandlers, useContextItems } from "./ContextPicker";
+import { AppLinks } from "./AppLinks";
 import { Icon } from "./icons";
 import { Logo } from "./Logo";
 import { useMenus } from "./menu";
@@ -267,6 +268,7 @@ export function HomePage({
 
   return (
     <div class="home">
+      <AppLinks version={meta.version} />
       {spacePending ? (
         <HeroSkeleton />
       ) : (
