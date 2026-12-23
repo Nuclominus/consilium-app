@@ -147,6 +147,15 @@ describe("AcpAgent over a real subprocess", () => {
   });
 });
 
+describe("AcpAgent that dies on start", () => {
+  it("names the exit code and stderr in the error", async () => {
+    const workdir = await mkdtemp(path.join(os.tmpdir(), "consilium-test-"));
+    const agent = new AcpAgent({ name: "dead", workdir, launch: { command: process.execPath, args: ["-e", "console.error('npm error ENOTEMPTY'); process.exitCode = 66"] } });
+    await expect(agent.start(10_000)).rejects.toThrow(/exit code 66: npm error ENOTEMPTY/);
+    await agent.close();
+  });
+});
+
 describe("session lockdown", () => {
   it("passes provider session _meta to session/new", async () => {
     const { CLAUDE_SESSION_META } = await import("../src/agents/providers.js");

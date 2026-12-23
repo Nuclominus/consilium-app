@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { spawn, type ChildProcess } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { Readable, Writable } from "node:stream";
@@ -168,6 +169,7 @@ export class AcpAgent implements ConsiliumAgent {
   private connection?: ClientConnection;
   private session?: ActiveSession;
   private stderrTail = "";
+  private childClosed = false;
   private currentEvents: AgentEvent[] | null = null;
   private currentOnEvent: ((e: AgentEvent) => void) | null = null;
   initializeResponse?: InitializeResponse;
@@ -191,6 +193,26 @@ export class AcpAgent implements ConsiliumAgent {
 
   /** Spawns the agent, runs `initialize` and `session/new`. */
   async start(timeoutMs = 60_000): Promise<InitializeResponse> {
+    try {
+      return await this.open(timeoutMs);
+    } catch (err) {
+      const why = await this.exitReason();
+      if (why && err instanceof Error) err.message = `${err.message} (${why})`;
+      throw err;
+    }
+  }
+
+  /** How the process ended and the end of its stderr, when it died by itself. */
+  private async exitReason(): Promise<string | null> {
+    const child = this.child;
+    if (!child?.pid) return null;
+    if (!this.childClosed) await Promise.race([once(child, "close"), new Promise((r) => setTimeout(r, 1000))]);
+    if (child.exitCode === null && child.signalCode === null) return null;
+    const stderr = this.stderrTail.trim().replace(/\s*\n\s*/g, " ").slice(-400);
+    return `${child.signalCode ? `killed by ${child.signalCode}` : `exit code ${child.exitCode}`}${stderr ? `: ${stderr}` : ""}`;
+  }
+
+  private async open(timeoutMs: number): Promise<InitializeResponse> {
     const app = this.buildClientApp();
     this.connection = this.opts.connect ? this.opts.connect(app) : await this.spawnAndConnect(app);
 
@@ -444,6 +466,7 @@ export class AcpAgent implements ConsiliumAgent {
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.child = child;
+    child.once("close", () => (this.childClosed = true));
     child.stderr?.on("data", (chunk: Buffer) => {
       this.stderrTail = (this.stderrTail + chunk.toString("utf8")).slice(-8000);
     });

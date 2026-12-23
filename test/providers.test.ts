@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import { CLAUDE_ISOLATION_ENV, CLAUDE_SESSION_META, claude, codexAcpEnv, codexConfig, codexExecArgs, gpt, tomlInline } from "../src/agents/providers.js";
 import { currentModeId } from "../src/agents/acp-agent.js";
 
@@ -78,7 +81,12 @@ describe("Claude provider isolation", () => {
     expect(o.settings.autoMemoryEnabled).toBe(false);
     expect(o.strictMcpConfig).toBe(true);
     expect(CLAUDE_ISOLATION_ENV).toEqual({ CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", ENABLE_CLAUDEAI_MCP_SERVERS: "false" });
-    const launch = await claude.resolveAcp();
+    // On PATH, so that resolveAcp does not install the adapter through npx.
+    const bin = await mkdtemp(path.join(os.tmpdir(), "consilium-bin-"));
+    await writeFile(path.join(bin, "claude-agent-acp"), "#!/bin/sh\n", { mode: 0o755 });
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+    const launch = await claude.resolveAcp().finally(() => vi.unstubAllEnvs());
+    expect(launch.command).toBe("claude-agent-acp");
     expect(launch.env).toMatchObject(CLAUDE_ISOLATION_ENV);
     expect("ANTHROPIC_API_KEY" in launch.env! && launch.env!.ANTHROPIC_API_KEY === undefined).toBe(true);
   });

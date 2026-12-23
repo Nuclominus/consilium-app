@@ -42,4 +42,13 @@ describe("interface translations", () => {
       .map(({ p, n, line }) => `${p}:${n}: ${line.trim()}`);
     expect(stray).toEqual([]);
   });
+
+  it("gives every built-in panel its own English name", () => {
+    const presets = readFileSync(path.join(WEB, "i18n", "presets.ts"), "utf8");
+    const en = new Map([...presets.matchAll(/^ {2}"([^"]+)": "([^"]+)",$/gm)].map((m) => [m[1]!, m[2]!]));
+    const dir = path.join(import.meta.dirname, "..", "presets", "panels");
+    const names = readdirSync(dir).map((f) => /^name: (.+)$/m.exec(readFileSync(path.join(dir, f), "utf8"))![1]!);
+    const shown = names.map((n) => en.get(n) ?? n);
+    expect(shown.filter((n, i) => shown.indexOf(n) !== i)).toEqual([]);
+  });
 });

@@ -20,7 +20,7 @@ The ■ button stops the consilium, and the moderator sums up the answers that a
 
 ## If a participant drops out
 
-When an agent runs out of limits or hits an error, Consilium retries the request a few times. If that doesn't help, the participant drops out, the consilium goes on without them, and the report notes it.
+When an agent runs out of limits or hits an error, Consilium retries the request a few times. If that doesn't help, the participant drops out, the consilium goes on without them, and the report notes it with the reason. If the agent could not start at all, its error text is there too.
 
 ## If the consilium was interrupted
 

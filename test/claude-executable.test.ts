@@ -11,6 +11,8 @@ describe("Claude Code used by the ACP adapter", () => {
     dir = await mkdtemp(path.join(os.tmpdir(), "consilium-claude-bin-"));
     vi.stubEnv("PATH", `${dir}:/usr/bin:/bin`);
     vi.stubEnv("CLAUDE_CODE_EXECUTABLE", undefined);
+    // On PATH, so that resolveAcp does not install the adapter through npx.
+    await writeFile(path.join(dir, "claude-agent-acp"), "#!/bin/sh\n", { mode: 0o755 });
   });
 
   afterEach(async () => {

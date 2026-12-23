@@ -201,7 +201,7 @@ export class StopControl {
 
 export interface ConsiliumResult {
   seats: Seat[];
-  moderator: { provider: ProviderId; model?: string; usedModel?: string; usedFallback: boolean };
+  moderator: { provider: ProviderId; model?: string; usedModel?: string; usedFallback: boolean; /** Why the panel's moderator could not start. */ startError?: string };
   rounds: { round: number; positions: Record<string, PeerPosition> }[];
   /** Deep Research dossiers, when any participant had the mode on. */
   dossiers?: DossierRecord[];
@@ -412,6 +412,7 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
   const moderatorNotes: string[] = [...(resume?.moderatorNotes ?? [])];
   let moderatorAgent: ConsiliumAgent | null = null;
   let usedFallback = false;
+  let moderatorStartError: string | undefined;
   let moderatorModel: string | undefined;
 
   const noteModel = (id: string, agent: ConsiliumAgent) => {
@@ -677,7 +678,8 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
     });
     const modStart = started[toStart.length]!;
     if (modStart.status === "fulfilled") moderatorAgent = modStart.value;
-    emit({ type: "agent_started", seat: "moderator", ok: modStart.status === "fulfilled", error: modStart.status === "rejected" ? errMsg(modStart.reason) : undefined });
+    else moderatorStartError = errMsg(modStart.reason);
+    emit({ type: "agent_started", seat: "moderator", ok: modStart.status === "fulfilled", error: moderatorStartError });
 
     if (moderatorAgent) noteModel("moderator", moderatorAgent);
 
@@ -856,7 +858,7 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
 
   return {
     seats,
-    moderator: { provider: usedFallback && panel.moderator.fallback ? panel.moderator.fallback : panel.moderator.provider, model: usedFallback ? undefined : panel.moderator.model, ...(moderatorModel ? { usedModel: moderatorModel } : {}), usedFallback },
+    moderator: { provider: usedFallback && panel.moderator.fallback ? panel.moderator.fallback : panel.moderator.provider, model: usedFallback ? undefined : panel.moderator.model, ...(moderatorModel ? { usedModel: moderatorModel } : {}), usedFallback, ...(moderatorStartError ? { startError: moderatorStartError } : {}) },
     rounds,
     ...(dossiers.length ? { dossiers } : {}),
     turns,

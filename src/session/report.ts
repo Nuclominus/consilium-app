@@ -33,7 +33,7 @@ export function renderReport(args: { question: string; panel: Panel; materials: 
     args.parent ? `- Гілка від раунду ${args.parent.afterRound + 1} сесії ${args.parent.id}, нова умова: ${args.parent.note.trim().replace(/\s*\n\s*/g, " ")}` : null,
     `- Панель: ${panel.name}`,
     `- Сценарій: ${args.scenario?.title ?? panel.scenario}`,
-    `- Модератор: ${PROVIDER_NAMES[result.moderator.provider]}${modelNote(result.moderator)}${result.moderator.usedFallback ? " (резервний)" : ""}`,
+    `- Модератор: ${PROVIDER_NAMES[result.moderator.provider]}${modelNote(result.moderator)}${result.moderator.usedFallback ? ` (резервний${result.moderator.startError ? `, основний не запустився: ${oneLine(result.moderator.startError)}` : ""})` : ""}`,
     `- Раундів критики: ${critiqueRounds} з ${panel.rounds.critique}${result.stoppedEarly ? `, модератор зупинив після раунду ${result.stoppedEarly.afterRound}: ${result.stoppedEarly.reason}` : ""}`,
     `- Тривалість: ${Math.floor(durationS / 60)} хв ${durationS % 60} с`,
     researchLine(result),

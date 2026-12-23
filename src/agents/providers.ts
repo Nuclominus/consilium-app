@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { runProcess, type RunResult } from "../process/runner.js";
 import type { AcpLaunch } from "./acp-agent.js";
 import { prepareCodexHome } from "./codex-home.js";
+import { npxBin } from "./npx-bin.js";
 
 export type ProviderId = "claude" | "gemini" | "gpt";
 
@@ -178,7 +179,7 @@ export const claude: ProviderSpec = {
   async resolveAcp() {
     const env = { ...NO_API_KEYS, ...CLAUDE_ISOLATION_ENV, CLAUDE_CODE_EXECUTABLE: await claudeExecutable() };
     if (await onPath("claude-agent-acp")) return { command: "claude-agent-acp", args: [], env };
-    return { command: "npx", args: ["-y", "@agentclientprotocol/claude-agent-acp"], env };
+    return { command: await npxBin("@agentclientprotocol/claude-agent-acp", "claude-agent-acp", subscriptionEnv()), args: [], env };
   },
   async headless(prompt, { cwd, timeoutMs, model }) {
     // --setting-sources "" matches settingSources: [] of the ACP session: without it `claude -p`
@@ -325,7 +326,7 @@ export const gpt: ProviderSpec = {
     const { dir } = await prepareCodexHome();
     const env = { ...codexAcpEnv(model), CODEX_HOME: dir };
     if (await onPath("codex-acp")) return { command: "codex-acp", args: [], env };
-    return { command: "npx", args: ["-y", "@agentclientprotocol/codex-acp"], env };
+    return { command: await npxBin("@agentclientprotocol/codex-acp", "codex-acp", subscriptionEnv()), args: [], env };
   },
   async headless(prompt, { cwd, timeoutMs, model }) {
     const dir = await mkdtemp(path.join(os.tmpdir(), "consilium-codex-"));

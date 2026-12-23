@@ -10,7 +10,7 @@ const EN: Record<string, string> = {
   "Адвокат диявола": "Devil's advocate",
   "Дебати": "Debate",
   "Економна панель": "Economy panel",
-  "Експертна панель": "Expert panel",
+  "Експертна панель": "General panel",
   "Панель експертів": "Expert panel",
   // Scenarios
   "Стандартний консиліум": "Standard consilium",

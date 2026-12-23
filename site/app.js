@@ -66,16 +66,24 @@ const EN = {
   'alt-debate': 'Participants take positions live in the first round',
   'rp-kicker': 'Report',
   'rp-title': 'The answer first, details after',
-  'rp-text': 'The moderator checks the arguments and writes a short answer. Next to it you see how confident each participant is and who changed their mind.',
+  'rp-text': 'The moderator checks the arguments and writes a short answer. Next to it you see how confident each participant is and who changed their mind. One button checks whether the source links open.',
   'alt-answer': 'The consilium\u2019s short answer and the participants\u2019 positions',
   'alt-confidence': 'How the participants\u2019 confidence changed',
+  'ask-kicker': 'Ask a participant',
+  'ask-title': 'The report is ready, the conversation goes on',
+  'ask-text': 'Put a follow-up question to any participant or the moderator. The same agent answers in the same role and remembers the whole discussion. The report itself stays the same.',
+  'alt-ask': 'A follow-up question to the economist after the report, with the answer',
+  'br-kicker': 'What if',
+  'br-title': 'Change a condition, don\u2019t start\u00a0over',
+  'br-text': 'Go back to any round, add a new condition, and the participants carry on from there. The original stays as it was, and the new report opens with what differs from it.',
+  'alt-branch': 'A branch report with the new condition and a table of differences from the main branch',
   'ch-kicker': 'Charts and tables',
   'ch-title': 'The numbers at a glance',
   'ch-text': 'Reports and dossiers draw charts and tables from the data the participants found. Each dossier opens in its own window with contents, sources and research steps.',
   'alt-dossier': 'A participant\u2019s dossier with a chart, sources and research steps',
   'mcp-kicker': 'Calls from other agents',
   'mcp-title': 'Your agent can call a consilium',
-  'mcp-text': 'Claude Code, Codex or Antigravity CLI connect over MCP: they start a consilium in the scenario they need, send clarifications and get the report back. You turn the permission on, and the session shows up in the app.',
+  'mcp-text': 'Claude Code, Codex or Antigravity CLI connect over MCP: they start a consilium in the scenario they need, send clarifications, get the report back and can question the participants afterwards. You turn the permission on, and the session shows up in the app.',
   'alt-mcp': 'Settings for calls from other agents with the Claude Code command',
   'ex-kicker': 'Export',
   'ex-title': 'Take the report with\u00a0you',
@@ -136,7 +144,7 @@ function showRelease({ rel, dmg }) {
     a.textContent = a.hasAttribute('data-soon') ? (en ? 'Download .dmg' : 'Завантажити .dmg') : a.classList.contains('small') ? (en ? 'Download' : 'Завантажити') : en ? 'Download for macOS' : 'Завантажити для macOS';
   });
   document.querySelectorAll('[data-release-version]').forEach((el) => {
-    el.textContent = `${en ? 'Version' : 'Версія'} ${version} · ${date(rel.published_at)} · ${mb(dmg.size)} · Apple Silicon`;
+    el.textContent = `${en ? 'Version' : 'Версія'} ${version} · ${date(rel.published_at)} · ${mb(dmg.size)} · Apple Silicon. ${en ? 'After that, Consilium keeps itself up to date.' : 'Далі Consilium оновлюється сам.'}`;
   });
   document.querySelectorAll('[data-release-meta]').forEach((el) => {
     el.textContent = `${version} · Apple Silicon · ${en ? 'your subscriptions or API keys' : 'ваші підписки або API-ключі'}`;
