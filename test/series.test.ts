@@ -1,0 +1,372 @@
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { BUILTIN_DIR } from "../src/config/load.js";
+import { SeriesManager } from "../src/server/series.js";
+import { SessionManager } from "../src/server/sessions.js";
+import type { Space } from "../src/project/spaces.js";
+import type { ProviderRateLimits } from "../src/server/usage.js";
+import { diffPoints, reportParts } from "../src/session/diff.js";
+import { nextAfterRun, nextRun, type Schedule } from "../src/session/schedule.js";
+import { materialInputs } from "../src/session/series.js";
+import type { SessionRecord } from "../src/session/store.js";
+import { fakeFactory } from "./fakes/fake-agent.js";
+
+const daily: Schedule = { every: "day", time: "09:00", deferOnLimit: true };
+const monday: Schedule = { every: "week", weekday: 1, time: "09:00", deferOnLimit: true };
+const local = (y: number, m: number, d: number, h = 0, min = 0) => new Date(y, m - 1, d, h, min);
+
+describe("the next run", () => {
+  it.each([
+    [daily, local(2026, 12, 23, 8, 59), local(2026, 12, 23, 9)],
+    [daily, local(2026, 12, 23, 9), local(2026, 12, 24, 9)],
+    [daily, local(2026, 12, 31, 10), local(2027, 1, 1, 9)],
+    [monday, local(2026, 12, 23, 12), local(2026, 12, 28, 9)],
+    [monday, local(2026, 12, 28, 9), local(2027, 1, 4, 9)],
+    [{ ...monday, weekday: 7 }, local(2026, 12, 23, 12), local(2026, 12, 27, 9)],
+    [{ ...daily, every: "month", monthday: 31 } as Schedule, local(2027, 1, 31, 10), local(2027, 2, 28, 9)],
+    [{ ...daily, every: "month", monthday: 5 } as Schedule, local(2026, 12, 23, 10), local(2027, 1, 5, 9)],
+  ])("%o after %s", (s, after, expected) => {
+    expect(nextRun(s, after)).toEqual(expected);
+  });
+
+  describe("across a clock change", () => {
+    const zone = process.env.TZ;
+    afterEach(() => {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    });
+    it("stays at the same local time", () => {
+      process.env.TZ = "Europe/Kyiv";
+      expect(nextRun(daily, new Date("2026-10-24T07:00:00Z")).toISOString()).toBe("2026-10-25T07:00:00.000Z");
+      expect(nextRun(daily, new Date("2026-10-23T07:00:00Z")).toISOString()).toBe("2026-10-24T06:00:00.000Z");
+      process.env.TZ = "America/New_York";
+      expect(nextRun(daily, new Date("2026-12-23T07:00:00Z")).toISOString()).toBe("2026-12-23T14:00:00.000Z");
+    });
+  });
+
+  it("keeps a distance from the run before", () => {
+    expect(nextAfterRun(daily, local(2026, 12, 23, 8))).toEqual(local(2026, 12, 24, 9));
+    expect(nextAfterRun(daily, local(2026, 12, 23, 2))).toEqual(local(2026, 12, 23, 9));
+    expect(nextAfterRun(daily, local(2026, 12, 1), local(2026, 12, 23, 8))).toEqual(local(2026, 12, 23, 9));
+  });
+});
+
+const REPORT = (agree: string[], open: string[], change?: string) =>
+  [...(change ? ["## Що змінилося від минулого разу", change] : []), "## Коротка відповідь", "Так, **варто**.", "## Позиції учасників", "- **Аналітик (A).** За", "## Точки згоди", ...agree.map((x) => `- ${x}`), "## Розбіжності", "### Строки", "Одні за рік.", "### Ціна", "Дорого.", "## Джерела", "- https://example.com", "## Впевненість і що лишається відкритим", ...open.map((x, i) => `${i + 1}. ${x} [A, C]`)].join("\n\n");
+
+describe("the difference between two reports", () => {
+  const diff = (before: string[], after: string[]) => {
+    const points = (titles: string[]) => titles.map((title) => ({ group: "conclusion" as const, title, body: "" }));
+    const d = diffPoints(points(before), points(after));
+    return Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v.map((p: { title: string }) => p.title)]));
+  };
+
+  it("takes the moderator's sentence, the answer and the points, but not positions and sources", () => {
+    expect(reportParts(REPORT(["Міграція потрібна"], ["Хто платить?"], "Порада та сама."), true)).toEqual({
+      change: "Порада та сама.",
+      answer: "Так, **варто**.",
+      points: [
+        { group: "conclusion", title: "Міграція потрібна", body: "" },
+        { group: "dispute", title: "Строки", body: "Одні за рік." },
+        { group: "dispute", title: "Ціна", body: "Дорого." },
+        { group: "question", title: "Хто платить?", body: "" },
+      ],
+    });
+    expect(reportParts(REPORT(["Міграція потрібна"], []), true).change).toBeNull();
+  });
+
+  it("matches points that were only reworded, and treats another figure as news", () => {
+    const d = diff(
+      ["Міграція на PostgreSQL знижує витрати на підтримку", "Ринок зріс на 12 відсотків за рік", "Потрібен окремий інженер з безпеки"],
+      ["Міграція на PostgreSQL знизить витрати на підтримку", "Ринок зріс на 15 відсотків за рік", "Постачальник підняв ціни"],
+    );
+    expect(d).toEqual({
+      kept: ["Міграція на PostgreSQL знизить витрати на підтримку"],
+      added: ["Ринок зріс на 15 відсотків за рік", "Постачальник підняв ціни"],
+      gone: ["Ринок зріс на 12 відсотків за рік", "Потрібен окремий інженер з безпеки"],
+    });
+  });
+
+  it("joins the wrapped lines of a point and keeps nested ones as its text", () => {
+    expect(reportParts("## Short answer\nYes.\n## Agreement\n- One point\n  goes on\n  - detail\n- Two", false).points).toEqual([
+      { group: "conclusion", title: "One point goes on", body: "- detail" },
+      { group: "conclusion", title: "Two", body: "" },
+    ]);
+  });
+
+  it("matches a dispute by its title, whether it is a heading or a list item, and gives each speaker a paragraph", () => {
+    const report = (disputes: string) => `## Відповідь\nТак.\n## Позиції\n**Аналітик (A).** За.\n\n**Скептик (B).** Проти.\n## Згода\n- Так\n## Розбіжності\n${disputes}\n## Джерела\n- x\n## Відкрите\n1. Хто?`;
+    const before = reportParts(report("### Скільки коштує переривання\n\n- **Аналітик:** 23 хвилини.\n\n1. Крок"), false).points;
+    const after = reportParts(report("- **Скільки коштує переривання.** Аналітик: 25 хвилин. Скептик: цифри зайві. На висновок це не впливає: так чи так. **Оцінка:** слушно."), false).points;
+    const d = diffPoints(before, after);
+    expect([d.added, d.gone]).toEqual([[], []]);
+    expect(d.kept[1]).toEqual({
+      group: "dispute",
+      title: "Скільки коштує переривання",
+      body: "**Аналітик:** 25 хвилин.\n\n**Скептик:** цифри зайві. На висновок це не впливає: так чи так.\n\n**Оцінка:** слушно.",
+    });
+  });
+
+  it("shows a question that became a conclusion as a change", () => {
+    const d = diffPoints([{ group: "question", title: "Чи потрібна міграція", body: "" }], [{ group: "conclusion", title: "Чи потрібна міграція", body: "" }]);
+    expect([d.added.length, d.gone.length, d.kept.length]).toEqual([1, 1, 0]);
+  });
+});
+
+it("finds where a session's materials came from", () => {
+  const at = (p: string, source: string) => ({ path: path.join("materials", p), source });
+  expect(
+    materialInputs("/s/one", [
+      at("a.md", "/home/a.md"),
+      at("docs-2/x/b.md", "/home/docs/x/b.md"),
+      at("docs-2/c.md", "/home/docs/c.md"),
+      at("url-1-example.md", "https://example.com/a"),
+      at("up.pdf", "up.pdf"),
+      at("pics/1.png", "pics/1.png"),
+      at("previous-sessions/2026-old.md", "Попередня сесія: q"),
+      at("project/app/PACK.md", "x"),
+    ]),
+  ).toEqual({
+    files: ["/home/a.md", "/home/docs"],
+    urls: ["https://example.com/a"],
+    uploaded: [{ path: "/s/one/materials/up.pdf", label: "up.pdf" }, { path: "/s/one/materials/pics", label: "pics" }],
+    previous: ["2026-old"],
+  });
+});
+
+describe("SeriesManager", () => {
+  async function setup() {
+    const root = await mkdtemp(path.join(os.tmpdir(), "consilium-series-"));
+    const sessionsDir = path.join(root, "s");
+    const file = path.join(root, "schedules.json");
+    const f = fakeFactory();
+    const sessions = new SessionManager({ sessionsDir, createAgent: f.factory, ledger: null, configDirs: { builtin: BUILTIN_DIR, user: path.join(root, "u") } });
+    const clock = { now: new Date() };
+    const limits: { value: ProviderRateLimits[] } = { value: [] };
+    const spaces: { value: Space[] } = { value: [] };
+    const open = (devTools = false) => new SeriesManager({ devTools, sessions, file, limits: async () => limits.value, spaces: async () => spaces.value, now: () => clock.now });
+    const series = open();
+    const settle = async () => {
+      for (let i = 0; i < 400; i++) {
+        const l = await sessions.list();
+        if (!l.some((s) => s.status === "running")) return l;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error("timed out");
+    };
+    const note = path.join(root, "note.md");
+    await writeFile(note, "first text");
+    const first = await sessions.start({ question: "Is it time?", panel: "smoke", files: [note] });
+    await settle();
+    /** Moves the clock to the planned time of the next run (plus some minutes). */
+    const toNextRun = async (id: string, minutes = 1) => {
+      clock.now = new Date(Date.parse((await series.get(id)).nextRunAt!) + minutes * 60_000);
+    };
+    const last = async (id: string) => (await series.get(id)).history.at(-1)!;
+    const record = async (id: string) => JSON.parse(await readFile(path.join(sessionsDir, id, "transcript.json"), "utf8")) as SessionRecord;
+    return { root, file, sessionsDir, sessions, series, open, clock, limits, spaces, settle, note, first, toNextRun, last, record, f };
+  }
+
+  it("repeats a finished session: fresh files, the previous report, a report that says what changed", async () => {
+    const { series, sessionsDir, first, note, toNextRun, settle, last, record } = await setup();
+    const s = await series.create(first, daily);
+    expect(s).toMatchObject({ question: "Is it time?", state: "active", runs: 1, live: false });
+    await series.tick();
+    expect((await series.get(s.id)).runs).toBe(1);
+
+    await writeFile(note, "second text");
+    await toNextRun(s.id);
+    await series.tick();
+    await settle();
+    const run = await last(s.id);
+    expect(run.id).not.toBe(first);
+    expect(run).toMatchObject({ status: "done", confidence: 70 });
+    expect(run.late).toBeUndefined();
+    expect(run.previousAt).toBeDefined();
+    expect(await readFile(path.join(sessionsDir, run.id, "materials", "note.md"), "utf8")).toBe("second text");
+    expect(await readdir(path.join(sessionsDir, run.id, "materials", "previous-sessions"))).toEqual([`${first}.md`]);
+    const rec = await record(run.id);
+    const prompt = rec.result.turns.find((t) => t.kind === "synthesis")!.prompt;
+    expect(prompt).toContain("What changed since last time");
+    expect(prompt).toContain("<previous_report>");
+    expect(rec.panel).toEqual((await record(first)).panel);
+
+    await series.tick();
+    expect((await series.get(s.id)).runs).toBe(2);
+  });
+
+  it("runs once after the app was closed for several planned runs, and says so", async () => {
+    const { series, open, first, toNextRun, settle, last } = await setup();
+    const s = await series.create(first, daily);
+    await toNextRun(s.id, 3 * 24 * 60);
+    await series.stop();
+    const again = open();
+    await again.tick();
+    await settle();
+    await again.tick();
+    expect((await again.get(s.id)).runs).toBe(2);
+    expect(await last(s.id)).toMatchObject({ late: "closed" });
+  });
+
+  it("waits for the limit to reset, or skips the run", async () => {
+    const { series, first, toNextRun, limits, clock, settle, last } = await setup();
+    const s = await series.create(first, daily);
+    await toNextRun(s.id);
+    const due = (await series.get(s.id)).nextRunAt;
+    const resetsAt = new Date(clock.now.getTime() + 2 * 60 * 60_000);
+    const hot = ["claude", "gemini", "gpt"].map((provider) => ({ provider, at: clock.now.toISOString(), fiveHour: { percent: 51, resetsAt: resetsAt.toISOString() } }));
+    limits.value = hot;
+    await series.tick();
+    expect(await series.get(s.id)).toMatchObject({ runs: 1, waiting: { due, reason: "limit" } });
+    clock.now = new Date(resetsAt.getTime() + 2 * 60_000);
+    await series.tick();
+    await settle();
+    expect((await series.get(s.id)).waiting).toBeUndefined();
+    expect(await last(s.id)).toMatchObject({ due, late: "limit" });
+
+    await series.update(s.id, { schedule: { ...daily, deferOnLimit: false } });
+    await toNextRun(s.id);
+    const skipped = (await series.get(s.id)).nextRunAt!;
+    limits.value = hot.map((l) => ({ ...l, fiveHour: { percent: 80 } }));
+    await series.tick();
+    const after = await series.get(s.id);
+    expect(after).toMatchObject({ runs: 2, missed: { due: skipped, reason: "limit" } });
+    expect(Date.parse(after.nextRunAt!)).toBeGreaterThan(Date.parse(skipped));
+  });
+
+  it("tries again when a run cannot start, then gives up until the next time", async () => {
+    const { series, sessionsDir, first, note, toNextRun, clock } = await setup();
+    const s = await series.create(first, daily);
+    const failed: string[] = [];
+    series.onFailed((_s, e) => failed.push(e));
+    await rm(note);
+    const folders = (await readdir(sessionsDir)).length;
+    await toNextRun(s.id);
+    for (let i = 0; i < 3; i++) {
+      await series.tick();
+      clock.now = new Date(clock.now.getTime() + 11 * 60_000);
+    }
+    const d = await series.get(s.id);
+    expect(d.missed).toMatchObject({ reason: "error", error: expect.stringContaining("material not found") as string });
+    expect(d.waiting).toBeUndefined();
+    expect(failed).toHaveLength(1);
+    expect((await readdir(sessionsDir)).length).toBe(folders);
+  });
+
+  it("pauses, resumes without catching up, changes and stops; the reports stay", async () => {
+    const { series, first, toNextRun, clock } = await setup();
+    const s = await series.create(first, daily);
+    await toNextRun(s.id);
+    expect((await series.update(s.id, { state: "paused" })).nextRunAt).toBeUndefined();
+    expect(await series.hasActive()).toBe(false);
+    await series.tick();
+    clock.now = new Date(clock.now.getTime() + 3 * 24 * 60 * 60_000);
+    const resumed = await series.update(s.id, { state: "active" });
+    expect(Date.parse(resumed.nextRunAt!)).toBeGreaterThan(clock.now.getTime());
+    expect(new Date((await series.update(s.id, { schedule: monday })).nextRunAt!).getDay()).toBe(1);
+    await series.update(s.id, { state: "stopped" });
+    expect(await series.list()).toMatchObject([{ id: s.id, state: "stopped", runs: 1 }]);
+  });
+
+  it("runs on demand, and refuses a second run at the same time", async () => {
+    const { series, first, settle } = await setup();
+    const s = await series.create(first, daily);
+    const both = await Promise.allSettled([series.runNow(s.id), series.runNow(s.id)]);
+    expect(both.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    await settle();
+    expect((await series.get(s.id)).history).toHaveLength(2);
+    await expect(series.create(first, daily)).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("runs every 10 minutes in a dev build only, even while the release build holds the lock", async () => {
+    const { series, open, clock, first, settle } = await setup();
+    const often: Schedule = { ...daily, every: "10min" };
+    await expect(series.create(first, often)).rejects.toMatchObject({ status: 400 });
+    const dev = open(true);
+    clock.now = new Date();
+    const s = await dev.create(first, often);
+    expect(Date.parse(s.nextRunAt!) - clock.now.getTime()).toBe(10 * 60_000);
+    await expect(series.update(s.id, { schedule: often })).rejects.toMatchObject({ status: 400 });
+    expect([await series.hasActive(), await dev.hasActive()]).toEqual([false, true]);
+    for (const runs of [2, 3]) {
+      clock.now = new Date(clock.now.getTime() + 10 * 60_000);
+      await series.tick();
+      expect((await dev.get(s.id)).runs).toBe(runs - 1);
+      await dev.tick();
+      await settle();
+      expect((await dev.get(s.id)).runs).toBe(runs);
+    }
+    await dev.update(s.id, { schedule: daily });
+    const back = await dev.update(s.id, { schedule: often });
+    expect(Date.parse(back.nextRunAt!) - clock.now.getTime()).toBe(10 * 60_000);
+  });
+
+  it("leaves the schedules to the app that already runs them", async () => {
+    const { series, open, file, first, toNextRun, settle } = await setup();
+    const s = await series.create(first, daily);
+    await series.tick();
+    await toNextRun(s.id);
+    const other = open();
+    await other.tick();
+    expect((await series.get(s.id)).runs).toBe(1);
+    const old = new Date(Date.now() - 10 * 60_000);
+    await utimes(`${file}.lock`, old, old);
+    await other.tick();
+    await settle();
+    expect((await series.get(s.id)).runs).toBe(2);
+    await series.stop();
+    expect((await stat(`${file}.lock`)).isFile()).toBe(true);
+    await other.stop();
+    await expect(stat(`${file}.lock`)).rejects.toThrow();
+  });
+
+  it.each([
+    ["reads the approved project files again without asking", "space"],
+    ["reads the files of a project outside any space again", "outside"],
+    ["does not read a space the person removed", "removed"],
+    ["does not read a space removed before the series was made", "removed before"],
+  ])("%s", async (_name, kind) => {
+    const kept = !kind.startsWith("removed");
+    const { spaces, root, series, sessionsDir, first, record, settle, toNextRun, last } = await setup();
+    const project = path.join(root, "app");
+    await mkdir(project);
+    await writeFile(path.join(project, "README.md"), "# App v2");
+    await writeFile(path.join(project, ".env"), "TOKEN=x");
+    await writeFile(path.join(root, "private.md"), "outside the project");
+    await symlink(path.join(root, "private.md"), path.join(project, "link.md"));
+    await mkdir(path.join(project, "node_modules"));
+    await writeFile(path.join(project, "node_modules", "x.md"), "skipped by the index");
+    await symlink(path.join(project, "node_modules", "x.md"), path.join(project, "inner.md"));
+    if (kind === "space" || kind === "removed") spaces.value = [{ id: "app-1", name: "app", path: project, selection: "librarian", budgetKb: 160, assets: false, agentNotes: false, createdAt: "" }];
+    const rec = await record(first);
+    rec.packs = [
+      {
+        project: { name: "app", root: project, commit: null, branch: null, dirty: false },
+        summary: "",
+        selection: "librarian",
+        entries: ["README.md", ".env", "link.md", "inner.md"].map((p) => ({ path: p, reason: "overview", by: "librarian" as const, file: `materials/project/app-1/files/${p}`, bytes: 8 })),
+        overBudget: [],
+        notIncluded: [],
+        agentNotes: [],
+        budgetKb: 160,
+        bytes: 8,
+        ...(kind === "outside" ? {} : { dir: "materials/project/app-1" }),
+        sha256: "",
+        createdAt: "",
+      },
+    ];
+    await writeFile(path.join(sessionsDir, first, "transcript.json"), JSON.stringify(rec));
+    const s = await series.create(first, daily);
+    if (!kept) spaces.value = [];
+    await toNextRun(s.id);
+    await series.tick();
+    await settle();
+    const run = await last(s.id);
+    expect(run.status).toBe("done");
+    const files = await readdir(path.join(sessionsDir, run.id, `materials/project/${kind === "outside" ? "app" : "app-1"}/files`)).catch(() => []);
+    expect(files).toEqual(kept ? ["README.md"] : []);
+    if (kept) expect(await readFile(path.join(sessionsDir, run.id, `materials/project/${kind === "outside" ? "app" : "app-1"}/files/README.md`), "utf8")).toContain("# App v2");
+  });
+});

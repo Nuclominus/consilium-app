@@ -6,7 +6,7 @@ Deep Research is a long stage before round 1. The chosen participants research t
 
 ## How to turn it on
 
-In the scenario menu turn on "Deep Research" and choose which participants will research. This adds roughly 10–25 minutes.
+In the scenario menu turn on "Deep Research" and choose which participants will research. This adds roughly 10–25 minutes. If several participants run on one provider, its name is followed by the initials of the role, for example "Gemini · AN" for the analyst.
 
 While the research runs, the chat shows each participant's step (splitting the question into sub-questions, searching and reading sources, writing the dossier), how many sources were found and how many searches were made.
 

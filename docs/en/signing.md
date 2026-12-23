@@ -124,8 +124,10 @@ folder, so your current branch and unsaved changes do not matter. It needs the G
 
 The notes become the release page as is, with the install steps below them. They come from the
 commits since the previous tag, which the Claude CLI on this computer rewrites for users in
-Ukrainian and English. `npm run changelog` does only this step. For a version that is already
-tagged, run `npm run changelog -- 0.6.2`; `--force` replaces an existing file.
+Ukrainian and English. In each language they are split into ✨ New features, 🚀 Improvements and
+🐛 Fixes; a section with nothing in it is left out. `npm run changelog` does only this
+step. For a version that is already tagged, run `npm run changelog -- 0.6.2`; `--force` replaces an
+existing file.
 
 With the repository variable `PUBLISH_SOURCE=true` (Settings → Secrets and variables →
 Actions → Variables) the workflow also pushes the source code to `Nuclominus/consilium-app`

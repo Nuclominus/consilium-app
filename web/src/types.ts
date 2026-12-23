@@ -1,3 +1,4 @@
+import type { Schedule } from "../../src/session/schedule.js";
 // Mirrors the server's JSON (src/server/*). Kept separate so the browser build has no Node types.
 
 export type ProviderId = "claude" | "gemini" | "gpt";
@@ -93,6 +94,67 @@ export interface SessionSummary {
   deepResearch?: boolean;
   /** A "what if" branch: the session it came from, the last shared round (0 is the opening one) and the new condition. */
   parent?: { id: string; afterRound: number; note: string };
+  /** The recurring consilium it is a run of. */
+  series?: { id: string; due?: string; late?: "closed" | "limit" };
+}
+
+/** One question asked again on a schedule. */
+export interface SeriesSummary {
+  id: string;
+  question: string;
+  title?: string;
+  schedule: Schedule;
+  state: "active" | "paused" | "stopped";
+  /** Absent while the series is paused or stopped. */
+  nextRunAt?: string;
+  /** The next run's time has come, but it waits for the limit or for another try. */
+  waiting?: { due: string; until: string; reason: "limit" | "retry" };
+  /** The last planned run that did not happen. */
+  missed?: { due: string; reason: "limit" | "error"; error?: string };
+  runs: number;
+  live: boolean;
+}
+
+/** A point of a report; `body` is the rest of it, as Markdown, or empty. */
+export interface ReportPoint {
+  group: "conclusion" | "dispute" | "question";
+  title: string;
+  body: string;
+}
+
+/** How far a running consilium is, from the turns it has finished. */
+export interface RunProgress {
+  stage: "start" | "research" | "answers" | "critique" | "report";
+  percent: number;
+  round?: number;
+  rounds?: number;
+  done?: number;
+  of?: number;
+}
+
+export interface SeriesRun {
+  id: string;
+  startedAt: string;
+  status: SessionStatus;
+  progress?: RunProgress;
+  hasReport: boolean;
+  /** Average final confidence, 0 to 100. */
+  confidence: number | null;
+  due?: string;
+  late?: "closed" | "limit";
+  previousAt?: string;
+  /** The moderator's words on what changed, as Markdown. */
+  change?: string;
+  diff?: { added: ReportPoint[]; gone: ReportPoint[]; kept: ReportPoint[] };
+  /** The short answer, as Markdown. */
+  answer?: string;
+}
+
+export interface SeriesDetail extends SeriesSummary {
+  panelName: string;
+  participants: number;
+  /** Oldest first. */
+  history: SeriesRun[];
 }
 
 export interface PanelParticipant {

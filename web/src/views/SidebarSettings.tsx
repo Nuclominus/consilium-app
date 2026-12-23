@@ -1,5 +1,6 @@
 import { createPortal } from "preact/compat";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { host } from "../host";
 import { PROVIDER_NAMES } from "../model";
 import { setThemeMode, useThemeMode, type ThemeMode } from "../theme";
 import { setLang, t, useLang } from "../i18n";
@@ -59,6 +60,10 @@ export function SidebarSettings({ version, devTools, limits, loading, rail, onEx
   const [pos, setPos] = useState<{ left: number; bottom: number; width: number } | null>(null);
   const mode = useThemeMode();
   const lang = useLang();
+  const [atLogin, setAtLogin] = useState<boolean | "blocked" | null>(null);
+  useEffect(() => {
+    if (open) void host.openAtLogin?.().then(setAtLogin, () => {});
+  }, [open]);
   const summary = limits.map((l) => l.note).join("\n");
 
   useLayoutEffect(() => {
@@ -181,6 +186,18 @@ export function SidebarSettings({ version, devTools, limits, loading, rail, onEx
                 </button>
               </span>
             </div>
+            {atLogin !== null && (
+              <label class="menu-row at-login enter">
+                <span class="settings-row-label">
+                  <Icon name="repeat" size={16} />
+                  <span class="col-text">
+                    <span>{t("Open at login")}</span>
+                    <span class="hint">{atLogin === "blocked" ? t("Allow Consilium in System Settings → General → Login Items.") : t("For consiliums on a schedule: while there are any, Consilium keeps working after you close the window.")}</span>
+                  </span>
+                </span>
+                <input class="switch" type="checkbox" role="switch" checked={atLogin !== false} onChange={(e) => void host.setOpenAtLogin?.((e.target as HTMLInputElement).checked).then(setAtLogin, () => {})} />
+              </label>
+            )}
             <div class="menu-sep" />
             <a class="menu-item" role="menuitem" href="/welcome" onClick={() => setOpen(false)}>
               <Icon name="settings" size={16} />

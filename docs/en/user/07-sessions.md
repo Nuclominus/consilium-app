@@ -8,6 +8,7 @@
 
 - **Spaces** with their chats: the three latest each, the rest under "Show all". Chats without a space are under "Recent". A space that has chats folds and unfolds with the arrow left of its name; a folded space shows how many chats it holds, and the chat you have open stays visible. The sidebar remembers which spaces are folded.
 - **"What if" branches** sit under the chat they came from, with a green mark and the line "Branch from round 2". Branches start folded: their number shows to the right of the chat's name, and the branch you have open stays visible. The arrow left of the name unfolds and folds them, and the sidebar remembers it. More in ["Report"](06-report.md#a-what-if-branch).
+- **Recurring:** questions that [repeat on a schedule](#a-consilium-on-a-schedule). Each series takes one row with its number of runs, and the runs themselves open on its page.
 - **Session search** by name.
 - **Subscription limits:** how much of the 5-hour and weekly limits of Claude, Gemini and GPT is used.
 - **Agent settings**, language, theme and the app version.
@@ -22,12 +23,42 @@ The session menu (three dots or a right click) lets you:
 - **rename.** The moderator writes a short name first;
 - **move to a space.** Only the chat in the sidebar moves, the session's report and context stay the same;
 - **ask a new question with this report** as context;
+- **repeat on a schedule:** this report becomes the first in the series;
 - **download the report** in Markdown;
 - **delete.** The session folder goes to the Trash, where you can restore it from.
 
 You can pin, rename or move a session once its consilium has finished.
 
-<img src="img/session-menu.webp" width="420" alt="The session menu: pin, rename, move, new question with this report, download, delete">
+<img src="img/session-menu.webp" width="420" alt="The session menu: pin, rename, move, new question with this report, repeat on a schedule, download, delete">
+
+## A consilium on a schedule
+
+You can ask one question regularly: daily, weekly or monthly. Each run is a new consilium with the same participants, and Consilium shows what changed since the previous report.
+
+**How to start.** There are two ways:
+
+- **a new question:** press **+** next to the box and choose "Repeat on a schedule…". A label with the schedule appears above the question. The first run starts right after you send it. Changed your mind? Press × on the label, and the question is an ordinary one again;
+- **a finished report:** choose "Repeat on a schedule…" in the session menu. This report becomes the first in the series.
+
+<img src="img/schedule.webp" width="560" alt="Choosing a schedule: daily, weekly or monthly, the day, the time and what to do when the limit is short">
+
+**The series page** opens from the "Recurring" group in the sidebar. At the top are all runs with the date (and the time, if there are several in one day), the average confidence and the number of changes. While a run is under way, its card shows the progress in percent, the stage (Deep Research, first answers, critique round, report) and how many participants have answered. The percent counts finished turns, not time, so it may move unevenly. Below, for the run you picked:
+
+- **the short answer** of the moderator;
+- **what changed** since the previous report: the moderator's sentence and a list of points, grouped into conclusions, disputes and open questions. **+** marks a new point, **−** one that is gone. Click a line with an arrow to read the arguments of each side and the moderator's assessment. The buttons above the list keep only the new points, the ones that are gone or the ones still there;
+- buttons that open the **full report** and the **positions map**.
+
+<img src="img/series.webp" width="640" alt="The series page: the runs, the short answer and the list of changes since the previous report">
+
+**Change or end it.** Press the button with the schedule on the series page. There you can change the schedule, run the consilium now, pause the series or end the repeats. All reports stay.
+
+**If the limit is short.** When over 50% of the 5-hour limit of an agent it needs is used, the run waits for the limit to reset. If you turn this checkbox off in the schedule, such a run is skipped.
+
+**If Consilium is closed.** The schedule works while the app is open or in the background. A missed run starts when you open Consilium, with a note about it. Several missed runs make one. To miss nothing, turn on "Open at login" in **Settings** at the bottom of the sidebar. Then, while there are active series, Consilium starts without a window after you log in and keeps working when you close the window. To quit completely, choose **Consilium › Quit** (⌘Q).
+
+When a new report is ready, a notification arrives and opens the series page.
+
+> **Under the hood.** Each run is a separate session. Files are read again from their original places, links are downloaded again, and the participants get the previous report as context. From a space come the same files you approved the first time, as they are now. If you remove the space, its files are no longer read. Consilium works out the list of changes itself by comparing the titles of the points in the two reports, so this uses no limits. If a run cannot start, Consilium tries three times, 10 minutes apart.
 
 ## Where sessions are stored
 

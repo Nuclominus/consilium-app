@@ -283,7 +283,7 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
                 <b>{t("Moderator")}</b>
                 {view.moderator && <span>{providerLine(view.moderator.provider, view.moderator.usedModel ?? view.moderator.model)}</span>}
               </div>
-              <div class="msg-text">{reportLead(report, !!detail.parent)}</div>
+              <div class="msg-text">{reportLead(report, !!detail.parent || !!detail.series)}</div>
               <a class="result-card" href={href({ page: "session", id, tab: "report" })} aria-current={tab === "report" ? "page" : undefined}>
                 <span class="ico">
                   <Icon name="report" />

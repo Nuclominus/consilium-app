@@ -5,9 +5,10 @@ import { navigate, onLinkClick, useRoute } from "./router";
 import { useCurrentSpace } from "./spaces";
 import { withTransition } from "./motion";
 import { chatTitle } from "./model";
-import { isLive, type Meta, type SessionSummary, type Space, type SpacesInfo, type Usage } from "./types";
+import { isLive, type Meta, type SeriesSummary, type SessionSummary, type Space, type SpacesInfo, type Usage } from "./types";
 import { Sidebar } from "./views/Sidebar";
 import { HomePage } from "./views/HomePage";
+import { SeriesPage } from "./views/SeriesPage";
 import { SessionPage } from "./views/SessionPage";
 import { DossierPage } from "./views/DossierPage";
 import { EvalPage } from "./views/EvalPage";
@@ -27,6 +28,7 @@ export function App() {
   const [meta, setMeta] = useState<Meta | null>(null);
   const [metaError, setMetaError] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [series, setSeries] = useState<SeriesSummary[]>([]);
   /** Until the first answers arrive the sidebar and the home screen show placeholders, not empty states. */
   const [sessionsReady, setSessionsReady] = useState(false);
   const [spacesReady, setSpacesReady] = useState(false);
@@ -58,7 +60,12 @@ export function App() {
   };
 
   const refresh = useCallback(() => {
-    api.sessions().then(setSessions, () => {}).finally(() => setSessionsReady(true));
+    // Together: a run must not show among the recent chats before its series does.
+    void Promise.all([api.sessions().catch(() => null), api.series().catch(() => null)]).then(([list, repeated]) => {
+      if (repeated) setSeries(repeated);
+      if (list) setSessions(list);
+      setSessionsReady(true);
+    });
     api.usage().then(setUsage, () => {}).finally(() => setUsageReady(true));
   }, []);
 
@@ -130,7 +137,7 @@ export function App() {
 
   useEffect(() => {
     const current = route.page === "session" ? sessions.find((s) => s.id === route.id) : undefined;
-    document.title = route.page === "welcome" ? `${t("Consilium")} · ${t("settings")}` : route.page === "eval" ? `${t("Evaluation")} · ${t("Consilium")}` : route.page === "new" ? t("Consilium") : `${current ? chatTitle(current, 60) : t("Session")} · ${t("Consilium")}`;
+    document.title = route.page === "welcome" ? `${t("Consilium")} · ${t("settings")}` : route.page === "eval" ? `${t("Evaluation")} · ${t("Consilium")}` : route.page === "new" ? t("Consilium") : route.page === "series" ? `${t("Series")} · ${t("Consilium")}` : `${current ? chatTitle(current, 60) : t("Session")} · ${t("Consilium")}`;
   }, [route, sessions, lang]);
 
   // The dossier window (or tab) shows only the dossier: main.tsx renders it without the app around it.
@@ -147,6 +154,8 @@ export function App() {
     <div class="app" onClick={onLinkClick}>
       <Sidebar
         sessions={sessions}
+        series={series}
+        currentSeries={route.page === "series" ? route.id : null}
         usage={usage}
         version={meta?.version}
         devTools={meta?.devTools}
@@ -181,6 +190,8 @@ export function App() {
           <HomePage meta={meta} metaError={metaError} onStarted={refresh} onMetaChanged={() => api.meta().then(setMeta)} spaces={spaces} space={space} spacePending={!!spaceId && !spacesReady} onSettings={setSettings} followUp={followUp} onFollowUpTaken={() => setFollowUp(null)} usage={usage} />
         ) : route.page === "eval" ? (
           meta?.devTools && <EvalPage key={route.id ?? "setup"} id={route.id} meta={meta} />
+        ) : route.page === "series" ? (
+          <SeriesPage key={route.id} id={route.id} devTools={meta?.devTools} stamp={sessions.filter((s) => s.series?.id === route.id).map((s) => `${s.id}:${s.status}`).join()} onChanged={refresh} />
         ) : (
           <SessionPage key={route.id} id={route.id} tab={route.tab} meta={meta} spaces={spaces} sessions={sessions} onChanged={refresh} />
         )}

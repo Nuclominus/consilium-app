@@ -124,8 +124,12 @@ function moderatorReply(prompt: string): string {
   if (prompt.includes('"continue"')) return '```json\n{"continue": true, "reason": "(Демо) з\'явились нові аргументи"}\n```';
   if (prompt.includes("ANSWER:")) return evalReport(prompt);
   if (prompt.includes("<condition>")) return `${BRANCH_SECTION}\n\n${REPORT}`;
+  if (prompt.includes("<previous_report>")) return `${CHANGE_SECTION}\n\n${REPORT}`;
   return REPORT;
 }
+
+const CHANGE_SECTION = `## Що змінилося від минулого разу
+(Демо) Порада та сама: Go для всього бекенду. Нових даних, які б її змінили, не з'явилося.`;
 
 const BRANCH_SECTION = `## Чим відрізняється від основної гілки
 | | Основна гілка | Ця гілка |

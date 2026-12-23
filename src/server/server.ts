@@ -13,6 +13,8 @@ import { LEDGER, type SessionRequest } from "../session/run.js";
 import { summarizeLedger } from "../usage/ledger.js";
 import { EvalError, EvalManager } from "../eval/runner.js";
 import { ColumnChoiceSchema } from "../eval/types.js";
+import { newSeriesId } from "../session/series.js";
+import { SeriesError, SeriesManager } from "./series.js";
 import { endsStream, SessionBusyError, SessionManager } from "./sessions.js";
 import { writeZip } from "./zip.js";
 import { demoFactory } from "../agents/demo-agent.js";
@@ -46,6 +48,8 @@ export interface ServerOptions {
   settingsFile?: string;
   /** Spaces file; ~/.config/consilium/spaces.json by default. */
   spacesFile?: string;
+  /** Recurring consiliums; `.schedules.json` in the sessions folder by default. */
+  seriesFile?: string;
   /** The desktop app may move the sessions folder from the onboarding; `serve -o` keeps its folder. */
   sessionsDirChangeable?: boolean;
   /** Ask the local `codex app-server` for the ChatGPT plan limits (no model call). */
@@ -79,6 +83,23 @@ const ConnectionSchema = z.object({
   key: z.string().trim().min(8).max(512).regex(/^\S+$/, "a key has no spaces").optional(),
   removeKey: z.boolean().optional(),
 });
+
+const ScheduleSchema = z
+  .object({
+    every: z.enum(["10min", "day", "week", "month"]),
+    weekday: z.number().int().min(1).max(7).optional(),
+    monthday: z.number().int().min(1).max(31).optional(),
+    time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "time must be HH:MM"),
+    deferOnLimit: z.boolean(),
+  })
+  .refine((s) => s.every !== "week" || s.weekday !== undefined, "a weekly schedule needs a weekday")
+  .refine((s) => s.every !== "month" || s.monthday !== undefined, "a monthly schedule needs a day of the month");
+
+const NewSeriesSchema = z.object({ session: z.string().min(1).max(300), schedule: ScheduleSchema });
+
+const SeriesPatchSchema = z
+  .object({ schedule: ScheduleSchema.optional(), state: z.enum(["active", "paused", "stopped"]).optional() })
+  .refine((b) => b.schedule || b.state, "nothing to change");
 
 const NewSessionSchema = z.object({
   question: z.string().trim().min(1).max(20_000),
@@ -116,6 +137,8 @@ const NewSessionSchema = z.object({
       agentNotes: z.boolean().optional(),
     })
     .optional(),
+  /** Ask the same question again on this schedule: the session becomes the first run of a series. */
+  repeat: ScheduleSchema.optional(),
 });
 
 const ContextSchema = z.object({
@@ -288,7 +311,7 @@ class HttpError extends Error {
   }
 }
 
-export function createConsiliumServer(opts: ServerOptions): { server: http.Server; sessions: SessionManager; evals: EvalManager } {
+export function createConsiliumServer(opts: ServerOptions): { server: http.Server; sessions: SessionManager; evals: EvalManager; series: SeriesManager } {
   const sessions = new SessionManager({ sessionsDir: opts.sessionsDir, createAgent: opts.createAgent, ledger: opts.ledger, configDirs: opts.configDirs, limits: () => currentLimits(true) });
   const store = opts.connections ?? defaultConnections;
   const webDir = opts.webDir ?? defaultWebDir();
@@ -322,6 +345,13 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
   };
 
   const spaces = new SpaceStore(opts.spacesFile);
+  const series = new SeriesManager({
+    sessions,
+    file: opts.seriesFile ?? path.join(opts.sessionsDir, ".schedules.json"),
+    limits: () => currentLimits(true),
+    spaces: () => spaces.list(),
+    devTools: opts.devTools,
+  });
   const drafts = new Map<string, ContextDraft>();
   const takeDraft = (id: string) => {
     for (const [k, d] of drafts) if (Date.now() - d.createdAt > DRAFT_TTL_MS) drafts.delete(k);
@@ -332,7 +362,7 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
 
   const server = http.createServer((req, res) => {
     handle(req, res).catch((err: unknown) => {
-      const status = err instanceof SessionBusyError ? 409 : err instanceof HttpError || err instanceof UploadError || err instanceof SpaceError || err instanceof EvalError ? err.status : err instanceof ConfigError ? 400 : 500;
+      const status = err instanceof SessionBusyError ? 409 : err instanceof HttpError || err instanceof UploadError || err instanceof SpaceError || err instanceof EvalError || err instanceof SeriesError ? err.status : err instanceof ConfigError ? 400 : 500;
       const message = err instanceof Error ? err.message : String(err);
       if (!res.headersSent) sendJson(res, status, { error: message });
       else res.end();
@@ -540,6 +570,8 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
 
     if (parts[1] === "evals" && opts.devTools) return handleEvals(req, res, parts);
 
+    if (parts[1] === "series") return handleSeries(req, res, parts);
+
     if (parts[1] !== "sessions") throw new HttpError(404, "not found");
 
     // GET /api/sessions, POST /api/sessions
@@ -548,7 +580,8 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
       if (req.method === "POST") {
         const body = NewSessionSchema.safeParse(await readJson(req));
         if (!body.success) throw new HttpError(400, z.prettifyError(body.error));
-        const { upload, demo, context, previous: previousIds, space, spaces: contextIds, ...request } = body.data;
+        const { upload, demo, context, previous: previousIds, space, spaces: contextIds, repeat, ...request } = body.data;
+        if (repeat) series.checkSchedule(repeat);
         const known = await spaces.list();
         if (space && !known.some((x) => x.id === space)) throw new HttpError(400, "no such space; add the project folder as a space first");
         const contexts: Space[] = [];
@@ -575,7 +608,9 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
           }
           project = { index: draft.index, selection, budgetKb: draft.budgetKb, agentNotes: context.agentNotes ?? draft.agentNotes };
         }
-        const id = await sessions.start({ ...request, uploaded, project, previous, ...(space ? { space } : {}) }, demo ? { createAgent: demoFactory(1500), ledger: null } : undefined, contexts);
+        const seriesId = repeat ? newSeriesId() : undefined;
+        const id = await sessions.start({ ...request, uploaded, project, previous, ...(space ? { space } : {}), ...(seriesId ? { series: { id: seriesId } } : {}) }, demo ? { createAgent: demoFactory(1500), ledger: null } : undefined, contexts);
+        if (repeat) await series.create(id, repeat, { id: seriesId, contexts: contexts.map((c) => c.id), roots: project ? [project.index.root] : [] });
         if (upload) await uploads.discard(upload);
         if (context) drafts.delete(context.draft);
         return sendJson(res, 201, { id });
@@ -741,6 +776,27 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
       return;
     }
 
+    throw new HttpError(404, "not found");
+  }
+
+  /** Recurring consiliums: one question asked again on a schedule. */
+  async function handleSeries(req: http.IncomingMessage, res: http.ServerResponse, parts: string[]): Promise<void> {
+    // GET /api/series; POST /api/series {session, schedule}: repeat a finished session's question
+    if (parts.length === 2 && req.method === "GET") return sendJson(res, 200, await series.list());
+    if (parts.length === 2 && req.method === "POST") {
+      const body = NewSeriesSchema.safeParse(await readJson(req));
+      if (!body.success) throw new HttpError(400, z.prettifyError(body.error));
+      return sendJson(res, 201, await series.create(body.data.session, body.data.schedule));
+    }
+    // GET /api/series/:id; PUT /api/series/:id {schedule?, state?}; POST /api/series/:id/run
+    const id = parts[2]!;
+    if (parts.length === 3 && req.method === "GET") return sendJson(res, 200, await series.get(id));
+    if (parts.length === 3 && req.method === "PUT") {
+      const body = SeriesPatchSchema.safeParse(await readJson(req));
+      if (!body.success) throw new HttpError(400, z.prettifyError(body.error));
+      return sendJson(res, 200, await series.update(id, body.data));
+    }
+    if (parts.length === 4 && parts[3] === "run" && req.method === "POST") return sendJson(res, 202, { id: await series.runNow(id) });
     throw new HttpError(404, "not found");
   }
 
@@ -993,7 +1049,7 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
     };
   }
 
-  return { server, sessions, evals };
+  return { server, sessions, evals, series };
 }
 
 /**

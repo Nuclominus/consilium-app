@@ -4,7 +4,7 @@ import { Fragment, type RefObject } from "preact";
 import { PROVIDER_NAMES, chatTitle } from "../model";
 import { href } from "../router";
 import { SpaceBadge } from "../spaces";
-import { isLive, type SessionSummary, type Space, type Usage } from "../types";
+import { isLive, type SeriesSummary, type SessionSummary, type Space, type Usage } from "../types";
 import { Icon } from "./icons";
 import { Logo } from "./Logo";
 import { useMenus } from "./menu";
@@ -210,6 +210,8 @@ function RenameRow({ s, onDone }: { s: SessionSummary; onDone: (title: string | 
 
 export function Sidebar({
   sessions,
+  series,
+  currentSeries,
   usage,
   version,
   devTools,
@@ -225,6 +227,8 @@ export function Sidebar({
   loading = { sessions: false, space: false, usage: false },
 }: {
   sessions: SessionSummary[];
+  series: SeriesSummary[];
+  currentSeries: string | null;
   usage: Usage | null;
   /** The app's version, once known. */
   version?: string;
@@ -354,8 +358,12 @@ export function Sidebar({
   // A branch stays under its pinned parent.
   const byId = new Map(sessions.map((x) => [x.id, x]));
   const isPinned = (x: SessionSummary): boolean => !!x.pinned || (!!x.parent && byId.has(x.parent.id) && isPinned(byId.get(x.parent.id)!));
-  const pinned = sessions.filter(isPinned);
-  const rest = sessions.filter((x) => !isPinned(x));
+  // The runs of a series live on its page: here the series is one row.
+  const repeated = new Set(series.map((x) => x.id));
+  const single = sessions.filter((x) => !x.series || !repeated.has(x.series.id));
+  const pinned = single.filter(isPinned);
+  const rest = single.filter((x) => !isPinned(x));
+  const openSeries = currentSeries ?? byId.get(currentId ?? "")?.series?.id;
   const groups: { key: string; space: Space | null; items: SessionSummary[] }[] = [
     { key: "", space: null, items: rest.filter((x) => !x.space || !known.has(x.space)) },
     ...spaces.map((sp) => ({ key: sp.id, space: sp, items: rest.filter((x) => x.space === sp.id) })),
@@ -512,7 +520,7 @@ export function Sidebar({
       <div class="side-actions">
         {query === null ? (
           <>
-            <a class="side-link new" href="/" aria-current={currentId === null ? "page" : undefined}>
+            <a class="side-link new" href="/" aria-current={currentId === null && currentSeries === null ? "page" : undefined}>
               <Icon name="plus" />
               <span class="grow one-line">{space ? t("New question in space") : t("New question")}</span>
             </a>
@@ -569,6 +577,25 @@ export function Sidebar({
                 {branchTree(pinned).map(tree)}
               </div>
             )}
+            {series.length > 0 && (
+              <div class="side-group enter" key="series">
+                <div class="side-label group-head">
+                  <span class="grow">{t("Recurring")}</span>
+                </div>
+                {series.map((x) => (
+                  <a key={x.id} class={`session-link series-link${x.state === "active" ? "" : " off"}`} href={href({ page: "series", id: x.id })} aria-current={x.id === openSeries ? "page" : undefined} title={x.question}>
+                    <span class="session-line">
+                      <Icon name={x.state === "paused" ? "pause" : "repeat"} size={15} stroke={2} />
+                      <span class="q">{chatTitle(x)}</span>
+                      {x.live && <span class="dot running" aria-label={t("running")} />}
+                      <span class="group-count" title={tn(x.runs, "{n} run", "{n} runs")}>
+                        {x.runs}
+                      </span>
+                    </span>
+                  </a>
+                ))}
+              </div>
+            )}
             {groups.map((g) =>
               g.space ? (
                 <Fragment key={g.key}>
@@ -588,6 +615,7 @@ export function Sidebar({
           session={sessions.find((x) => x.id === menu.s.id) ?? menu.s}
           at={menu.at}
           spaces={spaces}
+          devTools={devTools}
           onClose={closeMenu}
           onChanged={onSessionsChanged}
           onAction={(a) => onAction(menu.s, a)}

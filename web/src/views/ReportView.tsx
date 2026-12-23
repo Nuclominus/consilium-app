@@ -326,7 +326,7 @@ export function ReportView({ detail, view, branches, running, scenarioTitle, sta
   const seatInfo: SeatInfo[] = view.seats.map((s, i) => ({ id: s.id, ask: !!onAsk && !!detail.askable?.includes(s.id), title: seatTitle(s, stanceTitles), label: s.label, color: seatColor(i), confidence: finals[i]?.confidence ?? null }));
   const seatKey = JSON.stringify(seatInfo);
   const { html, boxed, toc, asked } = useMemo(
-    () => (report ? reportHtml(report, avg, hasSourcesCard, seatInfo, !!detail.parent) : { html: "", boxed: false, toc: [] as TocItem[], asked: 0 }),
+    () => (report ? reportHtml(report, avg, hasSourcesCard, seatInfo, !!detail.parent || !!detail.series) : { html: "", boxed: false, toc: [] as TocItem[], asked: 0 }),
     [report, avg, hasSourcesCard, seatKey],
   );
   const dossiers = dossierRows(detail.research, view, stanceTitles);

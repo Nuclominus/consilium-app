@@ -3,7 +3,7 @@ import type { Material } from "../materials/materials.js";
 import type { Position } from "./position.js";
 import type { Consensus } from "../session/analysis.js";
 import { TABLES_AND_CHARTS_RULES } from "../report/chart.js";
-import { BRANCH_REPORT_FORMAT_RULES, BRANCH_REPORT_SECTIONS, REPORT_FORMAT_RULES, REPORT_SECTIONS } from "../report/format.js";
+import { BRANCH_REPORT_FORMAT_RULES, BRANCH_REPORT_SECTIONS, RECURRING_REPORT_FORMAT_RULES, RECURRING_REPORT_SECTIONS, REPORT_FORMAT_RULES, REPORT_SECTIONS } from "../report/format.js";
 import { DEEP_RESEARCH_METHOD } from "./deep-research.js";
 
 export interface SeatView {
@@ -377,6 +377,14 @@ export interface DiscussionView {
   dossiers?: DossierView[];
   /** Set for a "what if" branch: the report compares it with the main one. */
   branch?: BranchView;
+  /** Set for a run of a recurring consilium: the report says what changed since this one. */
+  previousRun?: PreviousRun;
+}
+
+export interface PreviousRun {
+  /** When that run started, ISO. */
+  at: string;
+  report: string;
 }
 
 export interface BranchView {
@@ -408,6 +416,15 @@ Average final confidence: main branch ${averageConfidence(b.main.positions)}, th
 `;
 }
 
+function previousRunBlock(p: PreviousRun): string {
+  return `This consilium repeats on a schedule: the same question was asked before. The report of the previous run, ${p.at.slice(0, 10)}:
+<previous_report>
+${p.report.trim()}
+</previous_report>
+
+`;
+}
+
 function discussionBlock(args: DiscussionView): string {
   const research = args.dossiers?.length
     ? `## Deep Research dossiers (before round 1)\n\n${args.dossiers.map((d) => `### Participant ${d.label} (role: ${d.roleTitle})\n${d.text.trim()}`).join("\n\n")}\n\n`
@@ -433,9 +450,9 @@ export function synthesisPrompt(args: DiscussionView): string {
 
 ${discussionBlock(args)}
 
-${args.branch ? branchBlock(args.branch, args.rounds.at(-1)?.seats ?? []) : ""}${args.branch ? BRANCH_REPORT_SECTIONS : REPORT_SECTIONS}
+${args.branch ? branchBlock(args.branch, args.rounds.at(-1)?.seats ?? []) : args.previousRun ? previousRunBlock(args.previousRun) : ""}${args.branch ? BRANCH_REPORT_SECTIONS : args.previousRun ? RECURRING_REPORT_SECTIONS : REPORT_SECTIONS}
 ${args.dossiers?.length ? `\n${DETAILED_REPORT_RULES}\n` : ""}${args.scenario?.synthesis?.trim() ? `\nThis consilium follows the scenario "${args.scenario.title}". Its guidance below says what to put in those sections; it does not add, rename or reorder them. Put anything extra it asks for as "### " sub-sections inside the closest section.\n${args.scenario.synthesis.trim()}\n` : ""}
-${args.branch ? BRANCH_REPORT_FORMAT_RULES : REPORT_FORMAT_RULES}
+${args.branch ? BRANCH_REPORT_FORMAT_RULES : args.previousRun ? RECURRING_REPORT_FORMAT_RULES : REPORT_FORMAT_RULES}
 
 ${TABLES_AND_CHARTS_RULES}
 - Tables and charts go inside the sections above (for example under the disagreements), never as sections of their own.

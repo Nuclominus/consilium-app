@@ -228,6 +228,12 @@ export function SessionPage({ id, tab, meta, spaces, sessions, onChanged }: { id
       {t("Deep Research")}
     </span>
   );
+  const seriesChip = detail.series && (
+    <a class="chip series-chip" href={href({ page: "series", id: detail.series.id })} title={t("Open the series")}>
+      <Icon name="repeat" size={15} stroke={2} />
+      {t("Series")}
+    </a>
+  );
   const split = tab !== "stream";
   const canAsk = !live && !!detail.askable?.length && !detail.regenerating;
   const askFrom = (seat: string) => {
@@ -258,6 +264,7 @@ export function SessionPage({ id, tab, meta, spaces, sessions, onChanged }: { id
           <h1 title={detail.question}>{title}</h1>
           {status}
           {researchChip}
+          {seriesChip}
           {split && (
             <button type="button" class="side-icon" onClick={() => setDrawer(false)} aria-label={t("Hide the chat")} title={t("Hide the chat")}>
               <Icon name="sidebar" />
@@ -302,6 +309,7 @@ export function SessionPage({ id, tab, meta, spaces, sessions, onChanged }: { id
             <span class="pane-status">
               {status}
               {researchChip}
+              {seriesChip}
             </span>
             <span class="grow" />
             <nav class="seg" aria-label={t("Result")}>

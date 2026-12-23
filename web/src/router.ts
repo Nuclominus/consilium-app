@@ -5,6 +5,7 @@ export type Route =
   | { page: "new" }
   | { page: "welcome" }
   | { page: "eval"; id?: string }
+  | { page: "series"; id: string }
   | { page: "session"; id: string; tab: "stream" | "report" | "map" }
   | { page: "dossier"; id: string; name: string };
 
@@ -12,6 +13,8 @@ export function parse(pathname: string): Route {
   if (/^\/welcome\/?$/.test(pathname)) return { page: "welcome" };
   const e = /^\/eval(?:\/([^/]+))?\/?$/.exec(pathname);
   if (e) return { page: "eval", ...(e[1] ? { id: decodeURIComponent(e[1]) } : {}) };
+  const series = /^\/series\/([^/]+)\/?$/.exec(pathname);
+  if (series) return { page: "series", id: decodeURIComponent(series[1]!) };
   const d = /^\/s\/([^/]+)\/research\/([^/]+)\/?$/.exec(pathname);
   if (d) return { page: "dossier", id: decodeURIComponent(d[1]!), name: decodeURIComponent(d[2]!) };
   const m = /^\/s\/([^/]+)(?:\/(report|map))?\/?$/.exec(pathname);
@@ -23,6 +26,7 @@ export function href(r: Route): string {
   if (r.page === "new") return "/";
   if (r.page === "welcome") return "/welcome";
   if (r.page === "eval") return r.id ? `/eval/${encodeURIComponent(r.id)}` : "/eval";
+  if (r.page === "series") return `/series/${encodeURIComponent(r.id)}`;
   if (r.page === "dossier") return `/s/${encodeURIComponent(r.id)}/research/${encodeURIComponent(r.name)}`;
   const base = `/s/${encodeURIComponent(r.id)}`;
   return r.tab === "stream" ? base : `${base}/${r.tab}`;

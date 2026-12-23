@@ -256,7 +256,8 @@ program
     // Outside agents reach this server through `consilium mcp`, with their own token from agent-api.json.
     const { writeAgentApi, removeAgentApi } = await import("../mcp/discovery.js");
     const agentToken = randomBytes(24).toString("base64url");
-    const { server, sessions, evals } = createConsiliumServer({ sessionsDir: path.resolve(out), createAgent: factory, ledger: o.demo ? null : undefined, token, liveLimits: !o.demo, listModels, agentToken, devTools });
+    const { server, sessions, evals, series } = createConsiliumServer({ sessionsDir: path.resolve(out), createAgent: factory, ledger: o.demo ? null : undefined, token, liveLimits: !o.demo, listModels, agentToken, devTools });
+    if (!o.headless) series.start();
     // Headless: leave once nothing runs and nobody asked for a while (the MCP bridge starts it again).
     const idleMs = (o.idleExit ?? (o.headless ? 10 : 0)) * 60_000;
     if (idleMs > 0) {

@@ -9,11 +9,13 @@ import { notesByRound, ownTurns, regenerateReport, StopControl, type BranchOrigi
 import { askableSeats, askSeat, findSeat, MODERATOR, type FollowUp } from "../orchestrator/followup.js";
 import { reportedModel } from "../agents/acp-agent.js";
 import { parseModeratorCheck, stripJsonBlock } from "../prompts/position.js";
+import { runProgress, type RunProgress } from "../session/progress.js";
 import { analyzePositions, type PositionAnalysis } from "../session/analysis.js";
 import { prepareContext, previewDraft, reviewedSelection, type ContextDraft, type DraftPreview } from "../project/context.js";
 import type { Space } from "../project/spaces.js";
 import { readFollowUps, withFollowUps, writeFollowUps } from "../session/followups.js";
 import { prepareBranch, type BranchRequest } from "../session/branch.js";
+import { materialInputs, type Series, type SeriesRun } from "../session/series.js";
 import { attachPacks, LEDGER, prepareSession, readCheckpoint, runSession, type PackRequest, type PreparedSession, type SessionRequest } from "../session/run.js";
 import { renderReport } from "../session/report.js";
 import { dossierParts, researchOverview, saveSession, type ResearchOverview, type SessionRecord } from "../session/store.js";
@@ -96,11 +98,15 @@ export interface SessionSummary {
   deepResearch?: boolean;
   /** Set for a "what if" branch: the session it came from, the last shared round and the new condition. */
   parent?: SessionParent;
+  /** The recurring consilium it is a run of. */
+  series?: Omit<SeriesRun, "previous">;
 }
 
 export type SessionParent = Pick<BranchOrigin, "id" | "afterRound" | "note">;
 
 const parentField = (p?: BranchOrigin): { parent?: SessionParent } => (p ? { parent: { id: p.id, afterRound: p.afterRound, note: p.note } } : {});
+
+const seriesField = (s?: SeriesRun): Pick<SessionSummary, "series"> => (s ? { series: { id: s.id, ...(s.due ? { due: s.due } : {}), ...(s.late ? { late: s.late } : {}) } } : {});
 
 /** What the sidebar's session menu may change in a saved session. */
 export interface SessionPatch {
@@ -218,6 +224,8 @@ class LiveSession {
     readonly requestedBy?: string,
     readonly evalRun?: string,
     readonly parent?: BranchOrigin,
+    readonly series?: SeriesRun,
+    readonly demo = false,
   ) {}
 
   push(event: StreamEvent): void {
@@ -244,6 +252,7 @@ class LiveSession {
       ...(this.evalRun ? { evalRun: this.evalRun } : {}),
       ...(researched(this.panel) ? { deepResearch: true } : {}),
       ...parentField(this.parent),
+      ...seriesField(this.series),
     };
   }
 }
@@ -319,6 +328,9 @@ export class SessionManager {
       prepared.space,
       prepared.requestedBy,
       prepared.evalRun,
+      undefined,
+      prepared.series,
+      !!prepared.demo,
     );
     this.live.set(s.id, s);
     if (!contexts?.length) {
@@ -512,6 +524,47 @@ export class SessionManager {
     if (s.reporting) return "too_late";
     (to === "moderator" ? s.moderatorNotes : s.notes).push(text);
     return "queued";
+  }
+
+  /** What a recurring consilium takes over from a session that runs or has finished; null if it is gone. */
+  async seriesSource(id: string): Promise<Pick<Series, "question" | "panel" | "scenario" | "files" | "urls" | "uploaded" | "previous" | "space" | "demo"> & { startedAt: string; series?: string } | null> {
+    if (!this.validId(id)) return null;
+    const live = this.live.get(id);
+    const rec = await this.readRecord(id);
+    const s = rec
+      ? { question: rec.question, panel: rec.panel, scenario: rec.scenario, space: rec.space, demo: rec.demo, series: rec.series, startedAt: rec.result.startedAt, materials: rec.materials }
+      : live && { question: live.question, panel: live.panel, scenario: live.scenario, space: live.space, demo: live.demo, series: live.series, startedAt: live.startedAt, materials: live.materials.map((m) => ({ path: m.name, source: m.source })) };
+    if (!s) return null;
+    return {
+      question: s.question,
+      panel: s.panel,
+      startedAt: s.startedAt,
+      ...materialInputs(path.join(this.opts.sessionsDir, id), s.materials),
+      ...(s.scenario ? { scenario: s.scenario } : {}),
+      ...(s.space ? { space: s.space } : {}),
+      ...(s.demo ? { demo: true } : {}),
+      ...(s.series ? { series: s.series.id } : {}),
+    };
+  }
+
+  /** Makes a finished session the first run of a series. */
+  async joinSeries(id: string, series: string): Promise<void> {
+    if (this.isRunning(id) || this.regenerating.has(id)) throw new SessionBusyError("the session is still running");
+    const rec = await this.readRecord(id);
+    if (!rec) throw new Error("no such session");
+    rec.series = { id: series };
+    await writeFile(path.join(this.opts.sessionsDir, id, "transcript.json"), JSON.stringify(rec, null, 2));
+  }
+
+  /** How far a session is, while its participants work. */
+  progress(id: string): RunProgress | null {
+    const s = this.live.get(id);
+    return s?.status === "running" ? runProgress(s.events.map((e) => e.event), s.panel) : null;
+  }
+
+  /** The saved record of a session, for comparing the runs of a series. */
+  record(id: string): Promise<SessionRecord | null> {
+    return this.validId(id) ? this.readRecord(id) : Promise.resolve(null);
   }
 
   subscribe(id: string, after: number, listener: (e: LoggedEvent) => void): (() => void) | null {
@@ -755,7 +808,7 @@ export class SessionManager {
 
   /** A new live session whose chat opens with what `result` already holds; then the run goes on. */
   private continueFrom(p: PreparedSession, result: ConsiliumResult, override?: { createAgent: AgentFactory; ledger: string | null }): void {
-    const s = new LiveSession(p.id, p.question, p.panel, p.scenario?.id, p.materials.map((m) => ({ name: m.path, source: m.source })), result.startedAt, p.space, p.requestedBy, p.evalRun, p.parent);
+    const s = new LiveSession(p.id, p.question, p.panel, p.scenario?.id, p.materials.map((m) => ({ name: m.path, source: m.source })), result.startedAt, p.space, p.requestedBy, p.evalRun, p.parent, p.series, !!p.demo);
     for (const e of eventsFromResult(result, p.parent)) if (e.event.type !== "done") s.push(e.event);
     this.live.set(p.id, s);
     // A demo session never goes on with real agents.
@@ -778,6 +831,7 @@ export class SessionManager {
         scenario,
         result: rec.result,
         parent: rec.parent,
+        previousRun: rec.series?.previous,
         createAgent: override?.createAgent ?? this.opts.createAgent,
         workdir: dir,
       });
@@ -1042,6 +1096,7 @@ function summaryOf(id: string, rec: SessionRecord, hasReportFile: boolean): Sess
     ...(rec.pinned ? { pinned: true } : {}),
     ...(researched(rec.panel) ? { deepResearch: true } : {}),
     ...parentField(rec.parent),
+    ...seriesField(rec.series),
   };
 }
 
@@ -1061,6 +1116,7 @@ function interruptedSummary(id: string, p: PreparedSession, r: ConsiliumResult):
     ...(p.evalRun ? { evalRun: p.evalRun } : {}),
     ...(researched(p.panel) ? { deepResearch: true } : {}),
     ...parentField(p.parent),
+    ...seriesField(p.series),
   };
 }
 

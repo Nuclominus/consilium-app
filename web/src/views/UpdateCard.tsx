@@ -19,43 +19,58 @@ function useUpdate(): UpdateState {
 }
 
 /**
- * A downloaded update waiting for a restart: a card above the sidebar's settings row, or a button
- * in the rail. It folds open (height and opacity together) when the download is in, so the rows
- * under it don't jump.
+ * A new version on offer: a card above the sidebar's settings row, or a button in the rail.
+ * Its button downloads the update and shows the progress; the app then restarts by itself.
+ * The card folds open (height and opacity together), so the rows under it don't jump.
  */
 export function UpdateCard({ rail }: { rail: boolean }) {
   const update = useUpdate();
-  const [busy, setBusy] = useState(false);
-  const ready = update.state === "ready" && !!update.version;
+  const open = !!update.version;
   // Keep the last version on screen while the card folds away.
   const [version, setVersion] = useState("");
   useEffect(() => {
-    if (ready && update.version) setVersion(update.version);
-  }, [ready, update.version]);
+    if (update.version) setVersion(update.version);
+  }, [update.version]);
 
-  const restart = () => {
-    setBusy(true);
-    // The app may ask first (a consilium is running) and the person may say "Later".
-    void host.installUpdate?.().finally(() => setBusy(false));
-  };
-  const label = t("Restart to update to {version}", { version });
+  const percent = update.state === "downloading" ? (update.percent ?? 0) : update.state === "installing" ? 100 : null;
+  const install = () => void host.installUpdate?.().catch(() => {});
+
+  const text =
+    update.state === "ready"
+      ? t("Version {version} is ready", { version })
+      : update.failed
+        ? t("Could not update to {version}", { version })
+        : t("Version {version} is available", { version });
+  const action =
+    update.state === "downloading"
+      ? t("Downloading {percent}%", { percent: percent ?? 0 })
+      : update.state === "installing"
+        ? t("Installing…")
+        : update.state === "ready"
+          ? t("Restart to update")
+          : update.failed
+            ? t("Try again")
+            : t("Update");
+  const label = `${text}. ${action}`;
+  const fill = percent === null ? null : <span class="update-fill" style={{ width: `${percent}%` }} aria-hidden="true" />;
 
   return (
-    <div class={`fold update-fold${ready ? " open" : ""}`} aria-hidden={!ready} inert={!ready}>
+    <div class={`fold update-fold${open ? " open" : ""}`} aria-hidden={!open} inert={!open}>
       <div class="fold-in">
         {rail ? (
-          <button type="button" class="rail-btn update-rail" aria-label={label} title={label} disabled={busy} onClick={restart}>
+          <button type="button" class="rail-btn update-rail" aria-label={label} title={label} disabled={percent !== null} onClick={install}>
             <Icon name="download" />
-            <span class="update-dot" aria-hidden="true" />
+            {fill ? <span class="update-track">{fill}</span> : <span class="update-dot" aria-hidden="true" />}
           </button>
         ) : (
-          <div class="update-card" role="status">
-            <div class="update-text">
+          <div class="update-card">
+            <div class="update-text" role="status">
               <Icon name="download" size={16} />
-              <span>{t("Version {version} is ready", { version })}</span>
+              <span>{text}</span>
             </div>
-            <button type="button" class="btn small update-btn" disabled={busy} onClick={restart}>
-              {t("Restart to update")}
+            <button type="button" class={`btn small update-btn${fill ? " loading" : ""}`} disabled={percent !== null} onClick={install}>
+              {fill}
+              <span class="update-label">{action}</span>
             </button>
           </div>
         )}

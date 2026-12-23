@@ -19,7 +19,7 @@ describe("changelog script", () => {
 
   it("writes the same items in Ukrainian, then in English, without empty sections", () => {
     expect(render(notes)).toBe(
-      "## Українська\n\n### Нове\n\n- Застосунок оновлюється сам.\n\n### Виправлено\n\n- Панель прокручується.\n\n## English\n\n### New\n\n- The app updates itself.\n\n### Fixed\n\n- The panel scrolls.\n",
+      "# Українська\n\n## ✨ Нові функції\n\n- Застосунок оновлюється сам.\n\n## 🐛 Виправлення\n\n- Панель прокручується.\n\n# English\n\n## ✨ New features\n\n- The app updates itself.\n\n## 🐛 Fixes\n\n- The panel scrolls.\n",
     );
   });
 
@@ -37,7 +37,7 @@ describe("changelog script", () => {
 
   it("puts the install steps under the notes, with the first-launch hint only when not notarized", () => {
     const body = releaseBody("0.6.4", render(notes), true);
-    expect(body.indexOf("## English")).toBeLessThan(body.indexOf("Consilium 0.6.4 для macOS"));
+    expect(body.indexOf("# English")).toBeLessThan(body.indexOf("Consilium 0.6.4 для macOS"));
     expect(body).not.toContain("right-click");
     expect(releaseBody("0.6.4", "", false)).toContain("right-click");
   });

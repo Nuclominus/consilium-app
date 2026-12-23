@@ -31,6 +31,12 @@ export const BRANCH_REPORT_SECTIONS = sectionList("seven", [
   ...SECTIONS,
 ]);
 
+/** The report of a repeated run opens with what changed since the previous one. */
+export const RECURRING_REPORT_SECTIONS = sectionList("seven", [
+  "What changed since last time: one to three sentences on whether the recommendation changed since the previous report, and why. If nothing important changed, say so. No lists and no tables: the app compares the two reports point by point itself. The other sections stand on their own, for a reader who has not seen the previous report.",
+  ...SECTIONS,
+]);
+
 const formatRules = (first: string) => `Formatting rules (follow them exactly, the app parses this layout):
 - Start directly with the first section. No title, preface or horizontal rule above it.
 - Each section is a level-2 Markdown heading ("## "), with only the section name, translated into the report's language. Do not number the headings and do not make them bold.
@@ -42,6 +48,8 @@ const formatRules = (first: string) => `Formatting rules (follow them exactly, t
 
 export const REPORT_FORMAT_RULES = formatRules("the short answer");
 export const BRANCH_REPORT_FORMAT_RULES = formatRules("what differs from the main branch, and the second one is the short answer");
+export const RECURRING_REPORT_FORMAT_RULES = `${formatRules("what changed since last time, and the second one is the short answer")}
+- Write the points of agreement and the disagreements as "- " lists, one point per item; the arguments of each side go in the same item. When a point of the previous report still holds, keep its wording as it was, so that the app can match the two.`;
 
 const HEADING = /^(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$/;
 const FENCE = /^\s*(`{3,}|~{3,})/;

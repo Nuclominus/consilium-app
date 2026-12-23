@@ -505,6 +505,45 @@ describe("rate limits", () => {
   });
 });
 
+describe("recurring consiliums", () => {
+  const schedule = { every: "week", weekday: 1, time: "09:00", deferOnLimit: true };
+  const until = async <T>(get: () => Promise<T>, ok: (v: T) => boolean): Promise<T> => {
+    for (let i = 0; i < 200; i++) {
+      const v = await get();
+      if (ok(v)) return v;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error("timed out");
+  };
+  type Detail = { id: string; state: string; nextRunAt?: string; live: boolean; history: { id: string; hasReport: boolean; diff?: unknown }[] };
+
+  it("starts a series with a question, runs it again on demand, changes and stops it", async () => {
+    const { base } = await setup();
+    const json = async <T>(p: string, method = "GET", body?: unknown) => {
+      const r = await fetch(`${base}${p}`, { method, ...(body ? { headers: { "content-type": "application/json", "x-consilium": "1" }, body: JSON.stringify(body) } : {}) });
+      return { status: r.status, body: (await r.json()) as T };
+    };
+    expect((await json("/api/sessions", "POST", { question: "q?", panel: "smoke", repeat: { ...schedule, time: "25:00" } })).status).toBe(400);
+    expect((await json("/api/sessions", "POST", { question: "q?", panel: "smoke", repeat: { ...schedule, weekday: undefined } })).status).toBe(400);
+    const started = await json<{ id: string }>("/api/sessions", "POST", { question: "q?", panel: "smoke", repeat: schedule });
+    expect(started.status).toBe(201);
+    const [one] = (await json<Detail[]>("/api/series")).body;
+    const detail = () => json<Detail>(`/api/series/${one!.id}`).then((r) => r.body);
+    const first = await until(detail, (d) => !d.live);
+    expect(first.history.map((r) => r.id)).toEqual([started.body.id]);
+    expect(new Date(first.nextRunAt!).getDay()).toBe(1);
+
+    expect((await json(`/api/series/${one!.id}/run`, "POST", {})).status).toBe(202);
+    const second = await until(detail, (d) => !d.live && d.history.length === 2);
+    expect(second.history[1]).toMatchObject({ hasReport: true, diff: { added: [], gone: [], kept: [] } });
+
+    expect((await json(`/api/series/${one!.id}`, "PUT", {})).status).toBe(400);
+    expect((await json<Detail>(`/api/series/${one!.id}`, "PUT", { state: "stopped" })).body).toMatchObject({ state: "stopped" });
+    expect((await json("/api/series/nope")).status).toBe(404);
+    expect((await json("/api/series", "POST", { session: started.body.id, schedule })).status).toBe(409);
+  });
+});
+
 describe("access token", () => {
   it("requires the token, trades ?token= for a cookie", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "consilium-token-"));

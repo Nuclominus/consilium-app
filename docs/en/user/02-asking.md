@@ -15,7 +15,9 @@ The **+** button next to the box adds context:
 - **a previous session.** Its report goes to the participants as context, so you can continue a topic;
 - **a project space** (see [section 3](03-spaces.md)). You can also mention it by typing `@` right in the text.
 
-<img src="img/plus.webp" width="560" alt="The + menu: files, folder, link, previous session">
+The same menu has "Repeat on a schedule…": the question is asked [daily, weekly or monthly](07-sessions.md#a-consilium-on-a-schedule).
+
+<img src="img/plus.webp" width="560" alt="The + menu: files, folder, link, previous session, repeat on a schedule">
 
 Participants see images and PDFs right away, with the first message: Claude gets both pictures and PDFs, including their tables and diagrams, and other agents get pictures if they can accept them. Other files, and pictures over 5 MB or PDFs over 20 MB, the agents open themselves with their own tools, as before.
 

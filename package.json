@@ -1,6 +1,6 @@
 {
   "name": "consilium",
-  "version": "0.6.5",
+  "version": "0.7.0",
   "private": true,
   "description": "Рольовий консіліум агентів (Claude, Gemini, GPT) на підписках",
   "type": "module",

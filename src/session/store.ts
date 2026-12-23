@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { slug } from "../materials/materials.js";
 import type { Material } from "../materials/materials.js";
+import type { SeriesRun } from "./series.js";
 import type { ProjectPack } from "../project/pack.js";
 import type { BranchOrigin, ConsiliumResult } from "../orchestrator/orchestrator.js";
 import type { Panel } from "../config/schema.js";
@@ -46,6 +47,8 @@ export interface SessionRecord {
   pinned?: boolean;
   /** Scripted demo agents ran it, so questions after the report must not go to real ones. */
   demo?: boolean;
+  /** Set for a run of a recurring consilium. */
+  series?: SeriesRun;
   /** Set for a "what if" branch of another session. */
   parent?: BranchOrigin;
 }

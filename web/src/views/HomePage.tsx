@@ -9,6 +9,8 @@ import { href, navigate } from "../router";
 import { budgetLabel, SpaceBadge, spaceColor } from "../spaces";
 import type { Depth, Meta, MetaPanel, MetaRole, SessionSummary, Space, Usage } from "../types";
 import { hotLimits, type HotLimit } from "../limits";
+import { defaultSchedule, scheduleLabel, type Schedule } from "../schedule";
+import { ScheduleForm } from "./ScheduleForm";
 import { ContextChips, dropHandlers, useContextItems } from "./ContextPicker";
 import { AppLinks } from "./AppLinks";
 import { Icon } from "./icons";
@@ -22,7 +24,7 @@ import { pt } from "../i18n/presets";
 
 const DEFAULT_PANEL = "expert";
 
-type MenuName = "plus" | "panel" | "scenario";
+type MenuName = "plus" | "panel" | "scenario" | "repeat";
 
 /** Quick starts under the input line: a ready panel. */
 const STARTERS: { label: string; panel: string }[] = [
@@ -144,6 +146,8 @@ export function HomePage({
     onFollowUpTaken?.();
     input.current?.focus();
   }, [followUp]);
+  /** Ask the same question again on this schedule; null = an ordinary question. */
+  const [repeat, setRepeat] = useState<Schedule | null>(null);
   const [rolesOpen, setRolesOpen] = useState(false);
   /** Chosen models: participant id, or "@moderator"; missing = as the panel says. */
   const [models, setModels] = useState<Record<string, string>>({});
@@ -233,6 +237,7 @@ export function HomePage({
         ...(customLineup ? { participants: seats } : {}),
         ...(modelsForRequest() ? { models: modelsForRequest() } : {}),
         ...(previous.length ? { previous: previous.map((p) => p.id) } : {}),
+        ...(repeat ? { repeat } : {}),
         ...ctx.request(),
         ...(space ? { space: space.id } : {}),
         ...(contextSpaces.length ? { spaces: contextSpaces.map((x) => x.id) } : {}),
@@ -263,7 +268,11 @@ export function HomePage({
   };
 
   const sendLabel = busy ? t("Starting…") : ctx.busy ? t("Loading context…") : withProject ? t("Prepare the context and convene the consilium") : t("Convene the consilium");
-  const hasChips = ctx.items.length > 0 || previous.length > 0;
+  const hasChips = ctx.items.length > 0 || previous.length > 0 || repeat !== null;
+  const cancelRepeat = () => {
+    setRepeat(null);
+    if (menus.open === "repeat") menus.set(null);
+  };
   const togglePrevious = (p: PreviousSession) => setPrevious((l) => (l.some((x) => x.id === p.id) ? l.filter((x) => x.id !== p.id) : [...l, p]));
 
   return (
@@ -284,6 +293,17 @@ export function HomePage({
         <div class={`composer${drag ? " drag" : ""}`} {...dropHandlers(ctx, setDrag)}>
           {hasChips && (
             <div class="ctx-chips">
+              {repeat && (
+                <span class="ctx-chip repeat enter">
+                  <button type="button" class="repeat-open" aria-expanded={menus.open === "repeat"} title={t("Change the schedule…")} onClick={() => menus.toggle("repeat")}>
+                    <Icon name="repeat" size={16} />
+                    {scheduleLabel(repeat)}
+                  </button>
+                  <button type="button" aria-label={t("Do not repeat")} title={t("Do not repeat")} onClick={cancelRepeat}>
+                    ×
+                  </button>
+                </span>
+              )}
               <PreviousChips items={previous} onRemove={(id) => setPrevious((l) => l.filter((p) => p.id !== id))} />
               <ContextChips ctx={ctx} />
             </div>
@@ -383,7 +403,19 @@ export function HomePage({
             <div class="menu-note">{t("You can mention only a space already added to Consilium. Add a new one with “+” next to “Spaces” in the sidebar.")}</div>
           </div>
         )}
-        {menus.open === "plus" && <PlusMenu ctx={ctx} previous={previous} onPrevious={togglePrevious} onClose={() => menus.set(null)} />}
+        {menus.open === "plus" && <PlusMenu ctx={ctx} previous={previous} onPrevious={togglePrevious} onRepeat={() => (setRepeat((r) => r ?? defaultSchedule()), menus.set("repeat"))} onClose={() => menus.set(null)} />}
+        {menus.open === "repeat" && repeat && (
+          <div class="menu schedule-menu" style="top:calc(100% + 6px);left:0" role="dialog" aria-label={t("Schedule")}>
+            <ScheduleForm value={repeat} onChange={setRepeat} note="send" devTools={meta?.devTools}>
+              <button type="button" class="btn ghost small" onClick={cancelRepeat}>
+                {t("Do not repeat")}
+              </button>
+              <button type="button" class="btn small" onClick={() => menus.set(null)}>
+                {t("Done")}
+              </button>
+            </ScheduleForm>
+          </div>
+        )}
         {menus.open === "panel" && (
           <PanelMenu
             meta={meta}
@@ -472,12 +504,14 @@ export function PlusMenu({
   ctx,
   previous,
   onPrevious,
+  onRepeat,
   onClose,
   up,
 }: {
   ctx: ReturnType<typeof useContextItems>;
   previous?: PreviousSession[];
   onPrevious?: (p: PreviousSession) => void;
+  onRepeat?: () => void;
   onClose: () => void;
   up?: boolean;
 }) {
@@ -586,6 +620,16 @@ export function PlusMenu({
               })}
             </div>
           )}
+        </>
+      )}
+      {onRepeat && (
+        <>
+          <div class="menu-sep" />
+          <button type="button" class="menu-item" role="menuitem" onClick={onRepeat}>
+            <Icon name="repeat" />
+            <span class="grow">{t("Repeat on a schedule…")}</span>
+          </button>
+          <div class="menu-sep" />
         </>
       )}
       <div class="menu-note">{t("You can simply drag files onto the input field.")}</div>
@@ -738,6 +782,7 @@ function ScenarioMenu({
   onAnonymous: (v: boolean) => void;
 }) {
   const stances = new Set(seats.map((p) => p.stance).filter(Boolean));
+  const sharedProvider = new Set(seats.map((s) => s.provider)).size < seats.length;
   return (
     <div class="menu" style="top:calc(100% + 6px);right:0;width:min(380px, 100%)" role="dialog" aria-label={t("Scenario")}>
       {[...meta.scenarios].sort((a, b) => Number(a.requiresStances.some((x) => !stances.has(x))) - Number(b.requiresStances.some((x) => !stances.has(x)))).map((s) => {
@@ -783,18 +828,18 @@ function ScenarioMenu({
           {seats.map((s, i) => {
             const on = research.includes(s.id);
             const role = pt(roles.find((r) => r.id === s.role)?.title) ?? s.role;
-            const twin = seats.some((o) => o !== s && o.provider === s.provider);
+            const provider = PROVIDER_NAMES[s.provider] ?? s.provider;
             return (
               <button
                 type="button"
                 key={s.id}
                 class="dr-seat"
                 aria-pressed={on}
-                title={`${role} · ${PROVIDER_NAMES[s.provider] ?? s.provider}`}
+                title={`${role} · ${provider}`}
                 onClick={() => onResearch(on ? research.filter((id) => id !== s.id) : [...research, s.id])}
               >
                 <span class="dot" style={`background:${seatColor(i)}`} aria-hidden="true" />
-                {twin ? initials(role) : (PROVIDER_NAMES[s.provider] ?? s.provider)}
+                {sharedProvider ? `${provider} · ${initials(role)}` : provider}
               </button>
             );
           })}

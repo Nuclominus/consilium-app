@@ -1,6 +1,9 @@
 import { createPortal } from "preact/compat";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
+import { defaultSchedule } from "../schedule";
+import { href, navigate } from "../router";
+import { ScheduleForm } from "./ScheduleForm";
 import { host } from "../host";
 import { chatTitle } from "../model";
 import { SpaceBadge } from "../spaces";
@@ -19,6 +22,7 @@ export function SessionMenu({
   session: s,
   at,
   spaces,
+  devTools,
   onClose,
   onChanged,
   onAction,
@@ -26,12 +30,14 @@ export function SessionMenu({
   session: SessionSummary;
   at: { x: number; y: number };
   spaces: Space[];
+  devTools?: boolean;
   onClose: () => void;
   /** The list changed: a pin, a move or a delete. `removed` is the deleted session's id. */
   onChanged: (removed?: string) => void;
   onAction: (a: SessionAction) => void;
 }) {
-  const [view, setView] = useState<"main" | "move" | "delete">("main");
+  const [view, setView] = useState<"main" | "move" | "repeat" | "delete">("main");
+  const [schedule, setSchedule] = useState(() => defaultSchedule());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
@@ -99,7 +105,7 @@ export function SessionMenu({
   const here = spaces.find((x) => x.id === s.space) ?? null;
 
   return createPortal(
-    <div ref={ref} class="menu session-menu" role="menu" aria-label={t("Session actions: “{title}”", { title })} style={`left:${pos.x}px;top:${pos.y}px`} onKeyDown={onKeyDown}>
+    <div ref={ref} class={`menu session-menu${view === "repeat" ? " wide" : ""}`} role="menu" aria-label={t("Session actions: “{title}”", { title })} style={`left:${pos.x}px;top:${pos.y}px`} onKeyDown={onKeyDown}>
       {view === "main" && (
         <>
           <div class="menu-label one-line" title={s.question}>
@@ -131,6 +137,22 @@ export function SessionMenu({
                 <span class="hint">{t("the report goes to the agents as context")}</span>
               </span>
             </button>
+          )}
+          {s.series ? (
+            <a class="menu-item" role="menuitem" href={href({ page: "series", id: s.series.id })} onClick={(e) => (e.preventDefault(), onClose(), navigate(href({ page: "series", id: s.series!.id })))}>
+              <Icon name="repeat" size={17} />
+              <span class="grow">{t("Open the series")}</span>
+            </a>
+          ) : (
+            s.hasReport && (
+              <button type="button" class="menu-item" role="menuitem" aria-haspopup="dialog" disabled={busy} onClick={() => setView("repeat")}>
+                <Icon name="repeat" size={17} />
+                <span class="grow col-text">
+                  <span>{t("Repeat on a schedule…")}</span>
+                  <span class="hint">{t("this report becomes the first in the series")}</span>
+                </span>
+              </button>
+            )
           )}
           {s.hasReport && (
             <a class="menu-item" role="menuitem" href={api.reportUrl(s.id)} download onClick={onClose}>
@@ -188,6 +210,22 @@ export function SessionMenu({
             );
           })}
           <div class="menu-note">{t("Moves only the chat in the sidebar: the session's report and context do not change.")}</div>
+        </>
+      )}
+      {view === "repeat" && (
+        <>
+          <button type="button" class="menu-back" onClick={() => setView("main")}>
+            <Icon name="chevronRight" size={14} />
+            {t("Repeat on a schedule")}
+          </button>
+          <ScheduleForm value={schedule} onChange={setSchedule} last={new Date(s.startedAt)} note="report" devTools={devTools}>
+            <button type="button" class="btn ghost small" disabled={busy} onClick={() => setView("main")}>
+              {t("Cancel")}
+            </button>
+            <button type="button" class="btn small" disabled={busy} onClick={() => run(() => api.repeat(s.id, schedule).then((x) => navigate(href({ page: "series", id: x.id }))))}>
+              {t("Repeat")}
+            </button>
+          </ScheduleForm>
         </>
       )}
       {view === "delete" && (

@@ -1,4 +1,5 @@
-import type { AgentStatus, EvalChoice, EvalForecast, EvalInfo, EvalRun, ResearchDossier, ConnectionMode, Depth, LinksReport, LoggedEvent, Meta, PanelParticipant, ProjectPeek, ProviderModels, ReviewItem, SessionDetail, SessionSummary, SetupStatus, Space, SpacesInfo, Usage } from "./types";
+import type { AgentStatus, EvalChoice, EvalForecast, EvalInfo, EvalRun, ResearchDossier, ConnectionMode, Depth, LinksReport, LoggedEvent, Meta, PanelParticipant, ProjectPeek, ProviderModels, ReviewItem, SeriesDetail, SeriesSummary, SessionDetail, SessionSummary, SetupStatus, Space, SpacesInfo, Usage } from "./types";
+import type { Schedule } from "./schedule";
 
 async function get<T>(url: string): Promise<T> {
   const res = await fetch(url, { headers: { accept: "application/json" } });
@@ -50,8 +51,14 @@ export const api = {
   connect: (provider: string, body: { mode?: ConnectionMode; key?: string; removeKey?: boolean }) => send<AgentStatus>("PUT", `/api/connections/${enc(provider)}`, body),
   saveSetup: (body: { onboarded?: boolean; sessionsDir?: string; allowAgents?: boolean }) =>
     post<{ onboarded: boolean; sessionsDir: string; allowAgents: boolean }>("/api/setup", body),
-  start: (body: { question: string; panel: string; scenario?: string; rounds?: number; depth?: Depth; earlyStop?: boolean; research?: string[]; anonymous?: boolean; participants?: PanelParticipant[]; previous?: string[]; files?: string[]; urls?: string[]; upload?: string; demo?: boolean; models?: Record<string, string>; space?: string; spaces?: string[]; context?: { draft: string; items: { path: string; lines?: { from: number; to: number }; reason?: string }[]; agentNotes?: boolean } }) =>
+  start: (body: { question: string; panel: string; scenario?: string; rounds?: number; depth?: Depth; earlyStop?: boolean; research?: string[]; anonymous?: boolean; participants?: PanelParticipant[]; previous?: string[]; files?: string[]; urls?: string[]; upload?: string; demo?: boolean; models?: Record<string, string>; space?: string; spaces?: string[]; repeat?: Schedule; context?: { draft: string; items: { path: string; lines?: { from: number; to: number }; reason?: string }[]; agentNotes?: boolean } }) =>
     post<{ id: string }>("/api/sessions", body),
+  series: () => get<SeriesSummary[]>("/api/series"),
+  seriesDetail: (id: string) => get<SeriesDetail>(`/api/series/${enc(id)}`),
+  /** A finished session becomes the first run of a series. */
+  repeat: (session: string, schedule: Schedule) => post<SeriesSummary>("/api/series", { session, schedule }),
+  updateSeries: (id: string, body: { schedule?: Schedule; state?: SeriesSummary["state"] }) => send<SeriesDetail>("PUT", `/api/series/${enc(id)}`, body),
+  runSeries: (id: string) => post<{ id: string }>(`/api/series/${enc(id)}/run`, {}),
   spaces: () => get<SpacesInfo>("/api/spaces"),
   addSpace: (body: { path: string; name?: string }) => post<Space>("/api/spaces", body),
   updateSpace: (id: string, body: Partial<Pick<Space, "name" | "selection" | "budgetKb" | "assets" | "agentNotes">>) => send<Space>("PUT", `/api/spaces/${enc(id)}`, body),

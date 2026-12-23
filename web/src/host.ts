@@ -2,11 +2,13 @@
  * What the page may get from the desktop shell (desktop/preload.cjs). In a plain browser none
  * of it exists: files are uploaded, and paths or links are typed in.
  */
-/** Where the desktop app's own update stands: "ready" means downloaded and waiting for a restart. */
+/** Where the desktop app's own update stands: "installing" means downloaded and being checked by macOS, "ready" means the restart was put off. */
 export interface UpdateState {
-  state: "idle" | "checking" | "downloading" | "ready" | "error";
+  state: "idle" | "checking" | "available" | "downloading" | "installing" | "ready" | "error";
   version?: string;
   percent?: number;
+  /** The last attempt to download or install this version failed. */
+  failed?: boolean;
 }
 
 export interface ConsiliumHost {
@@ -30,12 +32,15 @@ export interface ConsiliumHost {
   onSessionsChanged?: (listener: () => void) => () => void;
   /** App update state (null outside the release build's window). */
   updateState?: () => Promise<UpdateState | null>;
-  /** Restarts into a downloaded update; the app asks first while a consilium runs. */
+  /** Downloads the offered update and restarts into it; the app asks before the restart while a consilium runs. */
   installUpdate?: () => Promise<void>;
   /** The update state changed; returns an unsubscribe function. */
   onUpdate?: (listener: (state: UpdateState) => void) => () => void;
   /** Tells the desktop shell the interface language, so its menus, dialogs and notifications follow it. */
   setLanguage?: (lang: "uk" | "en") => void;
+  /** Whether the app opens at login (macOS); null when this build cannot. "blocked": turned on here, but not allowed in System Settings. */
+  openAtLogin?: () => Promise<boolean | "blocked" | null>;
+  setOpenAtLogin?: (on: boolean) => Promise<boolean | "blocked" | null>;
   /** Set by the desktop shell: "darwin" on macOS. */
   platform?: string;
   /** The macOS version, for the bug report. */

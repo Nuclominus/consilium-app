@@ -16,7 +16,7 @@ import { AGENT_API_FILE, readAgentApi, type AgentApiInfo } from "./discovery.js"
  */
 
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "consilium", title: "Consilium", version: "0.6.5" };
+const SERVER_INFO = { name: "consilium", title: "Consilium", version: "0.7.0" };
 
 const INSTRUCTIONS = `Consilium runs a role-play discussion of one question between several AI agents (Claude, Gemini, GPT) on this computer (in the Consilium app if it is open, otherwise in a background server with no window): independent answers, cross-critique, then a moderator's report.
 Use it when the person asks for a consilium, a second opinion from several models, or a structured debate.

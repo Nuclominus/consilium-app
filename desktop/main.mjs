@@ -69,6 +69,9 @@ const UK = {
   "Context of projects {names} is ready": "Контекст проєктів {names} готовий",
   "Context of project {names} is ready": "Контекст проєкту {names} готовий",
   "Check the files, and the consilium will start.": "Перевірте файли, і консиліум почнеться.",
+  "A new report in the series": "Новий звіт у серії",
+  "Click to see what changed.": "Натисніть, щоб побачити, що змінилося.",
+  "A recurring consilium could not start": "Консиліум за розкладом не запустився",
   File: "Файл",
   "New question": "Нове питання",
   "Show the sessions folder in Finder": "Показати теку сесій у Finder",
@@ -80,14 +83,15 @@ const UK = {
   agent: "агент",
   "Check for Updates…": "Перевірити оновлення…",
   "Restart to Update to {version}": "Перезапустити й оновити до {version}",
+  "Update to {version}": "Оновити до {version}",
+  Update: "Оновити",
   "Version {version} is available": "Доступна версія {version}",
-  "It is downloading in the background. When it is ready, Consilium offers to restart.":
-    "Вона завантажується у фоні. Коли буде готова, Consilium запропонує перезапуститися.",
+  "Consilium downloads the update and restarts on the new version.": "Consilium завантажить оновлення й перезапуститься вже новим.",
   "Consilium is up to date": "У вас остання версія Consilium",
   "Version {version} is the latest.": "Версія {version} найновіша.",
   "Could not check for updates": "Не вдалося перевірити оновлення",
-  "Consilium {version} is ready": "Consilium {version} готовий",
-  "Restart the app to update.": "Перезапустіть додаток, щоб оновитися.",
+  "Consilium {version} is available": "Доступний Consilium {version}",
+  "Open Consilium to update.": "Відкрийте Consilium, щоб оновитися.",
   "Version {version} is downloading": "Версія {version} завантажується",
   "Checking for updates…": "Перевіряю оновлення…",
   Later: "Пізніше",
@@ -107,7 +111,7 @@ function tr(en, vars = {}) {
   const s = uiLang === "uk" ? (UK[en] ?? en) : en;
   return s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
 }
-/** @type {{ url: string, origin: string, close: () => void, running: () => Promise<number>, sessionsDir: () => string } | null} */
+/** @type {{ url: string, origin: string, close: () => void, running: () => Promise<number>, scheduled: () => Promise<boolean>, sessionsDir: () => string } | null} */
 let server = null;
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -234,11 +238,12 @@ async function startServer() {
   const token = randomBytes(24).toString("base64url");
   // Outside agents (`consilium mcp`) get their own token: it opens only /api/agent/*.
   const agentToken = randomBytes(24).toString("base64url");
-  const { server: http, sessions, evals } = createConsiliumServer({
+  const { server: http, sessions, evals, series } = createConsiliumServer({
     agentToken,
     onAgentStart: notifyAgentStart,
     onAgentChange: () => win?.webContents.send("consilium:sessions-changed"),
     sessionsDir: await initialSessionsDir(),
+    seriesFile: path.join(CONFIG_DIR, "schedules.json"),
     createAgent,
     webDir: defaultWebDir(),
     token,
@@ -259,7 +264,14 @@ async function startServer() {
   sessions.onFinished(notifyFinished);
   evals.onStopped(notifyEvalStopped);
   sessions.onContextReady(notifyContextReady);
-  return { url: `${origin}/?token=${token}`, origin, close: () => http.close(), running, sessionsDir: () => sessions.sessionsDir };
+  series.onStarted(() => win?.webContents.send("consilium:sessions-changed"));
+  series.onFailed(notifySeriesFailed);
+  series.start();
+  const close = () => {
+    http.close();
+    void series.stop();
+  };
+  return { url: `${origin}/?token=${token}`, origin, close, running, scheduled: () => series.hasActive(), sessionsDir: () => sessions.sessionsDir };
 }
 
 function createWindow(pathname = "/") {
@@ -285,11 +297,18 @@ function createWindow(pathname = "/") {
   win.on("closed", () => (win = null));
   // Closing the window quits the app (no lingering Dock icon). While a consilium runs, ask:
   // quit (agents stop), keep working in the background (a notification brings the report), or stay.
+  // With "Open at login" on and a consilium on a schedule, the app stays for the next run without asking.
   win.on("close", (e) => {
     if (quitting || keepInBackground || !server) return;
     e.preventDefault();
     const w = win;
-    void server.running().then((n) => {
+    void Promise.all([server.running(), openAtLogin() === true && server.scheduled()]).then(([n, stay]) => {
+      if (stay) {
+        keepInBackground = true;
+        w?.close();
+        keepInBackground = false;
+        return;
+      }
       if (n === 0) {
         quitting = true;
         server?.close();
@@ -414,17 +433,34 @@ const shownNotifications = new Set();
 function notifyFinished(summary) {
   if (!Notification.isSupported()) return;
   const ok = summary.status === "done";
+  const series = summary.series && ok;
   const question = summary.question.length > 140 ? `${summary.question.slice(0, 139)}…` : summary.question;
   const n = new Notification({
-    title: ok ? tr("Consilium finished") : tr("Consilium stopped without a summary"),
+    title: series ? tr("A new report in the series") : ok ? tr("Consilium finished") : tr("Consilium stopped without a summary"),
     subtitle: summary.panelName,
-    body: ok ? `${question}\n${tr("Click to open the report.")}` : question,
+    body: ok ? `${question}\n${series ? tr("Click to see what changed.") : tr("Click to open the report.")}` : question,
   });
   shownNotifications.add(n);
   const forget = () => shownNotifications.delete(n);
   n.on("click", () => {
     forget();
-    goTo(`/s/${encodeURIComponent(summary.id)}/report`);
+    goTo(series ? `/series/${encodeURIComponent(summary.series.id)}` : `/s/${encodeURIComponent(summary.id)}/report`);
+  });
+  n.on("close", forget);
+  n.show();
+}
+
+/** A planned run was given up after several tries. */
+function notifySeriesFailed(series, error) {
+  win?.webContents.send("consilium:sessions-changed");
+  if (!Notification.isSupported()) return;
+  const question = series.question.length > 140 ? `${series.question.slice(0, 139)}…` : series.question;
+  const n = new Notification({ title: tr("A recurring consilium could not start"), subtitle: question, body: error.slice(0, 200) });
+  shownNotifications.add(n);
+  const forget = () => shownNotifications.delete(n);
+  n.on("click", () => {
+    forget();
+    goTo(`/series/${encodeURIComponent(series.id)}`);
   });
   n.on("close", forget);
   n.show();
@@ -494,10 +530,17 @@ function notifyContextReady(summary, spaceNames) {
  * Updates come only to the packaged release build: the dev build would be replaced by a release,
  * and an unpacked `electron .` has nothing to replace.
  */
+let menuUpdate = "";
 const updates = createUpdater({
   enabled: app.isPackaged && !IS_DEV_BUILD && process.platform === "darwin",
   tr,
   window: () => win,
+  show: () => {
+    if (!win) return goTo("/");
+    if (win.isMinimized()) win.restore();
+    win.show();
+    app.focus({ steal: true });
+  },
   running: () => server?.running() ?? Promise.resolve(0),
   beforeInstall: () => {
     quitting = true;
@@ -505,8 +548,10 @@ const updates = createUpdater({
   },
   onChange: (state) => {
     win?.webContents.send("consilium:update", state);
-    // The menu item turns into "Restart to Update" once the download is in.
-    if (state.state === "ready" || state.state === "idle") buildMenu();
+    // The menu names the version on offer; download progress does not rebuild it.
+    const key = `${state.state} ${state.version ?? ""}`;
+    if (key !== menuUpdate) buildMenu();
+    menuUpdate = key;
   },
 });
 
@@ -518,7 +563,9 @@ function buildMenu() {
     ? [
         update.state === "ready" && update.version
           ? { label: tr("Restart to Update to {version}", { version: update.version }), click: () => void updates.install() }
-          : { label: tr("Check for Updates…"), click: () => void updates.check(true) },
+          : update.state === "available" && update.version
+            ? { label: tr("Update to {version}", { version: update.version }), click: () => void updates.install() }
+            : { label: tr("Check for Updates…"), click: () => void updates.check(true) },
         { type: "separator" },
       ]
     : [];
@@ -575,7 +622,20 @@ ipcMain.on("consilium:lang", (event, lang) => {
   buildMenu();
 });
 
-// The sidebar's update card: the current state when the page loads, and its "Restart" button.
+/** true, false, "blocked" when System Settings does not allow it, or null: an unpacked `electron .` would register Electron itself. */
+function openAtLogin() {
+  if (process.platform !== "darwin" || !app.isPackaged) return null;
+  const s = app.getLoginItemSettings();
+  return s.status === "requires-approval" ? "blocked" : s.openAtLogin;
+}
+ipcMain.handle("consilium:open-at-login", (event) => (server && event.senderFrame?.url.startsWith(server.origin) ? openAtLogin() : null));
+ipcMain.handle("consilium:set-open-at-login", (event, on) => {
+  if (!server || !event.senderFrame?.url.startsWith(server.origin) || openAtLogin() === null) return null;
+  app.setLoginItemSettings({ openAtLogin: on === true });
+  return openAtLogin();
+});
+
+// The sidebar's update card: the current state when the page loads, and its "Update" button.
 ipcMain.handle("consilium:update-state", (event) => (server && event.senderFrame?.url.startsWith(server.origin) ? updates.state() : null));
 ipcMain.handle("consilium:update-install", async (event) => {
   if (!server || !event.senderFrame?.url.startsWith(server.origin)) return;
@@ -690,7 +750,7 @@ app.on("second-instance", (_e, argv) => {
   if (win) {
     if (win.isMinimized()) win.restore();
     win.focus();
-  }
+  } else if (server) goTo("/");
 });
 
 app.whenReady().then(async () => {
@@ -705,7 +765,9 @@ app.whenReady().then(async () => {
   buildMenu();
   const firstLink = pendingLink ?? linkPath(process.argv.find((a) => a.startsWith("consilium://")) ?? "");
   pendingLink = null;
-  createWindow(firstLink ?? "/");
+  // Opened by macOS at login for the schedules: no window until the person asks for one.
+  const quiet = !firstLink && openAtLogin() === true && app.getLoginItemSettings().wasOpenedAtLogin && (await server.scheduled());
+  if (!quiet) createWindow(firstLink ?? "/");
   updates.start();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

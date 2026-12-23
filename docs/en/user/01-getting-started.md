@@ -8,13 +8,15 @@ Download the `.dmg` from the [releases page](https://github.com/Nuclominus/consi
 
 ## Updates
 
-Consilium checks for new versions by itself: shortly after it starts, then every few hours. It downloads a new version in the background, and when it is ready a "Version X is ready" card appears at the bottom of the sidebar, above Settings. Press **Restart to update** and the app restarts on the new version. If you don't, the update installs on its own the next time you quit Consilium.
+Consilium checks for new versions by itself: shortly after it starts, then every few hours. As soon as there is a new version, a "Version X is available" card appears at the bottom of the sidebar, above Settings. Press **Update**: the download starts, and the button shows its percentage. When the download is complete, the app installs the update and restarts on the new version by itself. Until you press "Update", nothing is downloaded or installed.
 
-![The ready-update card in the sidebar](img/update.webp)
+The restart comes right after the download, so send or copy a half-written question first: it is not kept. If the download fails, the card says so, and **Try again** starts it over.
 
-To check by hand, use **Consilium → Check for Updates…** in the menu. When the sidebar is collapsed, a green arrow button above the settings shows that an update is ready.
+![The update card in the sidebar, before and during the download](img/update.webp)
 
-If a consilium is running, Consilium asks first: restarting stops the agents, and there will be no report. You can pick "Later" and update once it finishes.
+To check by hand, use **Consilium → Check for Updates…** in the menu. When the sidebar is collapsed, a green arrow button above the settings shows that a new version is available; during the download a progress bar appears under the arrow.
+
+If a consilium is running when it is time to restart, Consilium asks first: restarting stops the agents, and there will be no report. You can pick "Later": the card keeps a **Restart to update** button, and if you don't press it, the update installs when you quit Consilium.
 
 > **Under the hood.** The app reads the latest release on the [releases page](https://github.com/Nuclominus/consilium-app/releases) and installs an update only if it is signed with the same Apple certificate as the installed version. Automatic updates work from the version that introduced them: from an older version, update once by hand with the `.dmg`. The "Consilium Dev" build never updates itself.
 

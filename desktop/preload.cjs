@@ -32,7 +32,7 @@ contextBridge.exposeInMainWorld("consiliumHost", {
     ipcRenderer.on("consilium:sessions-changed", handler);
     return () => ipcRenderer.removeListener("consilium:sessions-changed", handler);
   },
-  /** App updates: the current state, a listener for changes, and a restart into a downloaded version. */
+  /** App updates: the current state, a listener for changes, and "Update" (download, then restart). */
   updateState: () => ipcRenderer.invoke("consilium:update-state"),
   installUpdate: () => ipcRenderer.invoke("consilium:update-install"),
   onUpdate: (listener) => {
@@ -40,6 +40,9 @@ contextBridge.exposeInMainWorld("consiliumHost", {
     ipcRenderer.on("consilium:update", handler);
     return () => ipcRenderer.removeListener("consilium:update", handler);
   },
+  /** "Open at login": true, false, "blocked" (not allowed in System Settings) or null when this build cannot. */
+  openAtLogin: () => ipcRenderer.invoke("consilium:open-at-login"),
+  setOpenAtLogin: (on) => ipcRenderer.invoke("consilium:set-open-at-login", on === true),
   /** Path of a dropped file or folder, so it is read in place instead of uploaded. */
   pathForFile: (file) => {
     try {

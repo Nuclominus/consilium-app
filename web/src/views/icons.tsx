@@ -2,6 +2,8 @@
 const PATHS = {
   check: "m5 12.5 4.5 4.5L19 7.5",
   plus: "M12 5v14M5 12h14",
+  minus: "M5 12h14",
+  equals: "M5 9h14M5 15h14",
   search: "M11 5a6 6 0 1 0 0 12a6 6 0 1 0 0-12zM20 20l-4.5-4.5",
   folder: "M3 7h6l2 2h10v10H3z",
   file: "M14 3H6v18h12V7zM14 3v4h4",
@@ -32,6 +34,8 @@ const PATHS = {
   move: "M3 7h6l2 2h10v10H3zM11 14h6M14 11l3 3-3 3",
   /** Deep Research: a magnifier over lines of text. */
   research: "M10 4a6 6 0 1 0 0 12a6 6 0 1 0 0-12zM20 20l-5.2-5.2M7.5 8.5h5M7.5 11.5h3.5",
+  repeat: "M4 11V9a3 3 0 0 1 3-3h12M16 3l3 3-3 3M20 13v2a3 3 0 0 1-3 3H5M8 21l-3-3 3-3",
+  pause: "M9 6v12M15 6v12",
   branch: "M6 4v16M6 14c0-5 12-2 12-8M15 8l3-3 3 3",
   followUp: "M4 6h11a5 5 0 0 1 0 10H8M11 12l-4 4 4 4",
   /** Write again: a circular arrow. */

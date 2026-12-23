@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Material } from "../materials/materials.js";
-import { isAgentPath, kb, type ProjectIndex } from "./indexer.js";
+import { isAgentPath, isSecretPath, kb, type ProjectIndex } from "./indexer.js";
 import type { PackItem, Selection } from "./selection.js";
 
 export const DEFAULT_BUDGET_KB = 160;
@@ -63,12 +63,27 @@ export interface PackOptions {
   dir?: string;
 }
 
+/** The disk may spell a name in another case or Unicode form than git does. */
+const sameName = (rel: string) => rel.split(path.sep).join("/").normalize("NFC").toLowerCase();
+
+/** The file an item really names, or null when a link leads out of the project or to a file the index leaves out. */
+async function sourceFile(index: ProjectIndex, file: string): Promise<string | null> {
+  try {
+    const root = await realpath(index.root);
+    const abs = await realpath(path.resolve(root, file));
+    const rel = path.relative(root, abs);
+    if (!rel || rel.startsWith("..") || path.isAbsolute(rel) || isSecretPath(rel) || (isAgentPath(rel) && !isAgentPath(file))) return null;
+    if (sameName(rel) !== sameName(file) && ![...index.files.map((f) => f.path), ...index.agentNotes].some((f) => sameName(f) === sameName(rel))) return null;
+    return abs;
+  } catch {
+    return null;
+  }
+}
+
 /** Reads an item's text: whole file or a line range, with a short provenance header. */
 async function itemText(index: ProjectIndex, item: PackItem): Promise<string | null> {
-  const abs = path.resolve(index.root, item.path);
-  const rel = path.relative(index.root, abs);
-  if (rel.startsWith("..") || path.isAbsolute(rel)) return null;
-  const raw = await readFile(abs, "utf8").catch(() => null);
+  const abs = await sourceFile(index, item.path);
+  const raw = abs && (await readFile(abs, "utf8").catch(() => null));
   if (raw === null || raw.includes("\u0000")) return null;
   const snap = index.git ? `${index.git.commit}${index.git.dirty ? " + uncommitted changes" : ""}` : "no git";
   if (!item.lines) return `<!-- source: ${item.path} · snapshot ${snap} -->\n${raw}`;
@@ -117,10 +132,9 @@ export async function buildPack(workdir: string, index: ProjectIndex, selection:
         skipped.push({ path: item.path, reason: "images and PDFs are off for this space" });
         continue;
       }
-      const src = path.resolve(index.root, item.path);
-      const rel = path.relative(index.root, src);
-      const st = rel.startsWith("..") || path.isAbsolute(rel) ? null : await stat(src).catch(() => null);
-      if (!st?.isFile()) continue;
+      const src = await sourceFile(index, item.path);
+      const st = src && (await stat(src).catch(() => null));
+      if (!src || !st || !st.isFile()) continue;
       if (assetCount >= ASSET_LIMITS.files || st.size > ASSET_LIMITS.fileMb * 1024 * 1024 || assetBytes + st.size > ASSET_LIMITS.totalMb * 1024 * 1024) {
         skipped.push({ path: item.path, reason: `over the asset limit (${ASSET_LIMITS.files} files, ${ASSET_LIMITS.fileMb} MB each, ${ASSET_LIMITS.totalMb} MB in all)` });
         continue;

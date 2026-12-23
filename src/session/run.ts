@@ -1,7 +1,7 @@
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { AgentFactory } from "../agents/factory.js";
-import { checkScenario, ConfigError, loadPanel, loadRole, USER_DIR, type ConfigDirs } from "../config/load.js";
+import { checkScenario, ConfigError, loadPanel, loadRole, loadScenario, USER_DIR, type ConfigDirs } from "../config/load.js";
 import { PanelSchema, type Depth, type Panel, type ParticipantSpec, type Role, type Scenario } from "../config/schema.js";
 import { prepareMaterials, type Material } from "../materials/materials.js";
 import { ownTurns, runConsilium, type BranchOrigin, type ConsiliumResult, type ProgressEvent, type StopControl } from "../orchestrator/orchestrator.js";
@@ -10,6 +10,7 @@ import { buildPack, type ProjectPack } from "../project/pack.js";
 import type { Selection } from "../project/selection.js";
 import { appendLedger } from "../usage/ledger.js";
 import { renderReport } from "./report.js";
+import type { SeriesRun } from "./series.js";
 import { createSessionDir, saveSession, writeDossierFiles } from "./store.js";
 
 export const LEDGER = path.join(USER_DIR, "ledger.jsonl");
@@ -47,6 +48,12 @@ export interface SessionRequest {
   requestedBy?: string;
   /** The evaluation run it belongs to; the sidebar leaves such sessions out. */
   evalRun?: string;
+  /** The panel as an earlier session used it, instead of loading `panel` by name. */
+  resolvedPanel?: Panel;
+  /** Project context packs built again from an earlier session's choice of files. */
+  packs?: PackRequest[];
+  /** The recurring consilium it is a run of. */
+  series?: SeriesRun;
 }
 
 /** One reviewed pack per space, built when the person approves the context. */
@@ -73,6 +80,7 @@ export interface PreparedSession {
   requestedBy?: string;
   evalRun?: string;
   demo?: boolean;
+  series?: SeriesRun;
   parent?: BranchOrigin;
 }
 
@@ -80,7 +88,7 @@ export interface PreparedSession {
 export async function prepareSession(req: SessionRequest, outDir: string, dirs?: ConfigDirs): Promise<PreparedSession> {
   const { question } = req;
   if (!question.trim()) throw new Error("question is empty");
-  const { panel, roles, scenario } = await loadPanel(req.panel, dirs, req.scenario);
+  const { panel, roles, scenario } = req.resolvedPanel ? await usePanel(req.resolvedPanel, dirs, req.scenario) : await loadPanel(req.panel, dirs, req.scenario);
   if (req.participants) {
     const checked = PanelSchema.safeParse({ ...panel, participants: req.participants });
     if (!checked.success) throw new ConfigError(checked.error.issues.map((i) => i.message).join("; "));
@@ -114,6 +122,24 @@ export async function prepareSession(req: SessionRequest, outDir: string, dirs?:
     seat.model = model;
   }
   const dir = await createSessionDir(outDir, question);
+  try {
+    return await fillSession(req, dir, { panel, roles, scenario });
+  } catch (e) {
+    await rm(dir, { recursive: true, force: true });
+    throw e;
+  }
+}
+
+async function usePanel(resolved: Panel, dirs?: ConfigDirs, scenarioId = resolved.scenario): Promise<{ panel: Panel; roles: Map<string, Role>; scenario: Scenario }> {
+  const panel = { ...structuredClone(resolved), scenario: scenarioId };
+  const roles = new Map<string, Role>();
+  for (const p of panel.participants) if (!roles.has(p.role)) roles.set(p.role, await loadRole(p.role, dirs));
+  return { panel, roles, scenario: await loadScenario(scenarioId, dirs) };
+}
+
+/** Copies everything the participants read into the session's folder. */
+async function fillSession(req: SessionRequest, dir: string, { panel, roles, scenario }: { panel: Panel; roles: Map<string, Role>; scenario: Scenario }): Promise<PreparedSession> {
+  const { question } = req;
   const materials = await prepareMaterials(dir, { files: req.files ?? [], urls: req.urls ?? [], uploaded: req.uploaded });
   if (req.previous?.length) {
     const prevDir = path.join(dir, "materials", "previous-sessions");
@@ -130,7 +156,9 @@ export async function prepareSession(req: SessionRequest, outDir: string, dirs?:
     packs.push(built.pack);
     materials.push(...built.materials);
   }
-  return { id: path.basename(dir), dir, question, panel, roles, scenario, materials, packs, ...(req.space ? { space: req.space } : {}), ...(req.requestedBy ? { requestedBy: req.requestedBy } : {}), ...(req.evalRun ? { evalRun: req.evalRun } : {}) };
+  const prepared: PreparedSession = { id: path.basename(dir), dir, question, panel, roles, scenario, materials, packs, ...(req.space ? { space: req.space } : {}), ...(req.requestedBy ? { requestedBy: req.requestedBy } : {}), ...(req.evalRun ? { evalRun: req.evalRun } : {}), ...(req.series ? { series: req.series } : {}) };
+  if (req.packs) await attachPacks(prepared, req.packs);
+  return prepared;
 }
 
 /** Builds the reviewed packs into materials/project/<key>/ (one per space) and adds them to the materials. */
@@ -192,6 +220,7 @@ export async function runSession(s: PreparedSession, hooks: RunHooks): Promise<{
     stop: hooks.stop,
     ...(hooks.resume ? { resume: hooks.resume } : {}),
     ...(s.parent ? { parent: s.parent } : {}),
+    ...(s.series?.previous ? { previousRun: s.series.previous } : {}),
     // Checkpoints are written one after another, so a slow write never lands after a newer one.
     onCheckpoint: (partial) => {
       const c: Checkpoint = { version: 1, prepared: { ...s, roles: [...s.roles] }, result: partial };
@@ -199,7 +228,7 @@ export async function runSession(s: PreparedSession, hooks: RunHooks): Promise<{
     },
   });
   await writes;
-  const record = { question: s.question, panel: s.panel, materials: s.materials, result, scenario: s.scenario?.id, ...(s.packs.length ? { packs: s.packs } : {}), ...(s.space ? { space: s.space } : {}), ...(s.requestedBy ? { requestedBy: s.requestedBy } : {}), ...(s.evalRun ? { evalRun: s.evalRun } : {}), ...(s.demo ? { demo: true } : {}), ...(s.parent ? { parent: s.parent } : {}) };
+  const record = { question: s.question, panel: s.panel, materials: s.materials, result, scenario: s.scenario?.id, ...(s.packs.length ? { packs: s.packs } : {}), ...(s.space ? { space: s.space } : {}), ...(s.requestedBy ? { requestedBy: s.requestedBy } : {}), ...(s.evalRun ? { evalRun: s.evalRun } : {}), ...(s.demo ? { demo: true } : {}), ...(s.series ? { series: s.series } : {}), ...(s.parent ? { parent: s.parent } : {}) };
   // Dossier files first, so the report can point to them.
   await writeDossierFiles(s.dir, record);
   const report = renderReport({ question: s.question, panel: s.panel, materials: s.materials, result, scenario: s.scenario, packs: s.packs, parent: s.parent });

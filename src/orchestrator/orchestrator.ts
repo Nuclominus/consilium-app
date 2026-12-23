@@ -16,6 +16,7 @@ import {
   resumePreamble,
   researchPrompt,
   synthesisPrompt,
+  type PreviousRun,
   type BranchView,
   type DiscussionView,
   type DossierView,
@@ -148,6 +149,8 @@ export interface RunOptions {
   resume?: ConsiliumResult;
   /** This run is a "what if" branch: `resume` holds the parent's rounds, and the condition opens the next one. */
   parent?: BranchOrigin;
+  /** The report of the same question a run earlier: the new one opens with what changed. */
+  previousRun?: PreviousRun;
 }
 
 /** Where a "what if" branch left its parent session. */
@@ -268,6 +271,7 @@ export interface DiscussionArgs {
   moderatorNotes?: string[];
   dossiers: DossierRecord[];
   parent?: BranchOrigin;
+  previousRun?: PreviousRun;
 }
 
 /** The moderator's report prompt from the finished discussion; a live run and a regenerated report share it. */
@@ -295,6 +299,7 @@ export function discussionView(args: DiscussionArgs): DiscussionView {
     moderatorNotes: args.moderatorNotes ?? [],
     scenario: args.scenario,
     ...(args.parent ? { branch: args.parent } : {}),
+    ...(args.previousRun && !args.parent ? { previousRun: args.previousRun } : {}),
     dossiers: args.dossiers
       .map((d): DossierView | null => {
         const s = seatOf(d.seat);
@@ -324,6 +329,7 @@ export async function regenerateReport(opts: {
   scenario?: Scenario;
   result: ConsiliumResult;
   parent?: BranchOrigin;
+  previousRun?: PreviousRun;
   createAgent: AgentFactory;
   workdir: string;
 }): Promise<RegeneratedReport> {
@@ -339,6 +345,7 @@ export async function regenerateReport(opts: {
     moderatorNotes: result.moderatorNotes ?? [],
     dossiers: result.dossiers ?? [],
     parent: opts.parent,
+    previousRun: opts.previousRun,
   });
   // Older transcripts may predate a timeout field: fall back to ten minutes.
   const timeoutMs = Math.max(panel.turn_timeout || 600, result.dossiers?.length ? panel.research_timeout || 0 : 0) * 1000;
@@ -812,7 +819,7 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
     }
 
     // Synthesis by the moderator, with the fallback if needed.
-    const synthesis = reportPrompt({ question: opts.question, language: panel.language, scenario, seats, rounds, dropped, userNotes, moderatorNotes, dossiers, parent: opts.parent });
+    const synthesis = reportPrompt({ question: opts.question, language: panel.language, scenario, seats, rounds, dropped, userNotes, moderatorNotes, dossiers, parent: opts.parent, previousRun: opts.previousRun });
     const trySynthesis = async (agent: ConsiliumAgent, name: string): Promise<boolean> => {
       emit({ type: "synthesis_start", moderator: name });
       // After Deep Research the report is long: give it the research turn's time, not a normal turn's.
