@@ -18,9 +18,19 @@ The box at the bottom of the chat takes notes. A note goes to all participants b
 
 The ■ button stops the consilium, and the moderator sums up the answers that are already in. Pressing it again while the moderator writes the summary cancels the summary too. The answers that have arrived stay. The button also works while a participant is on a pause because of a rate limit, and a request through an API key is cut off at once.
 
-## If a participant drops out
+## If a model is unavailable
 
-When an agent runs out of limits or hits an error, Consilium retries the request a few times. If that doesn't help, the participant drops out, the consilium goes on without them, and the report notes it with the reason. If the agent could not start at all, its error text is there too.
+When an agent runs out of limits or hits an error, Consilium retries the request a few times. If the model refused for good (for example, it needs paid credits), there are no retries.
+
+Then a card with a short reason appears in the chat. Choose another model in it, from another provider if you like, and the same consilium goes on from that point. The new agent gets the question, the materials and the participant's latest position. Meanwhile the other participants finish their round. The moderator can be replaced the same way. If you are in another chat or app, Consilium sends a notification.
+
+<img src="img/model-choice.webp" width="640" alt="The card for choosing another model: the reason, the list of models and two buttons">
+
+The card waits for 10 minutes. If you don't answer, or choose not to replace the model, the participant drops out, the consilium goes on without them, and the report notes it with the reason. In place of the moderator, the fallback one writes the report, if the panel has one.
+
+Consilium does not wait for a choice when nobody may be at the screen: in scheduled runs, planned launches, evaluations and consiliums that another agent started. If the retries don't help there, the participant drops out, and the fallback replaces the moderator.
+
+> **Under the hood.** The chat shows only the short reason. The full error text and every change of model are kept in the `transcript.json` file in the session folder.
 
 ## If the consilium was interrupted
 

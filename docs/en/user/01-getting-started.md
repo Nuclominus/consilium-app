@@ -65,4 +65,4 @@ If the file with the saved connections is damaged or cannot be opened, Consilium
 
 ## Language and theme
 
-The language and theme buttons sit in the sidebar header. The interface is Ukrainian or English. The theme is light, dark or follows the system. Agents answer in the language of the question by default.
+You can change the language and theme in the "Settings" menu at the bottom of the sidebar. The interface is Ukrainian or English. The theme is light, dark or follows the system. Consilium remembers your choice after a restart. Agents answer in the language of the question by default.

@@ -9,7 +9,7 @@ import { navigate } from "../router";
 import type { EvalCell, EvalChoice, EvalForecast, EvalInfo, EvalQuestion, EvalRun, EvalScore, Meta, ProviderId } from "../types";
 import { Dropdown } from "./Dropdown";
 import { Icon } from "./icons";
-import { compact } from "./ReportView";
+import { compact } from "./TokenUsage";
 import { LIMIT_COLORS } from "./SidebarSettings";
 import { Skel } from "./Skeleton";
 

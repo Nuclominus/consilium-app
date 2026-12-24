@@ -1,4 +1,4 @@
-import type { ContextDraft, LoggedEvent, Position, ProviderId, Seat } from "./types";
+import type { ContextDraft, LoggedEvent, ModelRef, Position, ProviderId, Seat } from "./types";
 import { locale, t } from "./i18n";
 import { pt } from "./i18n/presets";
 
@@ -34,6 +34,8 @@ export interface Answer {
   position: Position | null;
   confidence?: number;
   durationMs: number;
+  /** The model that answered, when another one took the seat over later. */
+  by?: ModelRef;
 }
 
 /** A Deep Research dossier, or a research turn that brought none. */
@@ -67,6 +69,8 @@ export type TimelineItem =
   | { kind: "check"; seq: number; round: number; cont: boolean; reason: string }
   | { kind: "dropped"; seq: number; seat: string; reason: string }
   | { kind: "retry"; seq: number; seat: string; attempt: number; reason: string }
+  | { kind: "replaced"; seq: number; seat: string; from: ModelRef; to: ModelRef }
+  | { kind: "kept"; seq: number; seat: string }
   | { kind: "synthesis"; seq: number; moderator: string }
   | { kind: "stopped"; seq: number; summarize: boolean }
   | { kind: "resumed"; seq: number; afterRound: number }
@@ -106,7 +110,18 @@ export interface ContextPhase {
   approved?: { space: string; name: string; entries: number; bytes: number; assetBytes: number; budgetKb: number }[];
 }
 
+/** A seat whose model cannot go on, waiting for the person to choose another. */
+export interface ModelQuestion {
+  seq: number;
+  seat: string;
+  from: ModelRef;
+  reason: string;
+  until: string;
+}
+
 export interface SessionView {
+  /** By seat id, or "moderator". */
+  modelQuestions: Map<string, ModelQuestion>;
   context?: ContextPhase;
   seats: Seat[];
   moderator?: { provider: ProviderId; model?: string; usedModel?: string };
@@ -148,6 +163,7 @@ export function chatTitle(s: { question: string; title?: string; parent?: { note
 
 export function buildView(events: LoggedEvent[]): SessionView {
   const v: SessionView = {
+    modelQuestions: new Map(),
     seats: [],
     timeline: [],
     thinking: new Map(),
@@ -220,6 +236,10 @@ export function buildView(events: LoggedEvent[]): SessionView {
       case "model":
         if (e.seat === "moderator") v.moderator = v.moderator && { ...v.moderator, usedModel: e.model };
         else v.seats = v.seats.map((s) => (s.id === e.seat ? { ...s, usedModel: e.model } : s));
+        {
+          const last = v.timeline.findLast((i) => i.kind === "replaced" && i.seat === e.seat);
+          if (last?.kind === "replaced" && !last.to.model) last.to = { ...last.to, model: e.model };
+        }
         break;
       case "resumed":
         v.timeline.push({ kind: "resumed", seq, afterRound: e.afterRound });
@@ -274,14 +294,32 @@ export function buildView(events: LoggedEvent[]): SessionView {
       case "retry":
         v.timeline.push({ kind: "retry", seq, seat: e.seat, attempt: e.attempt, reason: e.reason });
         break;
+      case "model_needed":
+        v.thinking.delete(e.seat);
+        v.modelQuestions.set(e.seat, { seq, seat: e.seat, from: e.from, reason: e.reason, until: e.until });
+        break;
+      case "model_replaced": {
+        v.modelQuestions.delete(e.seat);
+        for (const a of v.answersBySeat.get(e.seat) ?? []) a.by ??= e.from;
+        const now = { provider: e.to.provider, model: e.to.model, usedModel: undefined };
+        if (e.seat === "moderator") v.moderator = { ...v.moderator, ...now };
+        else v.seats = v.seats.map((s) => (s.id === e.seat ? { ...s, ...now } : s));
+        v.timeline.push({ kind: "replaced", seq, seat: e.seat, from: e.from, to: e.to });
+        break;
+      }
+      case "model_skipped":
+        v.modelQuestions.delete(e.seat);
+        v.timeline.push({ kind: "kept", seq, seat: e.seat });
+        break;
       case "stopped":
         v.stopped = e.summarize ? "summarize" : "cancel";
         v.thinking.clear();
         v.timeline.push({ kind: "stopped", seq, summarize: e.summarize });
         break;
       case "synthesis_start":
+        // A second attempt with another model is still the same summary.
+        if (!v.synthesizing) v.timeline.push({ kind: "synthesis", seq, moderator: e.moderator });
         v.synthesizing = true;
-        v.timeline.push({ kind: "synthesis", seq, moderator: e.moderator });
         break;
       case "report":
         v.report = e.text;
@@ -303,11 +341,13 @@ export function buildView(events: LoggedEvent[]): SessionView {
       case "done":
       case "saved":
         v.finished = true;
+        v.modelQuestions.clear();
         v.synthesizing = false;
         v.thinking.clear();
         break;
       case "failed":
         v.finished = true;
+        v.modelQuestions.clear();
         v.failed = e.error;
         v.thinking.clear();
         break;
@@ -327,6 +367,10 @@ export function formatDuration(ms: number): string {
   const s = Math.round(ms / 1000);
   if (s < 60) return t("{s} s", { s });
   return t("{m} min {s} s", { m: Math.floor(s / 60), s: s % 60 });
+}
+
+export function formatClock(iso: string): string {
+  return new Date(iso).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
 }
 
 export function formatDate(iso: string): string {

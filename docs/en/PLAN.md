@@ -2,7 +2,9 @@
 
 [Українська](../uk/PLAN.md) · **English**
 
-> Status: agreed 2026-12-07 (the ACP transport awaits final confirmation). The providers' rules were checked the same day. They change fast, so check them before every stage (the "Risks" section).
+> **Archived.** This is the original plan and is no longer updated. The current state is described in the [user guide](user/README.md) and the [reference guide](GUIDE.md).
+>
+> Status when written: agreed 2026-12-07 (the ACP transport awaits final confirmation). The providers' rules were checked the same day. They change fast, so check them before every stage (the "Risks" section).
 
 ## 1. Goal
 

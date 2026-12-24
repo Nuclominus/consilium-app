@@ -1,13 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { api } from "./api";
+import { newDraft, startWithPanel } from "./draft";
 import { host } from "./host";
 import { navigate, onLinkClick, useRoute } from "./router";
+import { readSetting, saveSetting } from "./viewSettings";
 import { useCurrentSpace } from "./spaces";
 import { withTransition } from "./motion";
+import { dueFirst } from "./decisions";
 import { chatTitle } from "./model";
-import { isLive, type Meta, type SeriesSummary, type SessionSummary, type Space, type SpacesInfo, type Usage } from "./types";
+import { isLive, type Decision, type Meta, type SeriesSummary, type SessionSummary, type Space, type SpacesInfo, type Usage } from "./types";
 import { Sidebar } from "./views/Sidebar";
+import { DecisionsPage } from "./views/DecisionsPage";
+import { useContextItems } from "./views/ContextPicker";
 import { HomePage } from "./views/HomePage";
+import { PanelsPage } from "./views/PanelsPage";
+import { SearchPage } from "./views/SearchPage";
 import { SeriesPage } from "./views/SeriesPage";
 import { SessionPage } from "./views/SessionPage";
 import { DossierPage } from "./views/DossierPage";
@@ -29,6 +36,16 @@ export function App() {
   const [metaError, setMetaError] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [series, setSeries] = useState<SeriesSummary[]>([]);
+  const [decisions, setDecisions] = useState<Decision[] | null>(null);
+  const [decisionsError, setDecisionsError] = useState<string | null>(null);
+  const loadDecisions = useCallback(
+    () =>
+      api.decisions().then(
+        (l) => (setDecisions(l), setDecisionsError(null)),
+        (e: Error) => setDecisionsError(e.message),
+      ),
+    [],
+  );
   /** Until the first answers arrive the sidebar and the home screen show placeholders, not empty states. */
   const [sessionsReady, setSessionsReady] = useState(false);
   const [spacesReady, setSpacesReady] = useState(false);
@@ -40,23 +57,16 @@ export function App() {
   const [settings, setSettings] = useState<Space | "new" | null>(null);
   /** "New question with this report" from a session's menu: the home screen starts with it attached. */
   const [followUp, setFollowUp] = useState<SessionSummary | null>(null);
+  /** The home screen's unsent question and its files: they outlive a visit to another page. */
+  const [draft] = useState(newDraft);
+  const context = useContextItems();
   const spaces = spacesInfo.spaces;
   const space = spaces.find((s) => s.id === spaceId) ?? null;
   const loadSpaces = useCallback(() => api.spaces().then(setSpacesInfo, () => {}).finally(() => setSpacesReady(true)), []);
-  const [collapsed, setCollapsed] = useState(() => {
-    try {
-      return localStorage.getItem(SIDEBAR_KEY) === "rail";
-    } catch {
-      return false;
-    }
-  });
+  const [collapsed, setCollapsed] = useState(() => readSetting(SIDEBAR_KEY) === "rail");
   const collapse = (v: boolean) => {
     setCollapsed(v);
-    try {
-      localStorage.setItem(SIDEBAR_KEY, v ? "rail" : "open");
-    } catch {
-      // Private mode: lasts until reload.
-    }
+    saveSetting(SIDEBAR_KEY, v ? "rail" : "open");
   };
 
   const refresh = useCallback(() => {
@@ -66,6 +76,7 @@ export function App() {
       if (list) setSessions(list);
       setSessionsReady(true);
     });
+    void loadDecisions();
     api.usage().then(setUsage, () => {}).finally(() => setUsageReady(true));
   }, []);
 
@@ -117,6 +128,8 @@ export function App() {
       if (document.visibilityState !== "visible" || Date.now() - last < 20_000) return;
       last = Date.now();
       api.usage().then(setUsage, () => {});
+      // A review day may have come meanwhile.
+      void loadDecisions();
     };
     const timer = setInterval(reload, USAGE_REFRESH_MS);
     window.addEventListener("focus", reload);
@@ -137,7 +150,7 @@ export function App() {
 
   useEffect(() => {
     const current = route.page === "session" ? sessions.find((s) => s.id === route.id) : undefined;
-    document.title = route.page === "welcome" ? `${t("Consilium")} · ${t("settings")}` : route.page === "eval" ? `${t("Evaluation")} · ${t("Consilium")}` : route.page === "new" ? t("Consilium") : route.page === "series" ? `${t("Series")} · ${t("Consilium")}` : `${current ? chatTitle(current, 60) : t("Session")} · ${t("Consilium")}`;
+    document.title = route.page === "welcome" ? `${t("Consilium")} · ${t("settings")}` : route.page === "eval" ? `${t("Evaluation")} · ${t("Consilium")}` : route.page === "new" ? t("Consilium") : route.page === "panels" ? `${t("Participant panels")} · ${t("Consilium")}` : route.page === "search" ? `${t("Search reports")} · ${t("Consilium")}` : route.page === "series" ? `${t("Series")} · ${t("Consilium")}` : route.page === "decisions" ? `${t("Decisions")} · ${t("Consilium")}` : `${current ? chatTitle(current, 60) : t("Session")} · ${t("Consilium")}`;
   }, [route, sessions, lang]);
 
   // The dossier window (or tab) shows only the dossier: main.tsx renders it without the app around it.
@@ -160,11 +173,14 @@ export function App() {
       <Sidebar
         sessions={sessions}
         series={series}
+        atHome={route.page === "new"}
         currentSeries={route.page === "series" ? route.id : null}
+        decisions={{ due: decisions ? dueFirst(decisions).length : 0, open: route.page === "decisions" }}
         usage={usage}
         version={meta?.version}
         devTools={meta?.devTools}
         loading={{ sessions: !sessionsReady || !spacesReady, space: !!spaceId && !spacesReady, usage: !usageReady }}
+        searching={route.page === "search"}
         currentId={route.page === "session" ? route.id : null}
         collapsed={collapsed}
         onCollapse={collapse}
@@ -192,13 +208,19 @@ export function App() {
       />
       <main class="main">
         {route.page === "new" ? (
-          <HomePage meta={meta} metaError={metaError} onStarted={refresh} onMetaChanged={() => api.meta().then(setMeta)} spaces={spaces} space={space} spacePending={!!spaceId && !spacesReady} onSettings={setSettings} followUp={followUp} onFollowUpTaken={() => setFollowUp(null)} usage={usage} />
+          <HomePage meta={meta} metaError={metaError} onStarted={refresh} onMetaChanged={() => api.meta().then(setMeta)} spaces={spaces} space={space} spacePending={!!spaceId && !spacesReady} onSettings={setSettings} followUp={followUp} onFollowUpTaken={() => setFollowUp(null)} draft={draft} ctx={context} usage={usage} />
+        ) : route.page === "panels" ? (
+          <PanelsPage meta={meta} metaError={metaError} sessions={sessions} space={space} onMetaChanged={() => api.meta().then(setMeta)} onUse={(id) => (startWithPanel(draft, id), navigate("/"))} />
         ) : route.page === "eval" ? (
           meta?.devTools && <EvalPage key={route.id ?? "setup"} id={route.id} meta={meta} />
+        ) : route.page === "search" ? (
+          <SearchPage route={route} />
         ) : route.page === "series" ? (
           <SeriesPage key={route.id} id={route.id} devTools={meta?.devTools} stamp={sessions.filter((s) => s.series?.id === route.id).map((s) => `${s.id}:${s.status}`).join()} onChanged={refresh} />
+        ) : route.page === "decisions" ? (
+          <DecisionsPage decisions={decisions} error={decisionsError} sessions={sessions} meta={meta} onChanged={loadDecisions} />
         ) : (
-          <SessionPage key={route.id} id={route.id} tab={route.tab} meta={meta} spaces={spaces} sessions={sessions} onChanged={refresh} />
+          <SessionPage key={route.id} id={route.id} tab={route.tab} find={route.find} meta={meta} spaces={spaces} sessions={sessions} decisions={decisions ?? []} onDecisionsChanged={loadDecisions} onChanged={refresh} />
         )}
       </main>
       {settings && (

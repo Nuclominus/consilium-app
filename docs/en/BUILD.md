@@ -7,7 +7,7 @@ Most people only need to [download the app](../../README.en.md#download). This p
 ## Requirements
 
 - Node.js 22+
-- At least one agent: Claude Code, the Antigravity CLI `agy` or the Codex CLI signed in to a subscription, or an API key.
+- At least two agents: Claude Code, the Antigravity CLI `agy` or the Codex CLI signed in to a subscription, or API keys.
 
 ## Web UI
 

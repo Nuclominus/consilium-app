@@ -27,6 +27,11 @@ export interface Seat {
   deepResearch?: boolean;
 }
 
+export interface ModelRef {
+  provider: ProviderId;
+  model?: string;
+}
+
 export type ProgressEvent =
   | { type: "starting"; seats: Seat[]; moderator: { provider: ProviderId; model?: string; usedModel?: string } }
   | { type: "agent_started"; seat: string; ok: boolean; error?: string }
@@ -42,6 +47,9 @@ export type ProgressEvent =
   | { type: "answered"; seat: string; round: number; thesis: string; confidence?: number; durationMs: number; text: string; position: Position | null }
   | { type: "retry"; seat: string; attempt: number; reason: string; delayMs: number }
   | { type: "dropped"; seat: string; reason: string }
+  | { type: "model_needed"; seat: string; from: ModelRef; reason: string; until: string }
+  | { type: "model_replaced"; seat: string; from: ModelRef; to: ModelRef }
+  | { type: "model_skipped"; seat: string }
   | { type: "moderator_check"; round: number; continue: boolean; reason: string }
   | { type: "title"; text: string }
   | { type: "synthesis_start"; moderator: string }
@@ -81,6 +89,8 @@ export interface SessionSummary {
   /** Short title the moderator wrote from the question (newer sessions). */
   title?: string;
   panelName: string;
+  /** The preset it ran with; absent for a line-up changed for one run and in older sessions. */
+  panelId?: string;
   scenario?: string;
   status: SessionStatus;
   /** Another Consilium process runs it: this one can only show what is saved. */
@@ -100,6 +110,30 @@ export interface SessionSummary {
   series?: { id: string; due?: string; late?: "closed" | "limit" };
 }
 
+/** A place where the query was found; "question" is the question or the title of the session. */
+export interface SearchHit {
+  kind: "conclusion" | "position" | "dispute" | "source" | "question";
+  text: string;
+  /** Whose position it is. */
+  seat?: { id: string; index: number; provider: ProviderId; title: string };
+}
+
+export interface FoundSession {
+  session: SessionSummary;
+  /** The short answer of its report. */
+  answer?: string;
+  /** Seat ids (and "moderator") that can be asked about the report. */
+  askable: string[];
+  hits: SearchHit[];
+}
+
+export interface SearchResult {
+  /** The newest of the sessions with matches. */
+  sessions: FoundSession[];
+  /** How many sessions have matches. */
+  total: number;
+}
+
 /** One question asked again on a schedule. */
 export interface SeriesSummary {
   id: string;
@@ -115,6 +149,34 @@ export interface SeriesSummary {
   missed?: { due: string; reason: "limit" | "error"; error?: string };
   runs: number;
   live: boolean;
+}
+
+export type Verdict = "true" | "partly" | "false";
+
+export interface Objection {
+  /** Participant id in the report's session; absent for a name typed by hand. */
+  seat?: string;
+  role: string;
+  stance?: string;
+  /** The participant's place in the panel, which gives its colour. */
+  index?: number;
+  text: string;
+}
+
+/** What the person decided after a report. Days are local, "YYYY-MM-DD". */
+export interface Decision {
+  id: string;
+  createdAt: string;
+  title: string;
+  /** `gone`: the session was deleted. */
+  report?: { id: string; question: string; title?: string; gone?: true };
+  decidedOn: string;
+  expectation: string;
+  objection?: Objection;
+  reviewOn: string;
+  outcome?: string;
+  verdict?: Verdict;
+  reviewedOn?: string;
 }
 
 /** A point of a report; `body` is the rest of it, as Markdown, or empty. */
@@ -166,8 +228,28 @@ export interface PanelParticipant {
   role: string;
   roleTitle?: string;
   stance?: string;
+  transport?: string;
   /** Runs Deep Research before round 1. */
   deep_research?: boolean;
+}
+
+export interface Moderator {
+  provider: ProviderId;
+  model?: string;
+  fallback?: ProviderId;
+}
+
+/** A panel as its form edits it and the server saves it. */
+export interface PanelDraft {
+  name: string;
+  scenario: string;
+  rounds: { critique: number; early_stop: boolean };
+  anonymous_critique: boolean;
+  depth: Depth;
+  moderator: Moderator;
+  participants: PanelParticipant[];
+  /** Ids of the spaces that offer it first. */
+  spaces: string[];
 }
 
 export interface SessionDetail extends SessionSummary {
@@ -176,7 +258,7 @@ export interface SessionDetail extends SessionSummary {
     scenario: string;
     language: string;
     rounds: { critique: number; early_stop: boolean };
-    moderator: { provider: ProviderId; model?: string; fallback?: ProviderId };
+    moderator: Moderator;
     participants: PanelParticipant[];
     anonymous_critique?: boolean;
     depth?: Depth;
@@ -256,11 +338,14 @@ export interface PositionAnalysis {
 export interface MetaPanel {
   id: string;
   name: string;
+  /** builtin panels are read-only; override: the person's file with a shipped panel's name. */
+  source: "builtin" | "user" | "override";
+  spaces: string[];
   scenario: string;
   language: string;
   rounds: { critique: number; early_stop: boolean };
   transport: string;
-  moderator: { provider: ProviderId; model?: string; fallback?: ProviderId };
+  moderator: Moderator;
   anonymousCritique: boolean;
   depth: Depth;
   participants: (PanelParticipant & { roleTitle: string; roleSummary: string })[];
@@ -285,6 +370,15 @@ export interface Meta {
   devTools?: boolean;
   /** The file with connection modes and keys, when it exists but could not be read. */
   unreadableConnections?: string;
+}
+
+/** A launch put off until a limit resets (dev builds). */
+export interface PlannedLaunch {
+  id: string;
+  at: string;
+  question: string;
+  /** Why it could not start. */
+  error?: string;
 }
 
 export interface Usage {

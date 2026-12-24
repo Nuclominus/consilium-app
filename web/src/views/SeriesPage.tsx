@@ -9,7 +9,7 @@ import { href } from "../router";
 import { clock, dayLabel, defaultSchedule, runLabel, scheduleLabel, whenLabel, type Schedule } from "../schedule";
 import { isLive, type ReportPoint, type RunProgress, type SeriesDetail, type SeriesRun } from "../types";
 import { Icon, type IconName } from "./icons";
-import { Fold } from "./ReportView";
+import { Fold } from "./Fold";
 import { useMenus } from "./menu";
 import { ScheduleForm } from "./ScheduleForm";
 import { statusLabel } from "./Sidebar";

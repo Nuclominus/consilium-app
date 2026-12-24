@@ -42,6 +42,12 @@ const PATHS = {
   regenerate: "M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5",
   /** What changed: a list with a spark. */
   changelog: "M4 6h8M4 12h9M4 18h16M18 3v8M14 7h8",
+  /** Participant panels: people at a table. */
+  panels: "M9 5a3 3 0 1 0 0 6a3 3 0 1 0 0-6zM3 19a6 6 0 0 1 12 0M16 5.5a3 3 0 0 1 0 5M18 14a6 6 0 0 1 3 5",
+  clock: "M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16zM12 8v4.5l3 1.8",
+  calendar: "M4 6h16v14H4zM4 10.5h16M8.5 3.5v4M15.5 3.5v4",
+  /** The decision journal: a ticked sheet. */
+  decision: "M6 4h12v16H6zM9 12.5l2.2 2.2L15.2 10",
   bug: "M8 10a4 4 0 0 1 8 0v5a4 4 0 0 1-8 0zM9 7.5a3 3 0 0 1 6 0M12 11v8M8 11 4.5 9M16 11l3.5-2M8 14H4M16 14h4M8.3 16.5 5 19M15.7 16.5 19 19",
 } as const;
 

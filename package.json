@@ -1,6 +1,6 @@
 {
   "name": "consilium",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "private": true,
   "description": "Рольовий консіліум агентів (Claude, Gemini, GPT) на підписках",
   "type": "module",
@@ -80,6 +80,7 @@
       "desktop/main.mjs",
       "desktop/preload.cjs",
       "desktop/updater.mjs",
+      "desktop/view-settings.mjs",
       "presets/**",
       "bin/**",
       "package.json"

@@ -9,11 +9,28 @@
 - **Spaces** with their chats: the three latest each, the rest under "Show all". Chats without a space are under "Recent". A space that has chats folds and unfolds with the arrow left of its name; a folded space shows how many chats it holds, and the chat you have open stays visible. The sidebar remembers which spaces are folded.
 - **"What if" branches** sit under the chat they came from, with a green mark and the line "Branch from round 2". Branches start folded: their number shows to the right of the chat's name, and the branch you have open stays visible. The arrow left of the name unfolds and folds them, and the sidebar remembers it. More in ["Report"](06-report.md#a-what-if-branch).
 - **Recurring:** questions that [repeat on a schedule](#a-consilium-on-a-schedule). Each series takes one row with its number of runs, and the runs themselves open on its page.
-- **Session search** by name.
+- **Search** under the "New question" button opens [search in reports](#search-in-reports).
+- **Decisions:** [what you decided after the reports](10-decisions.md). The number shows how many it is time to check.
 - **Subscription limits:** how much of the 5-hour and weekly limits of Claude, Gemini and GPT is used.
 - **Agent settings**, language, theme and the app version.
 
-You can change the sidebar's width by dragging its edge (up to a quarter of the window). A double click restores the default width. The sidebar can also be collapsed into a narrow strip of icons.
+You can change the sidebar's width by dragging its edge (up to a quarter of the window). A double click restores the default width. The sidebar can also be collapsed into a narrow strip of icons. The width and the collapsed state are kept after a restart.
+
+## Search in reports
+
+Press **Search** in the sidebar and type a word or a phrase, at least two characters. Consilium looks through all your sessions: questions and titles, the moderator's conclusions, the participants' positions, disputes and sources. If you type several words, it finds the places that have all of them.
+
+<img src="img/search.webp" width="640" alt="Search in reports: the field, the filters by section, the found sessions and a preview with the matches marked">
+
+- **The filters** under the field show how many matches there are in each section, and keep only the one you pick.
+- **The cards** on the left are the sessions found, newest first. Each shows the first match and how many more there are.
+- **The preview** on the right shows the short answer and the matches of the picked session by section. Click any match to open the report at that place.
+- **Open at this place** opens the report at the first match. All matches in the report are marked.
+- **Ask about this** opens the same place and the question box for the participant whose position was found, or for the moderator. More in ["Report"](06-report.md#ask-a-participant).
+
+The Back button returns you from the report to the same search. If a common word is found in more than 100 sessions, you see the 100 newest ones; add one more word to narrow the search.
+
+> **Under the hood.** The search runs on your computer and uses no limits. It covers what the report shows, not the full answers in the chat. The first search after the app starts reads all the sessions, so it may take a little longer.
 
 ## Session actions
 

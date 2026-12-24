@@ -38,6 +38,12 @@ export interface ConsiliumHost {
   onUpdate?: (listener: (state: UpdateState) => void) => () => void;
   /** Tells the desktop shell the interface language, so its menus, dialogs and notifications follow it. */
   setLanguage?: (lang: "uk" | "en") => void;
+  /** View settings the desktop app keeps across restarts, as they were when the page loaded (web/src/viewSettings.ts). */
+  viewSettings?: Record<string, string>;
+  /** Saves one of them; null removes it. */
+  saveViewSetting?: (key: string, value: string | null) => void;
+  /** Another window saved one of them; returns an unsubscribe function. */
+  onViewSetting?: (listener: (key: string, value: string | null) => void) => () => void;
   /** Whether the app opens at login (macOS); null when this build cannot. "blocked": turned on here, but not allowed in System Settings. */
   openAtLogin?: () => Promise<boolean | "blocked" | null>;
   setOpenAtLogin?: (on: boolean) => Promise<boolean | "blocked" | null>;

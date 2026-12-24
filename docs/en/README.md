@@ -14,7 +14,7 @@
 
 ## For developers
 
-- [Implementation plan](PLAN.md): goal, constraints, architecture, stages.
+- [Original implementation plan](PLAN.md) (archived): goal, constraints, architecture, stages.
 - [Context pack design](design/context-pack.md): how participants get the same project context.
 - [Research: project context](research/project-context.md): CLI memory and participant parity.
 

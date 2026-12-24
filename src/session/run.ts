@@ -4,7 +4,7 @@ import type { AgentFactory } from "../agents/factory.js";
 import { checkScenario, ConfigError, loadPanel, loadRole, loadScenario, USER_DIR, type ConfigDirs } from "../config/load.js";
 import { PanelSchema, type Depth, type Panel, type ParticipantSpec, type Role, type Scenario } from "../config/schema.js";
 import { prepareMaterials, type Material } from "../materials/materials.js";
-import { ownTurns, runConsilium, type BranchOrigin, type ConsiliumResult, type ProgressEvent, type StopControl } from "../orchestrator/orchestrator.js";
+import { ownTurns, runConsilium, type BranchOrigin, type ConsiliumResult, type ProgressEvent, type RunOptions, type StopControl } from "../orchestrator/orchestrator.js";
 import type { ProjectIndex } from "../project/indexer.js";
 import { buildPack, type ProjectPack } from "../project/pack.js";
 import type { Selection } from "../project/selection.js";
@@ -33,6 +33,8 @@ export interface SessionRequest {
   models?: Record<string, string>;
   /** Replaces the panel's participants (the panel menu's own line-up). */
   participants?: ParticipantSpec[];
+  /** Replaces the panel's moderator, with its fallback. */
+  moderator?: Panel["moderator"];
   /** Show which model wrote which answer during critique; anonymous by default. */
   anonymous?: boolean;
   depth?: Depth;
@@ -56,6 +58,8 @@ export interface SessionRequest {
   packs?: PackRequest[];
   /** The recurring consilium it is a run of. */
   series?: SeriesRun;
+  /** It starts by itself later: nobody may be there to answer questions. */
+  unattended?: boolean;
 }
 
 /** One reviewed pack per space, built when the person approves the context. */
@@ -83,6 +87,7 @@ export interface PreparedSession {
   evalRun?: string;
   demo?: boolean;
   series?: SeriesRun;
+  unattended?: boolean;
   parent?: BranchOrigin;
 }
 
@@ -98,6 +103,10 @@ export async function prepareSession(req: SessionRequest, outDir: string, dirs?:
     for (const p of panel.participants) if (!roles.has(p.role)) roles.set(p.role, await loadRole(p.role, dirs));
     checkScenario(panel, scenario);
   }
+  if (req.moderator) panel.moderator = { ...req.moderator };
+  // Another line-up is not a run of the panel; where a panel is offered does not concern the session.
+  if (req.participants || req.moderator) delete panel.id;
+  delete panel.spaces;
   if (req.anonymous !== undefined) panel.anonymous_critique = req.anonymous;
   if (req.depth) panel.depth = req.depth;
   if (req.research) {
@@ -158,7 +167,7 @@ async function fillSession(req: SessionRequest, dir: string, { panel, roles, sce
     packs.push(built.pack);
     materials.push(...built.materials);
   }
-  const prepared: PreparedSession = { id: path.basename(dir), dir, question, panel, roles, scenario, materials, packs, ...(req.space ? { space: req.space } : {}), ...(req.requestedBy ? { requestedBy: req.requestedBy } : {}), ...(req.evalRun ? { evalRun: req.evalRun } : {}), ...(req.series ? { series: req.series } : {}) };
+  const prepared: PreparedSession = { id: path.basename(dir), dir, question, panel, roles, scenario, materials, packs, ...(req.space ? { space: req.space } : {}), ...(req.requestedBy ? { requestedBy: req.requestedBy } : {}), ...(req.evalRun ? { evalRun: req.evalRun } : {}), ...(req.series ? { series: req.series } : {}), ...(req.unattended ? { unattended: true } : {}) };
   if (req.packs) await attachPacks(prepared, req.packs);
   return prepared;
 }
@@ -176,6 +185,7 @@ export interface RunHooks {
   createAgent: AgentFactory;
   onProgress?: (e: ProgressEvent) => void;
   askUser?: (round: number) => Promise<string | undefined>;
+  chooseModel?: RunOptions["chooseModel"];
   /** Notes for the moderator only, taken just before the report. */
   moderatorNotes?: () => string[];
   stop?: StopControl;
@@ -262,6 +272,7 @@ async function runClaimed(s: PreparedSession, hooks: RunHooks): Promise<{ result
     createAgent: hooks.createAgent,
     onProgress: hooks.onProgress,
     askUser: hooks.askUser,
+    chooseModel: hooks.chooseModel,
     moderatorNotes: hooks.moderatorNotes,
     stop: hooks.stop,
     ...(hooks.resume ? { resume: hooks.resume } : {}),

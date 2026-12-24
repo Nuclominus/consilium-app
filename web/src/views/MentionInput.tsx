@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import type { RefObject } from "preact";
 import { spaceLetter } from "../spaces";
 import type { Space } from "../types";
@@ -19,6 +19,7 @@ const CHIP = "mention-chip";
  */
 export function MentionInput({
   handle,
+  initial,
   placeholder,
   colorOf,
   onChange,
@@ -28,10 +29,12 @@ export function MentionInput({
   onChipClick,
 }: {
   handle: RefObject<MentionInputHandle | null>;
+  /** What the field starts with: `content` from an earlier onChange. */
+  initial?: Node[];
   placeholder: string;
   colorOf: (space: Space) => string;
-  /** The text, with each tag as "@name", and the ids of the tagged spaces in order. */
-  onChange: (text: string, spaceIds: string[]) => void;
+  /** The text, with each tag as "@name", the ids of the tagged spaces in order, and a copy of what the field holds. */
+  onChange: (text: string, spaceIds: string[], content: Node[]) => void;
   /** The "@query" the caret is in, or null. */
   onMention: (query: string | null) => void;
   /** Return true when the key was used (the mention list). */
@@ -108,10 +111,17 @@ export function MentionInput({
     if (isEmpty && el.current && el.current.innerHTML !== "") el.current.innerHTML = "";
     anchor();
     const ids = [...(el.current?.querySelectorAll<HTMLElement>(`.${CHIP}`) ?? [])].map((c) => c.dataset.space ?? "").filter(Boolean);
-    onChange(t, [...new Set(ids)]);
+    onChange(t, [...new Set(ids)], [...(el.current?.childNodes ?? [])].map((n) => n.cloneNode(true)));
     const q = query();
     onMention(q ? q.query : null);
   };
+
+  useLayoutEffect(() => {
+    if (!initial?.length || !el.current) return;
+    el.current.append(...initial.map((n) => n.cloneNode(true)));
+    el.current.classList.remove("empty");
+    empty.current = false;
+  }, []);
 
   useEffect(() => {
     handle.current = {

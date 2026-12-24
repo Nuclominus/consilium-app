@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { api } from "../api";
 import { PROVIDER_NAMES } from "../model";
-import type { Meta, MetaPanel, MetaRole, PanelParticipant, ProviderId, ProviderModels } from "../types";
+import type { LineupSeat } from "../lineup";
+import type { Meta, MetaRole, ProviderId, ProviderModels } from "../types";
 import { Icon } from "./icons";
 import { loadModels, plainModelName } from "./ModelSelect";
 import { Dropdown } from "./Dropdown";
@@ -10,19 +11,6 @@ import { t } from "../i18n";
 
 export const PROVIDERS: ProviderId[] = ["claude", "gemini", "gpt"];
 export const MAX_SEATS = 6;
-
-/** One seat of the line-up the person is building in the panel menu. */
-export type LineupSeat = Required<Pick<PanelParticipant, "id" | "provider" | "role">> & Pick<PanelParticipant, "model" | "stance">;
-
-export function lineupOf(panel: MetaPanel): LineupSeat[] {
-  return panel.participants.map(({ id, provider, role, model, stance }) => ({ id, provider, role, ...(model ? { model } : {}), ...(stance ? { stance } : {}) }));
-}
-
-/** True when the line-up is the panel's own, so the request can leave it out. */
-export function sameLineup(a: LineupSeat[], b: LineupSeat[]): boolean {
-  const key = (s: LineupSeat) => [s.id, s.provider, s.role, s.model ?? "", s.stance ?? ""].join("|");
-  return a.length === b.length && a.every((s, i) => key(s) === key(b[i]!));
-}
 
 /** A new seat: a role nobody holds yet, on the provider used least. */
 export function newSeat(lineup: LineupSeat[], roles: MetaRole[]): LineupSeat {
@@ -86,13 +74,14 @@ export function SeatModelSelect({ provider, model, onChange, label }: { provider
 }
 
 /** The role as a quiet select: the title reads like a label until it is opened. */
-export function RoleSelect({ value, roles, onChange, label }: { value: string; roles: MetaRole[]; onChange: (id: string) => void; label: string }) {
+export function RoleSelect({ value, roles, onChange, label, onEditRoles }: { value: string; roles: MetaRole[]; onChange: (id: string) => void; label: string; onEditRoles?: () => void }) {
   return (
     <Dropdown
       variant="quiet"
       label={label}
       value={value}
       onChange={onChange}
+      action={onEditRoles && { label: t("Edit roles…"), run: onEditRoles }}
       groups={[{ options: [...(roles.some((r) => r.id === value) ? [] : [{ value, label: value }]), ...roles.map((r) => ({ value: r.id, label: pt(r.title) ?? r.id }))] }]}
     />
   );

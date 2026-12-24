@@ -1,5 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import { withTransition } from "./motion";
+import { readSetting, saveSetting } from "./viewSettings";
 
 export type Theme = "light" | "dark";
 /** What the person picked: a fixed theme, or follow the system. */
@@ -13,12 +14,8 @@ const systemDark = () => query()?.matches ?? false;
 
 /** The person's own choice; with nothing stored the app follows the system. */
 export function themeMode(): ThemeMode {
-  try {
-    const v = localStorage.getItem(KEY);
-    return v === "light" || v === "dark" ? v : "system";
-  } catch {
-    return "system";
-  }
+  const v = readSetting(KEY);
+  return v === "light" || v === "dark" ? v : "system";
 }
 
 export function currentTheme(): Theme {
@@ -40,12 +37,7 @@ export function initTheme(): void {
 }
 
 export function setThemeMode(mode: ThemeMode): void {
-  try {
-    if (mode === "system") localStorage.removeItem(KEY);
-    else localStorage.setItem(KEY, mode);
-  } catch {
-    // Private mode: the choice lasts until reload.
-  }
+  saveSetting(KEY, mode === "system" ? null : mode);
   window.dispatchEvent(new CustomEvent(MODE_EVENT, { detail: mode }));
   const theme = currentTheme();
   if (theme === document.documentElement.dataset.theme) return;

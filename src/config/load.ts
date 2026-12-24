@@ -22,14 +22,12 @@ const defaultDirs: ConfigDirs = { builtin: BUILTIN_DIR, user: USER_DIR };
 export class ConfigError extends Error {}
 
 async function loadYaml<T>(file: string, schema: z.ZodType<T>): Promise<T> {
-  const raw = parseYaml(await readFile(file, "utf8")) as unknown;
-  const parsed = schema.safeParse(raw);
-  if (!parsed.success) {
-    const issues = parsed.error.issues.map((i) => `  ${i.path.join(".") || "(root)"}: ${i.message}`).join("\n");
-    throw new ConfigError(`${file}:\n${issues}`);
-  }
+  const parsed = schema.safeParse(parseYaml(await readFile(file, "utf8")));
+  if (!parsed.success) throw new ConfigError(`${file}:\n${issuesOf(parsed.error)}`);
   return parsed.data;
 }
+
+export const issuesOf = (e: z.ZodError): string => e.issues.map((i) => `  ${i.path.join(".") || "(root)"}: ${i.message}`).join("\n");
 
 type PresetKind = "roles" | "panels" | "scenarios" | "evals";
 
@@ -80,17 +78,25 @@ export async function loadPanel(
   dirs: ConfigDirs = defaultDirs,
   scenarioOverride?: string,
 ): Promise<{ panel: Panel; roles: Map<string, Role>; scenario: Scenario }> {
-  const file = nameOrPath.endsWith(".yaml") || nameOrPath.endsWith(".yml") ? path.resolve(nameOrPath) : locate("panels", nameOrPath, dirs);
+  const byPath = nameOrPath.endsWith(".yaml") || nameOrPath.endsWith(".yml");
+  const file = byPath ? path.resolve(nameOrPath) : locate("panels", nameOrPath, dirs);
   if (!file || !existsSync(file)) throw new ConfigError(`panel '${nameOrPath}' not found`);
   const panel = await loadYaml(file, PanelSchema);
+  delete panel.id;
+  if (!byPath) panel.id = nameOrPath;
+  if (scenarioOverride) panel.scenario = scenarioOverride;
+  return { panel, ...(await panelParts(panel, dirs)) };
+}
+
+/** The roles and the scenario a panel names, checked against it. */
+export async function panelParts(panel: Panel, dirs: ConfigDirs = defaultDirs): Promise<{ roles: Map<string, Role>; scenario: Scenario }> {
   const roles = new Map<string, Role>();
   for (const p of panel.participants) {
     if (!roles.has(p.role)) roles.set(p.role, await loadRole(p.role, dirs));
   }
-  if (scenarioOverride) panel.scenario = scenarioOverride;
   const scenario = await loadScenario(panel.scenario, dirs);
   checkScenario(panel, scenario);
-  return { panel, roles, scenario };
+  return { roles, scenario };
 }
 
 export async function listPresets(kind: PresetKind, dirs: ConfigDirs = defaultDirs): Promise<string[]> {
@@ -103,10 +109,10 @@ export async function listPresets(kind: PresetKind, dirs: ConfigDirs = defaultDi
   return [...names].sort();
 }
 
-/** Where a role comes from: shipped only, the person's own, or the person's copy of a shipped one. */
-export function roleSource(id: string, dirs: ConfigDirs = defaultDirs): "builtin" | "user" | "override" {
-  const user = existsSync(path.join(dirs.user, "roles", `${id}.yaml`));
-  const builtin = existsSync(path.join(dirs.builtin, "roles", `${id}.yaml`));
+/** Where a preset comes from: shipped only, the person's own, or the person's copy of a shipped one. */
+export function presetSource(kind: PresetKind, id: string, dirs: ConfigDirs = defaultDirs): "builtin" | "user" | "override" {
+  const user = existsSync(path.join(dirs.user, kind, `${id}.yaml`));
+  const builtin = existsSync(path.join(dirs.builtin, kind, `${id}.yaml`));
   return user ? (builtin ? "override" : "user") : "builtin";
 }
 

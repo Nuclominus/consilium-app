@@ -1,0 +1,43 @@
+/* Search in reports: the page, and the marks in the report it leads to */
+.search { flex: 1; overflow-y: auto; }
+.search-in { width: 100%; max-width: 1120px; margin: 0 auto; padding: 32px 36px 48px; display: flex; flex-direction: column; gap: 20px; }
+.search h1 { margin: 0; font-family: var(--display); font-size: 24px; font-weight: 600; line-height: 1.25; }
+.search mark { background: color-mix(in srgb, var(--green) 26%, transparent); color: inherit; border-radius: 4px; padding: 0 2px; margin: 0 -2px; }
+.search-field { display: flex; align-items: center; gap: 12px; height: 54px; padding: 0 18px; border-radius: 22px; border: 1px solid var(--line-2); background: var(--field); color: var(--muted); transition: border-color var(--fast), box-shadow var(--fast); }
+.search-field:focus-within { border-color: var(--green); box-shadow: 0 0 0 1px var(--green); }
+.search-field input { flex: 1; min-width: 0; height: 40px; border: 0; outline: none; background: transparent; color: var(--ink); font-size: 16px; }
+.search-hint { margin: 0; line-height: 1.5; }
+.search-kinds { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.search-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+.search-pills .pill { padding: 0 14px; font-weight: 500; color: var(--ink-2); }
+.search-pills .pill[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--green); color: var(--green); }
+.search-pills .pill:disabled { opacity: .5; cursor: default; }
+.search-total { font-size: 13px; }
+.search-results { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px; }
+.search-list { flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.found-card { display: block; width: 100%; padding: 16px 18px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); color: var(--ink); text-align: left; font-size: 14px; line-height: 1.5; cursor: pointer; overflow-wrap: anywhere; transition: background var(--fast), border-color var(--fast), box-shadow var(--fast); }
+.found-card:hover { background: var(--ghost-hover); }
+.found-card[aria-pressed="true"] { background: var(--card); border-color: var(--green); box-shadow: inset 0 0 0 1px var(--green); }
+.found-meta { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--muted); }
+.found-meta > :last-child { white-space: nowrap; }
+.found-title { display: block; margin: 4px 0; font-size: 15px; font-weight: 600; }
+.found-text { color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.found-more { display: block; margin-top: 6px; font-size: 13px; color: var(--muted); }
+.found-preview { position: sticky; top: 20px; flex: 1 1 360px; min-width: 0; max-height: calc(100vh - 40px); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 22px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); box-shadow: var(--shadow); font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+.found-preview > * { flex: none; }
+.found-preview b { font-weight: 600; }
+.found-preview h2 { margin: 0; font-family: var(--display); font-size: 18px; font-weight: 600; line-height: 1.25; }
+.found-date { font-size: 13px; color: var(--muted); }
+.found-answer { padding: 16px 18px; border-radius: 16px; background: var(--accent-soft); }
+.found-answer p { margin: 0; }
+.found-group { display: flex; flex-direction: column; gap: 2px; }
+.found-place { display: flex; gap: 10px; margin: 0 -8px; padding: 6px 8px; border-radius: 10px; color: var(--ink-2); text-decoration: none; transition: background var(--fast), color var(--fast); }
+.found-place:hover { background: var(--ghost-hover); color: var(--ink); }
+.found-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
+
+::highlight(found) { background-color: color-mix(in srgb, var(--green) 30%, transparent); }
+
+@media (max-width: 900px) {
+  .search-in { padding: 24px 20px 40px; }
+  .found-preview { position: static; max-height: none; }
+}

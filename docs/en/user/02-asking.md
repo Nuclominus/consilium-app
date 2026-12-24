@@ -31,11 +31,28 @@ The button with the agents' circles opens the line-up. A consilium has 2 to 6 pa
 - **the role**: analyst, skeptic, pragmatist, engineer, economist, risk analyst, researcher or advocate (in debates);
 - **the model**: the list comes from the agent itself. If a new Claude model is missing, update Claude Code (`claude update`) and restart Consilium.
 
-<img src="img/participants.webp" width="640" alt="The participants menu: ready panels, each participant's role and model, the moderator">
+<img src="img/participants.webp" width="640" alt="The participants menu: the panel picker, each participant's role and model, the moderator, the Add participant button">
 
 The **moderator** is set separately: it does not vote, it writes the report. If the main moderator is unavailable, a fallback takes over.
 
-You can edit roles and create your own with "Edit roles…". A change to a built-in role is saved as your copy, and the original can be restored.
+You can edit roles and create your own: open the list next to a role's name and choose "Edit roles…" at the bottom. A change to a built-in role is saved as your copy, and the original can be restored.
+
+### Your own panels
+
+A panel is a saved line-up: the participants with their roles and models, the moderator and the default depth. The scenario, the number of rounds and the other settings from the scenario menu are saved with it.
+
+**Save the current line-up.** Change the participants in the line-up menu. As soon as the line-up differs from the chosen panel, a "Line-up changed" bar appears at the bottom of the menu: "Reset" brings the panel's line-up back, and "Save as a panel…" opens the save form. There you can give it a name and change any seat, the moderator or the depth. "Save panel" adds it to your panels, and "Only for this run" applies the changes to the current question only. If a space is open, the panel can be offered in it: it then comes first in the list and has a button under the question box.
+
+**Choose a panel.** Panels are chosen from the list at the top of the line-up menu: "My panels" come first, then the "Built-in" ones. A saved panel works both for an ordinary question and for [a consilium on a schedule](07-sessions.md#a-consilium-on-a-schedule).
+
+**The "Participant panels" page** opens from "All panels" at the top of the line-up menu or from the **Settings** menu. The question you typed and the changed line-up are not lost: they wait on the home screen until you send the question or close the app. It shows how many times each of your panels was run, and there you can change, rename or delete a panel. Built-in panels do not change, but you can make a copy of one.
+
+<img src="img/panels.webp" width="640" alt="The participant panels page: your own and built-in panels, the form with the line-up, the moderator and the depth">
+
+- **Import from YAML** adds a panel from a file. If the file has a mistake, Consilium shows what is wrong and changes nothing. If the name is already taken, the new panel gets a number.
+- **An agent is not connected.** The panel stays, with a warning and a link to the agent settings next to it.
+- **Changing or deleting a panel** does not affect old chats and series: they keep the line-up they were created with.
+- **The run counter** counts consiliums started with the panel's own line-up, including the runs of a series. Branches, one-off changes to the line-up and chats made before this feature appeared are not counted.
 
 ## Scenario
 
@@ -58,4 +75,4 @@ The scenario sets how the participants argue:
 - **Anonymous critique:** participants don't know which model wrote what, and judge the arguments, not the brand.
 - **Deep Research** runs a long research before round 1 (see [section 5](05-deep-research.md)).
 
-> **Under the hood.** Line-ups and scenarios are stored as YAML presets. Your own roles live in `~/.config/consilium/roles`. How to describe your own panel or scenario is explained in the [reference guide](../GUIDE.md#panels).
+> **Under the hood.** Line-ups and scenarios are stored as YAML presets. Your own roles live in `~/.config/consilium/roles`, your own panels in `~/.config/consilium/panels`. How to describe your own panel or scenario is explained in the [reference guide](../GUIDE.md#panels).

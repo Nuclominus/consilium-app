@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { createPortal } from "preact/compat";
 import { Icon } from "./icons";
 
@@ -27,14 +27,19 @@ export function Dropdown({
   label,
   display,
   variant,
+  action,
 }: {
   value: string;
   groups: DropdownGroup[];
   onChange: (v: string) => void;
   label: string;
   display?: string;
-  variant?: "field" | "quiet";
+  /** "wide" fills its container, and its list is as wide as the button. */
+  variant?: "field" | "quiet" | "wide";
+  /** A command after the options, behind a divider. */
+  action?: { label: string; run: () => void };
 }) {
+  const id = useId();
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const [pos, setPos] = useState<{
@@ -42,6 +47,7 @@ export function Dropdown({
     top?: number;
     bottom?: number;
     minWidth: number;
+    maxWidth?: number;
     maxHeight: number;
   } | null>(null);
   const btn = useRef<HTMLButtonElement>(null);
@@ -57,6 +63,12 @@ export function Dropdown({
     if (v !== value) onChange(v);
     close();
   };
+  const choose = (i: number) => {
+    if (flat[i]) return pick(flat[i].value);
+    if (!action || i !== flat.length) return;
+    close();
+    action.run();
+  };
 
   useLayoutEffect(() => {
     if (!open || !btn.current) return;
@@ -67,6 +79,7 @@ export function Dropdown({
     setPos({
       left: Math.min(r.left, innerWidth - 260),
       minWidth: r.width,
+      ...(variant === "wide" ? { maxWidth: r.width } : {}),
       maxHeight: Math.min(360, Math.max(140, up ? above : below)),
       ...(up ? { bottom: innerHeight - r.top + 4 } : { top: r.bottom + 4 }),
     });
@@ -119,14 +132,14 @@ export function Dropdown({
       }
       return;
     }
-    const last = flat.length - 1;
+    const last = action ? flat.length : flat.length - 1;
     const keys: Record<string, () => void> = {
       ArrowDown: () => setActive((i) => Math.min(last, i + 1)),
       ArrowUp: () => setActive((i) => Math.max(0, i - 1)),
       Home: () => setActive(0),
       End: () => setActive(last),
-      Enter: () => flat[active] && pick(flat[active]!.value),
-      " ": () => flat[active] && pick(flat[active]!.value),
+      Enter: () => choose(active),
+      " ": () => choose(active),
       Escape: () => close(),
       Tab: () => close(false),
     };
@@ -145,7 +158,10 @@ export function Dropdown({
         ref={btn}
         type="button"
         class="dropdown-btn"
+        role="combobox"
         aria-haspopup="listbox"
+        aria-controls={open ? id : undefined}
+        aria-activedescendant={open && active >= 0 ? `${id}-${active}` : undefined}
         aria-expanded={open}
         aria-label={label}
         title={current?.title ?? display ?? current?.label}
@@ -159,7 +175,8 @@ export function Dropdown({
         createPortal(
           <div
             ref={list}
-            class="dropdown-list"
+            id={id}
+            class={`dropdown-list${variant === "wide" ? " wide" : ""}`}
             role="listbox"
             aria-label={label}
             style={{
@@ -168,6 +185,7 @@ export function Dropdown({
                 ? { top: `${pos.top}px` }
                 : { bottom: `${pos.bottom}px` }),
               minWidth: `${pos.minWidth}px`,
+              ...(pos.maxWidth ? { maxWidth: `${pos.maxWidth}px` } : {}),
               maxHeight: `${pos.maxHeight}px`,
             }}
           >
@@ -180,6 +198,7 @@ export function Dropdown({
                   return (
                     <div
                       key={o.value}
+                      id={`${id}-${idx}`}
                       data-i={idx}
                       role="option"
                       aria-selected={o.value === value}
@@ -194,6 +213,19 @@ export function Dropdown({
                 })}
               </div>
             ))}
+            {action && (
+              <div
+                id={`${id}-${flat.length}`}
+                data-i={flat.length}
+                role="option"
+                aria-selected={false}
+                class={`dropdown-option action${flat.length === active ? " active" : ""}`}
+                onPointerEnter={() => setActive(flat.length)}
+                onClick={() => choose(flat.length)}
+              >
+                {action.label}
+              </div>
+            )}
           </div>,
           document.body,
         )}

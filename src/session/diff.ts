@@ -24,18 +24,18 @@ export interface ReportParts {
   points: ReportPoint[];
 }
 
-const LEAD_HEADING = /коротк|short|відповід|answer|вердикт|verdict|висновок|summary|підсум/i;
-const POSITIONS_HEADING = /позиці|position/i;
-const DISPUTES_HEADING = /розбіжн|супереч|незгод|disagree|dispute/i;
+export const LEAD_HEADING = /коротк|short|відповід|answer|вердикт|verdict|висновок|summary|підсум/i;
+export const POSITIONS_HEADING = /позиці|position/i;
+export const DISPUTES_HEADING = /розбіжн|супереч|незгод|disagree|dispute/i;
 const OPEN_HEADING = /відкрит|open|unresolved/i;
-const SOURCES_HEADING = /^(джерела|sources)(?!\p{L})/iu;
+export const SOURCES_HEADING = /^(джерела|sources)(?!\p{L})/iu;
 /** Shared stems of two points that say the same thing in slightly different words. */
 const SAME = 0.6;
 const STEM = 5;
 /** A longer point without a title of its own shows its first sentence. */
 const LONG = 160;
 
-function sectionsOf(md: string): { title: string; body: string }[] {
+export function sectionsOf(md: string): { title: string; body: string }[] {
   return normalizeReport(md)
     .split(/^(?=## )/m)
     .filter((s) => s.startsWith("## "))

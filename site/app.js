@@ -36,10 +36,10 @@ const EN = {
   'theme': 'Switch theme',
   'lb-label': 'Enlarged screenshot',
   'lb-close': 'Close',
-  'top-soon': 'Soon',
+  'top-dl': 'Download',
   'hero-title': 'Let AI agents argue it out for\u00a0you',
   'hero-lead': 'Claude, Gemini and GPT research your question in different roles and critique each other. You get the summary.',
-  'hero-soon': 'Coming soon for macOS',
+  'hero-dl': 'Download for macOS',
   'hero-meta': 'Apple Silicon · your subscriptions or API keys',
   'alt-home': 'Consilium home screen with a question in the input',
   'spaces-kicker': 'Spaces and @',
@@ -94,8 +94,8 @@ const EN = {
   'ex-text': 'Save the report as Markdown or PDF with its charts, or take the whole session as a .zip: the report, the dossiers and the discussion.',
   'alt-export': 'Report export menu: Markdown, PDF and .zip',
   'band-title': 'Try it on your own question',
-  'band-text': 'The first public release is on its way.',
-  'band-btn': 'Follow on GitHub',
+  'band-text': 'The latest version for Macs with Apple Silicon. After that, Consilium keeps itself up to date.',
+  'band-btn': 'Download .dmg',
   'footer': 'Runs locally on your Mac. Claude, Gemini and GPT are trademarks of their respective owners.',
 };
 const UK = {};
@@ -132,9 +132,8 @@ document.getElementById('lang').addEventListener('click', () => {
   applyLang();
 });
 
-// Latest release. Until the app is signed by Apple there is no public release:
-// the page then keeps its "coming soon" state from the HTML. Once a release with a
-// .dmg exists, the buttons turn into direct downloads with version and size.
+// Latest release: adds its version, date and size to the page. The buttons work without it,
+// through GitHub's permanent link to the latest .dmg.
 const mb = (bytes) => `${Math.round(bytes / 1048576)} ${lang === 'en' ? 'MB' : 'МБ'}`;
 const date = (iso) => new Date(iso).toLocaleDateString(lang === 'en' ? 'en-US' : 'uk-UA', { day: 'numeric', month: 'long', year: 'numeric' });
 let release = null;
@@ -145,7 +144,6 @@ function showRelease({ rel, dmg }) {
   document.querySelectorAll('[data-dl="dmg"]').forEach((a) => {
     a.href = dmg.browser_download_url;
     a.title = `${dmg.name} · ${mb(dmg.size)}`;
-    a.textContent = a.hasAttribute('data-soon') ? (en ? 'Download .dmg' : 'Завантажити .dmg') : a.classList.contains('small') ? (en ? 'Download' : 'Завантажити') : en ? 'Download for macOS' : 'Завантажити для macOS';
   });
   document.querySelectorAll('[data-release-version]').forEach((el) => {
     el.textContent = `${en ? 'Version' : 'Версія'} ${version} · ${date(rel.published_at)} · ${mb(dmg.size)} · Apple Silicon. ${en ? 'After that, Consilium keeps itself up to date.' : 'Далі Consilium оновлюється сам.'}`;
@@ -163,7 +161,7 @@ fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accep
     release = { rel, dmg };
     showRelease(release);
   })
-  .catch(() => { /* no release yet: keep the coming-soon state */ });
+  .catch(() => { /* GitHub did not answer: the page keeps its own texts and links */ });
 
 applyLang();
 
@@ -176,7 +174,7 @@ if ('IntersectionObserver' in window) {
   els.forEach((el) => { el.classList.add('reveal'); io.observe(el); });
 }
 
-// Screenshot preview: a click (or Enter) on a shot opens it enlarged over the dimmed page,
+// Screenshot preview: a click on a shot (a button) opens it enlarged over the dimmed page,
 // growing out of the shot itself; a click anywhere, the close button or Esc closes it.
 {
   const lb = document.getElementById('lightbox');
@@ -193,11 +191,15 @@ if ('IntersectionObserver' in window) {
     return `translate(${dx}px, ${dy}px) scale(${a.width / b.width})`;
   };
 
+  // Everything behind the preview, so that focus and screen readers stay inside it.
+  const behind = [...document.body.children].filter((el) => el !== lb);
+
   const open = async (shot) => {
     from = shot;
     big.src = shot.currentSrc || shot.src;
     big.alt = shot.alt;
     lb.hidden = false;
+    behind.forEach((el) => { el.inert = true; });
     document.documentElement.style.overflow = 'hidden';
     try { await big.decode(); } catch (e) { /* show it anyway */ }
     if (!still.matches) {
@@ -218,15 +220,21 @@ if ('IntersectionObserver' in window) {
       lb.hidden = true;
       big.style.transform = '';
       document.documentElement.style.overflow = '';
-      if (from) from.focus({ preventScroll: true });
+      behind.forEach((el) => { el.inert = false; });
+      if (from) from.closest('button').focus({ preventScroll: true });
     };
     if (still.matches) done(); else setTimeout(done, 320);
   };
 
   document.querySelectorAll('.hero-shot img, .row-media img').forEach((shot) => {
-    shot.tabIndex = 0;
-    shot.addEventListener('click', () => open(shot));
-    shot.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(shot); } });
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `zoom ${shot.className}`.trim();
+    button.setAttribute('aria-haspopup', 'dialog');
+    shot.removeAttribute('class');
+    shot.replaceWith(button);
+    button.append(shot);
+    button.addEventListener('click', () => open(shot));
   });
   lb.addEventListener('click', close);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });

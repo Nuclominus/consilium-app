@@ -4,17 +4,22 @@ import type { RefObject } from "preact";
 import { api } from "../api";
 import { host } from "../host";
 import { buildView, chatTitle, formatDuration, initials, PROVIDER_NAMES, seatColor, seatTitle, type SessionView } from "../model";
-import { href, navigate } from "../router";
+import { type Find, href, navigate } from "../router";
 import { spaceColor } from "../spaces";
-import { isLive, type LoggedEvent, type Meta, type SessionDetail, type SessionSummary, type Space } from "../types";
+import { isLive, type Decision, type LoggedEvent, type Meta, type SessionDetail, type SessionSummary, type Space } from "../types";
 import { ContextChips, dropHandlers, useContextItems } from "./ContextPicker";
-import { depthLabel, PlusMenu, PreviousChips, roundsLabel, SeatStack, type PreviousSession } from "./HomePage";
+import { PlusMenu } from "./PlusMenu";
+import { depthLabel, PreviousChips, roundsLabel, SeatStack, type PreviousSession } from "./sessionOptions";
 import { Icon } from "./icons";
 import { MapView } from "./MapView";
 import { useMenus } from "./menu";
 import { ApprovedContext, ContextReviewCard, LibrarianCards } from "./ProjectContext";
-import { Fold, ReportView, reportMarkdown } from "./ReportView";
+import { reportMarkdown } from "../reportHtml";
+import { Fold } from "./Fold";
+import { ReportDecisions } from "./ReportDecisions";
+import { ReportView } from "./ReportView";
 import { ProgressRow, StreamView } from "./StreamView";
+import { shortError } from "../errors";
 import { t, tn } from "../i18n";
 import { pt } from "../i18n/presets";
 
@@ -31,7 +36,7 @@ interface ComposerState {
   focus: number;
 }
 
-export function SessionPage({ id, tab, meta, spaces, sessions, onChanged }: { id: string; tab: Tab; meta: Meta | null; spaces: Space[]; sessions: SessionSummary[]; onChanged: () => void }) {
+export function SessionPage({ id, tab, find, meta, spaces, sessions, decisions, onDecisionsChanged, onChanged }: { id: string; tab: Tab; /** Where a search result leads. */ find?: Find; meta: Meta | null; spaces: Space[]; sessions: SessionSummary[]; decisions: Decision[]; onDecisionsChanged: () => void; onChanged: () => void }) {
   const [detail, setDetail] = useState<SessionDetail | null>(null);
   const [events, setEvents] = useState<LoggedEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -68,6 +73,14 @@ export function SessionPage({ id, tab, meta, spaces, sessions, onChanged }: { id
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [drawer]);
+
+  // "Ask about this" in the search: the chat opens over the found place, addressed to that participant.
+  const askSeat = detail?.askable?.find((x) => x === find?.ask);
+  useEffect(() => {
+    if (!askSeat) return;
+    setComposer((c) => ({ ...c, mode: "ask", seat: askSeat, focus: c.focus + 1 }));
+    setDrawer(true);
+  }, [askSeat, find]);
 
   const load = () =>
     api.session(id).then(
@@ -215,6 +228,8 @@ export function SessionPage({ id, tab, meta, spaces, sessions, onChanged }: { id
     </span>
   ) : phase === "review" ? (
     <span class="chip warn">{t("Context ready · approve")}</span>
+  ) : running && !detail.elsewhere && view.modelQuestions.size ? (
+    <span class="chip warn">{t("Choose another model")}</span>
   ) : running ? (
     <span class="chip">
       <span class="live" aria-hidden="true" />
@@ -342,7 +357,7 @@ export function SessionPage({ id, tab, meta, spaces, sessions, onChanged }: { id
             </a>
           </header>
           <div class={`pane-body${detail.regenerating ? " regenerating" : ""}`}>
-            {tab === "report" ? <ReportView detail={detail} view={view} branches={sessions.filter((s) => s.parent?.id === id)} running={running} scenarioTitle={scenario?.title} stanceTitles={stanceTitles} mapHref={tabLink("map")} onAsk={canAsk ? askFrom : undefined} /> : <MapView detail={detail} view={view} stanceTitles={stanceTitles} />}
+            {tab === "report" ? <ReportView find={find} detail={detail} view={view} branches={sessions.filter((s) => s.parent?.id === id)} running={running} scenarioTitle={scenario?.title} stanceTitles={stanceTitles} mapHref={tabLink("map")} decisions={!live && view.report ? <ReportDecisions id={id} decisions={decisions} sessions={sessions} meta={meta} onChanged={onDecisionsChanged} /> : null} onAsk={canAsk ? askFrom : undefined} /> : <MapView detail={detail} view={view} stanceTitles={stanceTitles} />}
           </div>
         </section>
       )}
@@ -359,7 +374,7 @@ function RegenerateReport({ id, detail, onStarted }: { id: string; detail: Sessi
   const [error, setError] = useState<string | null>(null);
   const busy = !!detail.regenerating;
   const failure = error ?? detail.regenerateError ?? null;
-  const label = busy ? t("The moderator is writing the report again…") : failure ? t("Failed: {error}", { error: failure }) : t("Regenerate the report (dev)");
+  const label = busy ? t("The moderator is writing the report again…") : failure ? t("Failed: {error}", { error: shortError(failure, t) }) : t("Regenerate the report (dev)");
   return (
     <button
       type="button"

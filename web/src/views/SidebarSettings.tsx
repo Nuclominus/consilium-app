@@ -204,6 +204,11 @@ export function SidebarSettings({ version, devTools, limits, loading, rail, onEx
               <span class="grow">{t("Agent settings")}</span>
               <Icon name="chevronRight" size={14} stroke={2} />
             </a>
+            <a class="menu-item" role="menuitem" href="/panels" onClick={() => setOpen(false)}>
+              <Icon name="panels" size={16} />
+              <span class="grow">{t("Participant panels")}</span>
+              <Icon name="chevronRight" size={14} stroke={2} />
+            </a>
             {devTools && (
               <a class="menu-item" role="menuitem" href="/eval" onClick={() => setOpen(false)}>
                 <Icon name="check" size={16} />

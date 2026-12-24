@@ -111,20 +111,25 @@ img { display: block; max-width: 100%; height: auto; }
 /* Feature rows: one big framed crop + short text, sides alternate */
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 48px; padding-top: 88px; }
 .row-media { flex: 2 1 640px; min-width: 0; position: relative; padding: 28px; border-radius: 28px; background: var(--frame-bg); display: flex; align-items: center; justify-content: center; }
+.row-media > img, .row-media > .zoom { width: 100%; }
 .row-media img { width: 100%; border-radius: 16px; border: 1px solid var(--line-2); box-shadow: var(--shadow-pop); }
-.row-media .float { position: absolute; right: -18px; bottom: -28px; width: 190px; border-radius: 14px; }
+.row-media > .float { position: absolute; right: -18px; bottom: -28px; width: 190px; }
+.row-media .float img, .row-media img.float { border-radius: 14px; }
 .row-media.pair { gap: 16px; align-items: flex-start; }
-.row-media .pair-a { width: 58%; margin-top: 12%; }
-.row-media .pair-b { width: 40%; }
+.row-media > .pair-a { width: 58%; margin-top: 12%; }
+.row-media > .pair-b { width: 40%; }
 .row-text { flex: 1 1 320px; min-width: 0; max-width: 400px; }
 .kicker { margin: 0 0 12px; font-size: 15px; font-weight: 600; color: var(--green); }
 .kicker .new { display: inline-block; margin-right: 6px; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); font-size: 11px; letter-spacing: .04em; text-transform: uppercase; vertical-align: 1px; }
-.row-media img.narrow { width: auto; max-width: min(100%, 420px); }
+.row-media > .narrow { width: auto; max-width: min(100%, 420px); }
 .row-text h2 { font-size: clamp(28px, 3.2vw, 38px); line-height: 1.15; margin-bottom: 14px; }
 .row-text p:last-child { margin: 0; font-size: 19px; color: var(--ink-2); }
 
 /* Screenshot preview: click a shot to see it enlarged over the dimmed page */
-.hero-shot img, .row-media img { cursor: zoom-in; }
+.zoom { display: block; padding: 0; border: 0; background: none; font: inherit; cursor: zoom-in; }
+.hero-shot .zoom { width: 100%; }
+.hero-shot .zoom:focus-visible { outline-offset: -4px; }
+.zoom img { display: block; }
 .lightbox { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 4vh 4vw; background: rgba(8, 14, 22, .72); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); cursor: zoom-out; opacity: 0; transition: opacity .28s var(--ease); }
 .lightbox[hidden] { display: none; }
 .lightbox.open { opacity: 1; }
@@ -164,7 +169,18 @@ img { display: block; max-width: 100%; height: auto; }
   .hero { padding-top: 48px; }
   .row { gap: 28px; padding-top: 56px; }
   .row-media { padding: 10px; border-radius: 20px; }
-  .row-media .float { width: 120px; right: -8px; bottom: -18px; }
+  .row-media > .float { width: 120px; right: -8px; bottom: -18px; }
   .row-media.pair { gap: 10px; }
   .band { padding: 40px 24px; }
+}
+
+/* The Ukrainian header needs 400px at full size. */
+@media (max-width: 400px) {
+  .topbar-in { gap: 8px; }
+  .topbar .brand { gap: 6px; min-width: 38px; min-height: 38px; font-size: 13px; }
+  .topbar .brand .mark { width: 24px; height: 24px; }
+  .lang-btn + .icon-btn { margin-left: 0; }
+}
+@media (max-width: 374px) {
+  .topbar .brand span { display: none; }
 }

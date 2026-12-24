@@ -1,0 +1,66 @@
+/* Motion: state changes ease instead of jumping */
+.btn, .pill, .chip, .session-link, .side-link, .side-icon, .rail-btn, .menu-item, .scen-item, .icon-btn, .send-btn, .panel-pill, .scenario-pill, .result-card, .starters button, .ctx-chip, .seg > * {
+  transition: background-color var(--mid) var(--ease), color var(--mid) var(--ease), border-color var(--mid) var(--ease),
+    box-shadow var(--mid) var(--ease), opacity var(--mid) var(--ease), transform var(--mid) var(--ease), filter var(--mid) var(--ease);
+}
+.btn:active:not(:disabled), .send-btn:active:not(:disabled), .icon-btn:active, .pill:active { transform: scale(.96); transition-duration: 80ms; }
+
+/* New content fades and rises into place; a list staggers through --i. */
+@keyframes enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+.enter { animation: enter var(--mid) var(--ease) both; animation-delay: calc(var(--i, 0) * 35ms); }
+.loading { animation: fade var(--mid) var(--ease) 200ms both; }
+.msg.enter { animation-duration: var(--slow); }
+
+/* View transitions: page changes morph between layouts. */
+::view-transition-group(*) { animation-duration: var(--slow); animation-timing-function: var(--ease); }
+html[data-vt="page"]::view-transition-old(root) { animation: var(--fast) var(--ease-in-out) both vt-out; }
+html[data-vt="page"]::view-transition-new(root) { animation: var(--mid) var(--ease) both vt-in; }
+@keyframes vt-out { to { opacity: 0; transform: translateY(-4px); } }
+@keyframes vt-in { from { opacity: 0; transform: translateY(8px); } }
+/* The sidebar stays put while pages change; only its highlight moves. */
+::view-transition-old(sidebar) { animation: none; opacity: 0; }
+::view-transition-new(sidebar) { animation: none; }
+::view-transition-group(sidebar) { animation: none; }
+/* The settings menu stays open over the sidebar while the theme changes: without its own
+   name the sidebar's snapshot is painted above it and the menu blinks out. */
+::view-transition-old(settings-menu) { animation: none; opacity: 0; }
+::view-transition-new(settings-menu) { animation: none; }
+::view-transition-group(settings-menu) { animation: none; }
+
+/* Named only while a space switch runs: a permanent name would lift these parts above the menus
+   in every other transition (a panel change drew its menu under the composer). */
+html[data-vt="space"] .home-hero { view-transition-name: home-hero; }
+html[data-vt="space"] .composer { view-transition-name: composer; }
+html[data-vt="space"] .librarian-hint { view-transition-name: librarian-hint; }
+html[data-vt="space"] .starters { view-transition-name: starters; }
+/* Switching spaces on the home screen: the title crossfades at its own size (no stretching), the
+   composer, hint and starters glide to their new places, and the hint fades in or out. */
+::view-transition-old(home-hero), ::view-transition-new(home-hero) { width: auto; height: auto; inset-inline: 0; margin-inline: auto; }
+::view-transition-old(home-hero) { animation: var(--mid) var(--ease-in-out) both vt-hero-out; }
+::view-transition-new(home-hero) { animation: var(--slow) var(--ease) both vt-hero-in; }
+@keyframes vt-hero-out { to { opacity: 0; transform: translateY(-6px) scale(.985); filter: blur(2px); } }
+@keyframes vt-hero-in { from { opacity: 0; transform: translateY(8px) scale(.985); filter: blur(2px); } }
+::view-transition-old(librarian-hint), ::view-transition-new(librarian-hint),
+::view-transition-old(starters), ::view-transition-new(starters),
+::view-transition-old(composer), ::view-transition-new(composer) { height: 100%; width: 100%; object-fit: none; object-position: top center; }
+::view-transition-new(librarian-hint):only-child { animation: var(--slow) var(--ease) both vt-in; }
+::view-transition-old(librarian-hint):only-child { animation: var(--mid) var(--ease-in-out) both vt-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}
+
+/* macOS app window: hidden title bar, so a strip across the top drags the window; traffic lights sit in it. */
+:root { --tb: 0px; }
+html.desktop-mac { --tb: 40px; }
+/*
+ * macOS window: a 40px title strip across the whole top. It has its own tinted background and a
+ * bottom border, so the draggable area is visible; the sidebar and the page start under it.
+ * The dossier window draws its own title bar and opts out.
+ */
+html.desktop-mac body:not(:has(.dossier-page)) { padding-top: var(--tb); }
+html.desktop-mac body::before { content: ""; position: fixed; inset: 0 0 auto 0; height: var(--tb); background: transparent; -webkit-app-region: drag; z-index: 100; }
+html.desktop-mac body:not(:has(.dossier-page))::before { background: var(--titlebar); backdrop-filter: blur(12px); border-bottom: 1px solid var(--line-2); box-sizing: border-box; transition: background-color var(--mid) var(--ease), border-color var(--mid) var(--ease); }
+html.desktop-mac .app { height: calc(100vh - var(--tb)); }

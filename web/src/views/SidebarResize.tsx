@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { t } from "../i18n";
+import { readSetting, saveSetting } from "../viewSettings";
 
 const WIDTH_KEY = "consilium-sidebar-width";
 export const SIDEBAR_DEFAULT = 248;
@@ -11,21 +12,12 @@ const maxWidth = () => Math.max(MIN, Math.floor(window.innerWidth / 4));
 const clamp = (w: number) => Math.round(Math.min(maxWidth(), Math.max(MIN, w)));
 
 function stored(): number {
-  try {
-    const v = Number(localStorage.getItem(WIDTH_KEY));
-    return Number.isFinite(v) && v > 0 ? v : SIDEBAR_DEFAULT;
-  } catch {
-    return SIDEBAR_DEFAULT;
-  }
+  const v = Number(readSetting(WIDTH_KEY));
+  return Number.isFinite(v) && v > 0 ? v : SIDEBAR_DEFAULT;
 }
 
 function save(w: number) {
-  try {
-    if (w === SIDEBAR_DEFAULT) localStorage.removeItem(WIDTH_KEY);
-    else localStorage.setItem(WIDTH_KEY, String(w));
-  } catch {
-    // Private mode: lasts until reload.
-  }
+  saveSetting(WIDTH_KEY, w === SIDEBAR_DEFAULT ? null : String(w));
 }
 
 /**
@@ -37,7 +29,7 @@ export function SidebarResizer() {
   const [wanted, setWanted] = useState(stored);
   const [, setViewport] = useState(0);
   const [dragging, setDragging] = useState(false);
-  const start = useRef<{ x: number; w: number } | null>(null);
+  const start = useRef<{ x: number; w: number; moved: boolean } | null>(null);
   const shown = clamp(wanted);
 
   useEffect(() => {
@@ -76,16 +68,18 @@ export function SidebarResizer() {
         if (e.button !== 0) return;
         e.preventDefault();
         (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-        start.current = { x: e.clientX, w: shown };
+        start.current = { x: e.clientX, w: shown, moved: false };
         setDragging(true);
       }}
       onPointerMove={(e) => {
-        if (!start.current) return;
+        if (!start.current || (!start.current.moved && e.clientX === start.current.x)) return;
+        start.current.moved = true;
         setWanted(clamp(start.current.w + e.clientX - start.current.x));
       }}
       onPointerUp={(e) => {
         if (!start.current) return;
-        set(start.current.w + e.clientX - start.current.x);
+        // A click without a drag must not replace the chosen width with the narrower one shown now.
+        if (start.current.moved || e.clientX !== start.current.x) set(start.current.w + e.clientX - start.current.x);
         start.current = null;
         setDragging(false);
       }}

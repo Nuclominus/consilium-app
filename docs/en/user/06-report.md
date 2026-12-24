@@ -77,6 +77,7 @@ You can make several branches, and branch from a branch too. A branch keeps the 
 
 - **The next question with the same line-up:** the box under the chat, in the New consilium mode.
 - **A new question with this report:** the report goes to the participants as context.
+- **Write down a decision:** the button under the report's text. Consilium reminds you to check whether it came true. More in ["Decisions"](10-decisions.md).
 - **The same question regularly:** "Repeat on a schedule…" in the session menu. The report of such a consilium opens with a section "What changed since last time". More in ["Sessions"](07-sessions.md#a-consilium-on-a-schedule).
 
 ## Export

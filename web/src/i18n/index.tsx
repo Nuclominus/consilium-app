@@ -1,5 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import { host } from "../host";
+import { readSetting, saveSetting } from "../viewSettings";
 import { uk, type Entry } from "./uk";
 
 /**
@@ -13,12 +14,8 @@ const KEY = "consilium-lang";
 const EVENT = "consilium-lang";
 
 function stored(): Lang | null {
-  try {
-    const v = localStorage.getItem(KEY);
-    return v === "uk" || v === "en" ? v : null;
-  } catch {
-    return null;
-  }
+  const v = readSetting(KEY);
+  return v === "uk" || v === "en" ? v : null;
 }
 
 /** Ukrainian until the person picks English: the app was Ukrainian-only before. */
@@ -74,11 +71,7 @@ export function initLang(): void {
 }
 
 export function setLang(next: Lang): void {
-  try {
-    localStorage.setItem(KEY, next);
-  } catch {
-    // Private mode: the choice lasts until reload.
-  }
+  saveSetting(KEY, next);
   apply(next);
 }
 

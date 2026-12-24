@@ -1,6 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import type { Space } from "./types";
 import { t } from "./i18n";
+import { readSetting, saveSetting } from "./viewSettings";
 
 const CURRENT_KEY = "consilium-space";
 const CHANGE = "consilium-space-change";
@@ -34,13 +35,7 @@ export const budgetTokens = (kb: number) => t("≈{n}k tokens", { n: Math.round(
 
 /** The space the person works in now (this browser), shared by the sidebar and the home screen. */
 export function useCurrentSpace(): [string | null, (id: string | null) => void] {
-  const read = () => {
-    try {
-      return localStorage.getItem(CURRENT_KEY);
-    } catch {
-      return null;
-    }
-  };
+  const read = () => readSetting(CURRENT_KEY);
   const [id, setId] = useState<string | null>(read);
   useEffect(() => {
     const on = () => setId(read());
@@ -48,12 +43,7 @@ export function useCurrentSpace(): [string | null, (id: string | null) => void] 
     return () => removeEventListener(CHANGE, on);
   }, []);
   const set = (next: string | null) => {
-    try {
-      if (next) localStorage.setItem(CURRENT_KEY, next);
-      else localStorage.removeItem(CURRENT_KEY);
-    } catch {
-      // Private mode: lasts until reload.
-    }
+    saveSetting(CURRENT_KEY, next || null);
     setId(next);
     dispatchEvent(new Event(CHANGE));
   };

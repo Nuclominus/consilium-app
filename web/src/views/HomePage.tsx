@@ -1,29 +1,36 @@
-import { Skel } from "./Skeleton";
+import type { RefObject } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { ComponentChildren, RefObject } from "preact";
-import { api } from "../api";
-import { host } from "../host";
-import { withTransition } from "../motion";
-import { chatTitle, initials, PROVIDER_NAMES, providerLine, seatColor } from "../model";
-import { href, navigate } from "../router";
-import { UnreadableConnections } from "./Onboarding";
-import { budgetLabel, SpaceBadge, spaceColor } from "../spaces";
-import type { Depth, Meta, MetaPanel, MetaRole, SessionSummary, Space, Usage } from "../types";
-import { hotLimits, type HotLimit } from "../limits";
-import { defaultSchedule, scheduleLabel, type Schedule } from "../schedule";
-import { ScheduleForm } from "./ScheduleForm";
-import { ContextChips, dropHandlers, useContextItems } from "./ContextPicker";
-import { AppLinks } from "./AppLinks";
-import { Icon } from "./icons";
-import { Logo } from "./Logo";
-import { useMenus } from "./menu";
-import { MentionInput, type MentionInputHandle } from "./MentionInput";
-import { ModelSelect } from "./ModelSelect";
-import { lineupOf, MAX_SEATS, newSeat, RoleEditor, RoleSelect, sameLineup, SeatModelSelect, uniqueId, type LineupSeat } from "./PanelEditor";
-import { locale, t, tn } from "../i18n";
+import { api, type LaunchBody } from "../api";
+import { launchForecast, providerName, useForecastHistory } from "../forecast";
+import { t, tn } from "../i18n";
 import { pt } from "../i18n/presets";
-
-const DEFAULT_PANEL = "expert";
+import { type HotLimit, hotLimits } from "../limits";
+import { withTransition } from "../motion";
+import { href, navigate } from "../router";
+import { defaultSchedule, scheduleLabel } from "../schedule";
+import { budgetLabel, SpaceBadge, spaceColor } from "../spaces";
+import { clearDraft, type HomeDraft, useDraft } from "../draft";
+import { DEFAULT_PANEL, lineupChanged, lineupOf, type LineupSeat, offeredPanels, sameLineup } from "../lineup";
+import { draftOf } from "../panels";
+import type { Meta, PanelDraft, Space, Usage } from "../types";
+import { AppLinks } from "./AppLinks";
+import { ContextChips, dropHandlers, type useContextItems } from "./ContextPicker";
+import { FoldBox } from "./FoldBox";
+import { HeroSkeleton, HomeSkeleton } from "./HomeSkeleton";
+import { ForecastCard, ForecastSummary, PlannedLaunches } from "./LaunchForecast";
+import { LimitWarning } from "./LimitWarning";
+import { Logo } from "./Logo";
+import { MentionInput, type MentionInputHandle } from "./MentionInput";
+import { UnreadableConnections } from "./Onboarding";
+import { RoleEditor } from "./PanelEditor";
+import { SavePanelDialog } from "./PanelForm";
+import { PanelMenu } from "./PanelMenu";
+import { PlusMenu } from "./PlusMenu";
+import { ScenarioMenu } from "./ScenarioMenu";
+import { ScheduleForm } from "./ScheduleForm";
+import { Icon } from "./icons";
+import { useMenus } from "./menu";
+import { depthLabel, PreviousChips, type PreviousSession, roundsLabel, SeatStack } from "./sessionOptions";
 
 type MenuName = "plus" | "panel" | "scenario" | "repeat";
 
@@ -34,7 +41,6 @@ const STARTERS: { label: string; panel: string }[] = [
   { label: "Expert panel", panel: "expert-panel" },
 ];
 
-
 /** What the librarians will do, under the input line: one per space, each with its own limit. */
 function librarianHint(spaces: Space[]): string {
   if (spaces.length === 1) {
@@ -43,58 +49,6 @@ function librarianHint(spaces: Space[]): string {
     return `${what} · ${t("up to {size}", { size: budgetLabel(s.budgetKb) })}${s.assets ? ` · ${t("images and PDFs separately")}` : ""}`;
   }
   return t("Librarians will pick files from {list}, each with its own limit", { list: spaces.map((s) => `${s.name} (${t("up to {size}", { size: budgetLabel(s.budgetKb) })})`).join(t(" and ")) });
-}
-
-export const DEPTHS: { id: Depth; label: string }[] = [
-  { id: "fast", label: "Fast" },
-  { id: "standard", label: "Standard" },
-  { id: "deep", label: "Deep" },
-];
-
-/** What a depth changes, under its control: how thorough every turn of every participant is. */
-const DEPTH_HINTS: Record<Depth, string> = {
-  fast: "every turn: up to ~200 words, at most two searches",
-  standard: "every turn: up to ~400 words, key facts checked",
-  deep: "every turn: up to ~700 words, several sources per claim",
-};
-
-export interface PreviousSession {
-  id: string;
-  question: string;
-  title?: string;
-}
-
-/** Chips for earlier sessions whose reports go along as context. */
-export function PreviousChips({ items, current, onRemove }: { items: PreviousSession[]; current?: string; onRemove: (id: string) => void }) {
-  return (
-    <>
-      {items.map((p) => (
-        <span key={p.id} class="ctx-chip enter" title={p.question}>
-          <span class="kind">{t("Session")}</span>
-          <span class="label">{p.id === current ? t("this session's report") : chatTitle(p)}</span>
-          <button type="button" aria-label={t("Remove session {title}", { title: chatTitle(p) })} onClick={() => onRemove(p.id)}>
-            ×
-          </button>
-        </span>
-      ))}
-    </>
-  );
-}
-
-export const roundsLabel = (n: number) => (n === 0 ? t("no critique") : tn(n, "{n} critique round", "{n} critique rounds"));
-
-/** A depth's label in the interface language. */
-export const depthLabel = (d: Depth | undefined) => t(DEPTHS.find((x) => x.id === d)?.label ?? "Standard");
-
-/** Three seat dots, like the logo: the panel at a glance. */
-export function SeatStack({ count }: { count: number }) {
-  return (
-    <span class="stack" aria-hidden="true">
-      {Array.from({ length: Math.min(count, 4) }, (_, i) => (
-        <span key={i} style={`background:${seatColor(i)}`} />
-      ))}
-    </span>
-  );
 }
 
 export function HomePage({
@@ -108,6 +62,8 @@ export function HomePage({
   onSettings,
   followUp = null,
   onFollowUpTaken,
+  draft,
+  ctx,
   usage = null,
 }: {
   meta: Meta | null;
@@ -122,24 +78,26 @@ export function HomePage({
   /** A session from the sidebar menu whose report goes along with the next question. */
   followUp?: PreviousSession | null;
   onFollowUpTaken?: () => void;
+  /** Kept by the app, so the question and the line-up survive a visit to another page. */
+  draft: HomeDraft;
+  ctx: ReturnType<typeof useContextItems>;
   /** Last known subscription limits, checked again right before a Deep Research launch. */
   usage?: Usage | null;
 }) {
-  const [question, setQuestion] = useState("");
-  /** Spaces tagged in the question, by the tags themselves, not by matching the text. */
-  const [tagged, setTagged] = useState<string[]>([]);
-  const ctx = useContextItems();
-  const [panelId, setPanelId] = useState<string>(DEFAULT_PANEL);
-  const [scenarioId, setScenarioId] = useState<string | null>(null);
-  const [rounds, setRounds] = useState<number | null>(null);
-  const [depth, setDepth] = useState<Depth | null>(null);
-  const [anonymous, setAnonymous] = useState<boolean | null>(null);
-  const [earlyStop, setEarlyStop] = useState<boolean | null>(null);
-  /** Seat ids with Deep Research on; null = as the panel says. */
-  const [research, setResearch] = useState<string[] | null>(null);
-  /** The seats as the person arranged them; null = the panel's own. */
-  const [lineup, setLineup] = useState<LineupSeat[] | null>(null);
-  const [previous, setPrevious] = useState<PreviousSession[]>([]);
+  const [question, setQuestion] = useDraft(draft, "question");
+  const [tagged, setTagged] = useDraft(draft, "tagged");
+  const [panelId, setPanelId] = useDraft(draft, "panelId");
+  const [scenarioId, setScenarioId] = useDraft(draft, "scenarioId");
+  const [rounds, setRounds] = useDraft(draft, "rounds");
+  const [depth, setDepth] = useDraft(draft, "depth");
+  const [anonymous, setAnonymous] = useDraft(draft, "anonymous");
+  const [earlyStop, setEarlyStop] = useDraft(draft, "earlyStop");
+  const [research, setResearch] = useDraft(draft, "research");
+  const [lineup, setLineup] = useDraft(draft, "lineup");
+  const [moderator, setModerator] = useDraft(draft, "moderator");
+  const [models, setModels] = useDraft(draft, "models");
+  const [saving, setSaving] = useState<PanelDraft | null>(null);
+  const [previous, setPrevious] = useDraft(draft, "previous");
   useEffect(() => {
     if (!followUp) return;
     const p = { id: followUp.id, question: followUp.question, ...(followUp.title ? { title: followUp.title } : {}) };
@@ -147,11 +105,8 @@ export function HomePage({
     onFollowUpTaken?.();
     input.current?.focus();
   }, [followUp]);
-  /** Ask the same question again on this schedule; null = an ordinary question. */
-  const [repeat, setRepeat] = useState<Schedule | null>(null);
+  const [repeat, setRepeat] = useDraft(draft, "repeat");
   const [rolesOpen, setRolesOpen] = useState(false);
-  /** Chosen models: participant id, or "@moderator"; missing = as the panel says. */
-  const [models, setModels] = useState<Record<string, string>>({});
   const [mention, setMention] = useState<{ query: string; active: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -163,13 +118,24 @@ export function HomePage({
   const [drag, setDrag] = useState(false);
   const menus = useMenus<MenuName>();
   const input = useRef<MentionInputHandle | null>(null);
+  const history = useForecastHistory(!!meta?.devTools && !!question.trim());
+  /** What "Replace" in the forecast changed, and the line-up to go back to. */
+  const [swap, setSwap] = useState<{ before: LineupSeat[] | null; after: LineupSeat[]; text: string } | null>(null);
+  /** Grows with every planned launch: a new input field starts empty. */
+  const [planned, setPlanned] = useState(0);
 
-  const panel = useMemo(() => meta?.panels.find((p) => p.id === panelId) ?? meta?.panels[0], [meta, panelId]);
+  const panel = useMemo(() => {
+    const found = meta?.panels.find((p) => p.id === panelId) ?? meta?.panels.find((p) => p.id === DEFAULT_PANEL) ?? meta?.panels[0];
+    return found && moderator ? { ...found, moderator } : found;
+  }, [meta, panelId, moderator]);
   useEffect(() => {
-    if (meta && !meta.panels.some((p) => p.id === panelId) && meta.panels[0]) setPanelId(meta.panels[0].id);
-  }, [meta, panelId]);
+    if (panel && panel.id !== panelId) setPanelId(panel.id);
+  }, [panel, panelId]);
   // A panel brings its own scenario and round count until the person changes them.
+  const settled = useRef(panelId);
   useEffect(() => {
+    if (settled.current === panelId) return;
+    settled.current = panelId;
     setScenarioId(null);
     setRounds(null);
     setDepth(null);
@@ -177,9 +143,10 @@ export function HomePage({
     setEarlyStop(null);
     setResearch(null);
     setLineup(null);
+    setModerator(null);
     setModels({});
   }, [panelId]);
-  useEffect(() => input.current?.focus(), [space?.id]);
+  useEffect(() => input.current?.focus(), [space?.id, planned]);
 
 
   if (metaError) return <div class="home"><div class="error">{t("Could not load the panels: {error}", { error: metaError })}</div></div>;
@@ -195,6 +162,7 @@ export function HomePage({
   const earlyStopNow = earlyStopForced ?? earlyStop ?? panel.rounds.early_stop;
   const seats = lineup ?? lineupOf(panel);
   const customLineup = !sameLineup(seats, lineupOf(panel));
+  const changed = lineupChanged(panel, { seats, moderator, models });
   const panelResearch = panel.participants.filter((p) => p.deep_research).map((p) => p.id);
   /** Only seats still in the line-up count. */
   const researchNow = (research ?? panelResearch).filter((id) => seats.some((s) => s.id === id));
@@ -221,34 +189,99 @@ export function HomePage({
       return next;
     });
 
+  /** Everything chosen for this question, as a panel that would bring it back. */
+  const currentDraft = (): PanelDraft => {
+    const base = draftOf(panel);
+    const sides = scenarioMeta?.stances ?? {};
+    return {
+      ...base,
+      name: "",
+      scenario,
+      rounds: { critique, early_stop: earlyStopNow },
+      anonymous_critique: anonymousNow,
+      depth: depthNow,
+      moderator: { ...panel.moderator, ...(models["@moderator"] ? { model: models["@moderator"] } : {}) },
+      participants: seats.map(({ stance, ...s }) => {
+        const model = customLineup ? s.model : (models[s.id] ?? s.model);
+        const transport = base.participants.find((p) => p.id === s.id)?.transport;
+        return { ...s, ...(model ? { model } : {}), ...(stance && sides[stance] ? { stance } : {}), ...(transport ? { transport } : {}), ...(researchNow.includes(s.id) ? { deep_research: true } : {}) };
+      }),
+      spaces: [],
+    };
+  };
+  const useOnce = (d: PanelDraft) => {
+    setLineup(d.participants.map(({ id, provider, role, model, stance }) => ({ id, provider, role, ...(model ? { model } : {}), ...(stance ? { stance } : {}) })));
+    setResearch(d.participants.filter((p) => p.deep_research).map((p) => p.id));
+    setDepth(d.depth);
+    setModels({});
+    setModerator(JSON.stringify(d.moderator) === JSON.stringify(panel.moderator) ? moderator : d.moderator);
+    setSaving(null);
+  };
+
+  const launchBody = (withoutResearch: boolean): LaunchBody => ({
+    question: question.trim(),
+    panel: panel.id,
+    ...(scenario !== panel.scenario ? { scenario } : {}),
+    ...(critique !== panel.rounds.critique ? { rounds: critique } : {}),
+    ...(depthNow !== panel.depth ? { depth: depthNow } : {}),
+    ...(anonymousNow !== panel.anonymousCritique ? { anonymous: anonymousNow } : {}),
+    ...(earlyStopForced === undefined && earlyStopNow !== panel.rounds.early_stop ? { earlyStop: earlyStopNow } : {}),
+    ...(withoutResearch ? { research: [] } : researchChanged ? { research: researchNow } : {}),
+    ...(customLineup ? { participants: seats } : {}),
+    ...(moderator ? { moderator } : {}),
+    ...(modelsForRequest() ? { models: modelsForRequest() } : {}),
+    ...(previous.length ? { previous: previous.map((p) => p.id) } : {}),
+    ...(repeat ? { repeat } : {}),
+    ...ctx.request(),
+    ...(space ? { space: space.id } : {}),
+    ...(contextSpaces.length ? { spaces: contextSpaces.map((x) => x.id) } : {}),
+  });
+
   const launch = async (withoutResearch = false) => {
     setLimitWarn(null);
     setBusy(true);
     setError(null);
     try {
-      const { id } = await api.start({
-        question: question.trim(),
-        panel: panel.id,
-        ...(scenario !== panel.scenario ? { scenario } : {}),
-        ...(critique !== panel.rounds.critique ? { rounds: critique } : {}),
-        ...(depthNow !== panel.depth ? { depth: depthNow } : {}),
-        ...(anonymousNow !== panel.anonymousCritique ? { anonymous: anonymousNow } : {}),
-        ...(earlyStopForced === undefined && earlyStopNow !== panel.rounds.early_stop ? { earlyStop: earlyStopNow } : {}),
-        ...(withoutResearch ? { research: [] } : researchChanged ? { research: researchNow } : {}),
-        ...(customLineup ? { participants: seats } : {}),
-        ...(modelsForRequest() ? { models: modelsForRequest() } : {}),
-        ...(previous.length ? { previous: previous.map((p) => p.id) } : {}),
-        ...(repeat ? { repeat } : {}),
-        ...ctx.request(),
-        ...(space ? { space: space.id } : {}),
-        ...(contextSpaces.length ? { spaces: contextSpaces.map((x) => x.id) } : {}),
-      });
+      const { id } = await api.start(launchBody(withoutResearch));
+      clearDraft(draft);
+      ctx.forget();
       onStarted();
       navigate(href({ page: "session", id, tab: "stream" }));
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
     }
+  };
+
+  const forecast = meta.devTools && question.trim() ? launchForecast(history, usage, { depth: depthNow, rounds: critique, earlyStop: earlyStopNow, seats, research: researchNow, moderator: panel.moderator.provider }) : null;
+  const replace = (from: string, to: string) => {
+    const name = (s: LineupSeat) => pt(meta.roles.find((r) => r.id === s.role)?.title) ?? s.role;
+    const after = seats.map((s): LineupSeat => {
+      if (s.provider === from) return { ...s, provider: to as LineupSeat["provider"], model: undefined };
+      return customLineup ? s : { ...s, model: models[s.id] ?? s.model };
+    });
+    const text = seats.filter((s) => s.provider === from).map((s) => t("{role}: {to} instead of {from}", { role: name(s), to: providerName(to), from: providerName(from) }));
+    setSwap({ before: lineup, after, text: text.join("; ") });
+    setLineup(after);
+  };
+  /** The launch waits on the server, and the input is free for another question. */
+  const startAt = async (at: string) => {
+    if (ctx.busy) return setError(t("Wait, the context is still loading."));
+    setBusy(true);
+    setError(null);
+    try {
+      await api.plan(at, launchBody(false));
+      setQuestion("");
+      setTagged([]);
+      draft.content = [];
+      setPrevious([]);
+      setRepeat(null);
+      for (const i of ctx.items) ctx.remove(i.key);
+      setPlanned((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+    setBusy(false);
   };
 
   const start = async (e?: Event) => {
@@ -311,7 +344,9 @@ export function HomePage({
             </div>
           )}
           <MentionInput
+            key={planned}
             handle={input}
+            initial={draft.content as Node[]}
             placeholder={
               drag
                 ? t("Drop to add the files to the context")
@@ -320,7 +355,8 @@ export function HomePage({
                   : `${t("Ask the consilium a question…")}${spaces.length ? ` ${t("(@ adds a space)")}` : ""}`
             }
             colorOf={(x) => spaceColor(spaces, x.id)}
-            onChange={(t, ids) => {
+            onChange={(t, ids, content) => {
+              draft.content = content;
               setQuestion(t);
               setTagged(ids);
               if (error) setError(null);
@@ -356,7 +392,7 @@ export function HomePage({
             <button type="button" class="icon-btn" aria-label={t("Add context")} title={t("Files, links, a previous session")} aria-expanded={menus.open === "plus"} onClick={() => menus.toggle("plus")}>
               <Icon name="plus" stroke={2} />
             </button>
-            <button type="button" class="panel-pill" aria-expanded={menus.open === "panel"} onClick={() => menus.toggle("panel")} title={customLineup ? t("{name}, custom lineup", { name: pt(panel.name) }) : pt(panel.name)}>
+            <button type="button" class="panel-pill" aria-expanded={menus.open === "panel"} onClick={() => menus.toggle("panel")} title={changed ? t("{name}, custom lineup", { name: pt(panel.name) }) : pt(panel.name)}>
               <SeatStack count={seats.length} />
               {tn(seats.length, "{n} participant", "{n} participants")}
               <Icon name="chevronDown" size={14} stroke={2} />
@@ -373,6 +409,7 @@ export function HomePage({
               )}
               <Icon name="chevronDown" size={14} stroke={2} />
             </button>
+            {forecast && <ForecastSummary forecast={forecast} />}
             <button type="submit" class="send-btn" aria-label={sendLabel} title={sendLabel} disabled={busy || ctx.busy || !question.trim()}>
               {busy ? <span class="dots" style="--c:currentColor"><i /><i /><i /></span> : <Icon name="send" stroke={2.2} />}
             </button>
@@ -424,9 +461,12 @@ export function HomePage({
             panel={panel}
             scenario={scenario}
             seats={seats}
-            custom={customLineup}
+            changed={changed}
+            space={space}
+            onSave={() => (menus.set(null), setSaving(currentDraft()))}
             models={models}
-            onPick={(id) => (id !== panel.id ? withTransition(() => setPanelId(id)) : setLineup(null))}
+            onPick={(id) => withTransition(() => setPanelId(id))}
+            onReset={() => (setLineup(null), setModerator(null), setModels({}))}
             onSeats={(s) => setLineup(s)}
             onModel={pickModel}
             onEditRoles={() => (menus.set(null), setRolesOpen(true))}
@@ -472,15 +512,49 @@ export function HomePage({
           )}
         </div>
 
-        <Fold open={!!limitWarn}>
+        {meta.devTools && (
+          <div class="forecast-fold">
+            <FoldBox open={!!forecast}>
+              {forecast && (
+                <ForecastCard
+                  forecast={forecast}
+                  depth={depthNow}
+                  onDepth={setDepth}
+                  onReplace={replace}
+                  onStartAt={(at) => void startAt(at)}
+                  swapped={swap && lineup === swap.after ? swap.text : null}
+                  onUndo={() => setLineup(swap!.before)}
+                  onLineup={() => menus.set("panel")}
+                  busy={busy}
+                />
+              )}
+            </FoldBox>
+            <PlannedLaunches stamp={planned} onStarted={onStarted} onRemoved={() => input.current?.focus()} />
+          </div>
+        )}
+        <FoldBox open={!!limitWarn}>
           {shownWarn.current && <LimitWarning hot={shownWarn.current} onStart={() => void launch()} onWithout={() => void launch(true)} onCancel={() => setLimitWarn(null)} />}
-        </Fold>
+        </FoldBox>
         {error && (
           <div class="error form-error enter" role="alert">
             {error}
           </div>
         )}
         <div class="starters">
+          {offeredPanels(meta.panels, space).map((p) => (
+            <button
+              type="button"
+              key={p.id}
+              class="offered"
+              onClick={() => {
+                withTransition(() => setPanelId(p.id));
+                menus.set("panel");
+                input.current?.focus();
+              }}
+            >
+              {pt(p.name)}
+            </button>
+          ))}
           {STARTERS.filter((s) => meta.panels.some((p) => p.id === s.panel)).map((s) => (
             <button
               type="button"
@@ -496,480 +570,22 @@ export function HomePage({
           ))}
         </div>
       </form>
+      {saving && (
+        <SavePanelDialog
+          meta={meta}
+          initial={saving}
+          space={space}
+          onClose={() => setSaving(null)}
+          onOnce={useOnce}
+          onSave={async (d) => {
+            const { id } = await api.createPanel({ ...d, from: panel.id });
+            await onMetaChanged();
+            setPanelId(id);
+            setSaving(null);
+          }}
+        />
+      )}
       {rolesOpen && <RoleEditor meta={meta} onClose={() => setRolesOpen(false)} onSaved={onMetaChanged} />}
     </div>
-  );
-}
-
-/** "+": files, folders, links, an earlier session. Projects are spaces (sidebar) and @-mentions. */
-export function PlusMenu({
-  ctx,
-  previous,
-  onPrevious,
-  onRepeat,
-  onClose,
-  up,
-}: {
-  ctx: ReturnType<typeof useContextItems>;
-  previous?: PreviousSession[];
-  onPrevious?: (p: PreviousSession) => void;
-  onRepeat?: () => void;
-  onClose: () => void;
-  up?: boolean;
-}) {
-  const [linkOpen, setLinkOpen] = useState(false);
-  const [sessionsOpen, setSessionsOpen] = useState(false);
-  const [finished, setFinished] = useState<SessionSummary[] | null>(null);
-  useEffect(() => {
-    if (!sessionsOpen || finished) return;
-    void api.sessions().then(
-      (l) => setFinished(l.filter((s) => s.hasReport && s.status !== "running").slice(0, 8)),
-      () => setFinished([]),
-    );
-  }, [sessionsOpen]);
-  const [text, setText] = useState("");
-  const [hint, setHint] = useState<string | null>(null);
-  const filesInput = useRef<HTMLInputElement>(null);
-  const folderInput = useRef<HTMLInputElement>(null);
-
-  const fromInput = (e: Event) => {
-    const el = e.target as HTMLInputElement;
-    ctx.addFiles([...(el.files ?? [])].map((file) => ({ rel: file.webkitRelativePath || file.name, file })));
-    el.value = "";
-    onClose();
-  };
-  const pick = async (folders: boolean) => {
-    if (!host.pickPaths) return (folders ? folderInput : filesInput).current?.click();
-    const paths = await host.pickPaths({ files: !folders, folders });
-    if (paths.length) ctx.addPaths(paths);
-    onClose();
-  };
-  const submit = () => {
-    const err = ctx.addText(text);
-    setHint(err);
-    if (!err) {
-      setText("");
-      onClose();
-    }
-  };
-
-  return (
-    <div class={`menu${up ? " up" : ""}`} style={up ? "bottom:calc(100% + 8px);left:0;width:300px" : "top:calc(100% + 6px);left:0;width:300px"} role="menu">
-      <button type="button" class="menu-item" role="menuitem" onClick={() => void pick(false)}>
-        <Icon name="file" />
-        <span class="grow">{t("Files")}</span>
-        <span class="hint">{t("PDFs, documents, code")}</span>
-      </button>
-      <button type="button" class="menu-item" role="menuitem" onClick={() => void pick(true)}>
-        <Icon name="folder" />
-        <span class="grow">{t("Folder")}</span>
-      </button>
-      <button type="button" class="menu-item" role="menuitem" aria-expanded={linkOpen} onClick={() => setLinkOpen(!linkOpen)}>
-        <Icon name="link" />
-        <span class="grow">{t("Link or path")}</span>
-      </button>
-      {linkOpen && (
-        <>
-          <div class="menu-input enter">
-            <label class="sr-only" for="ctx-link">
-              {t("Link or path")}
-            </label>
-            <input
-              id="ctx-link"
-              autoFocus
-              value={text}
-              placeholder={t("https://… or /path/to/file")}
-              onInput={(e) => (setText((e.target as HTMLInputElement).value), setHint(null))}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  submit();
-                }
-              }}
-            />
-            <button type="button" class="btn small" onClick={submit} disabled={!text.trim()}>
-              {t("Add")}
-            </button>
-          </div>
-          {hint && <div class="menu-note bad">{hint}</div>}
-        </>
-      )}
-      {onPrevious && (
-        <>
-          <button type="button" class="menu-item" role="menuitem" aria-expanded={sessionsOpen} onClick={() => setSessionsOpen(!sessionsOpen)}>
-            <Icon name="history" />
-            <span class="grow">{t("A previous session as context")}</span>
-            <Icon name={sessionsOpen ? "chevronDown" : "chevronRight"} size={14} stroke={2} />
-          </button>
-          {sessionsOpen && (
-            <div class="menu-sub enter">
-              {finished === null &&
-                [70, 54].map((w, i) => (
-                  <div class="menu-item col" key={i} aria-hidden="true">
-                    <Skel w={`${w}%`} h={13} />
-                    <Skel w="40%" h={10} />
-                  </div>
-                ))}
-              {finished?.length === 0 && <div class="menu-note">{t("No finished sessions with a report yet.")}</div>}
-              {finished?.map((s) => {
-                const on = previous?.some((p) => p.id === s.id) ?? false;
-                return (
-                  <button type="button" key={s.id} class={`menu-item col${on ? " on" : ""}`} role="menuitemcheckbox" aria-checked={on} onClick={() => onPrevious({ id: s.id, question: s.question, ...(s.title ? { title: s.title } : {}) })} title={s.question}>
-                    <span class="one-line">{chatTitle(s)}</span>
-                    <span class="hint">{new Date(s.startedAt).toLocaleDateString(locale(), { day: "numeric", month: "long" })} · {t("the report goes to the participants")}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </>
-      )}
-      {onRepeat && (
-        <>
-          <div class="menu-sep" />
-          <button type="button" class="menu-item" role="menuitem" onClick={onRepeat}>
-            <Icon name="repeat" />
-            <span class="grow">{t("Repeat on a schedule…")}</span>
-          </button>
-          <div class="menu-sep" />
-        </>
-      )}
-      <div class="menu-note">{t("You can simply drag files onto the input field.")}</div>
-      <input ref={filesInput} type="file" multiple hidden onChange={fromInput} />
-      <input ref={folderInput} type="file" hidden onChange={fromInput} {...{ webkitdirectory: true }} />
-    </div>
-  );
-}
-
-function PanelMenu({
-  meta,
-  panel,
-  scenario,
-  seats,
-  custom,
-  models,
-  onPick,
-  onSeats,
-  onModel,
-  onEditRoles,
-}: {
-  meta: Meta;
-  panel: MetaPanel;
-  scenario: string;
-  seats: LineupSeat[];
-  custom: boolean;
-  models: Record<string, string>;
-  onPick: (id: string) => void;
-  onSeats: (s: LineupSeat[]) => void;
-  onModel: (key: string, v: string) => void;
-  onEditRoles: () => void;
-}) {
-  const stanceTitles = meta.scenarios.find((s) => s.id === scenario)?.stances ?? {};
-  const roleOf = (id: string) => meta.roles.find((r) => r.id === id);
-  // Until the person edits seats, a chosen model lives in `models`; show it on the seat.
-  const modelOf = (s: LineupSeat) => (custom ? s.model : (models[s.id] ?? s.model));
-  const edit = (i: number, change: Partial<LineupSeat>) => {
-    const base = custom ? seats : seats.map((s) => ({ ...s, model: modelOf(s) }));
-    const next = base.map((s, j) => (j === i ? { ...s, ...change } : s));
-    if (change.role) next[i] = { ...next[i]!, id: next[i]!.stance ? next[i]!.id : uniqueId(change.role, next, next[i]!.id) };
-    onSeats(next);
-  };
-  return (
-    <div class="menu" style="top:calc(100% + 6px);left:44px;width:min(460px, calc(100% - 44px))" role="dialog" aria-label={t("Participants")}>
-      <div class="menu-label">{t("Ready panels")}</div>
-      <div class="presets" role="group" aria-label={t("Ready panels")}>
-        {meta.panels.map((p) => (
-          <button type="button" key={p.id} class="pill" aria-pressed={p.id === panel.id && !custom} onClick={() => onPick(p.id)}>
-            {pt(p.name)}
-          </button>
-        ))}
-        {custom && (
-          <button type="button" class="pill" aria-pressed="true" title={t("Restore the panel lineup")} onClick={() => onPick(panel.id)}>
-            {t("Custom lineup ×")}
-          </button>
-        )}
-      </div>
-      <div class="menu-sep" />
-      {seats.map((s, i) => {
-        const role = roleOf(s.role);
-        return (
-          <div class="seat-line enter" key={`${panel.id}:${i}`} style={`--i:${i}`}>
-            <span class="avatar" aria-hidden="true" style={`background:${seatColor(i)}`}>
-              {initials(pt(role?.title) ?? s.role)}
-            </span>
-            <div class="who">
-              <RoleSelect value={s.role} roles={meta.roles} label={t("Participant {n} role", { n: i + 1 })} onChange={(r) => edit(i, { role: r })} />
-              <span>{s.stance ? t("side: {side}", { side: pt(stanceTitles[s.stance] ?? s.stance) }) : (pt(role?.summary) ?? "")}</span>
-            </div>
-            <SeatModelSelect provider={s.provider} model={modelOf(s)} label={t("Model: {role}", { role: pt(role?.title) ?? s.role })} onChange={(provider, model) => edit(i, { provider, model })} />
-            <button
-              type="button"
-              class="seat-remove"
-              aria-label={t("Remove {role}", { role: pt(role?.title) ?? s.role })}
-              title={seats.length <= 2 ? t("At least two participants are needed") : t("Remove participant")}
-              disabled={seats.length <= 2}
-              onClick={() => onSeats((custom ? seats : seats.map((x) => ({ ...x, model: modelOf(x) }))).filter((_, j) => j !== i))}
-            >
-              <Icon name="close" size={14} />
-            </button>
-          </div>
-        );
-      })}
-      <div class="seat-line">
-        <span class="avatar mod" aria-hidden="true">
-          {t("M")}
-        </span>
-        <div class="who">
-          <b>{t("Moderator")}</b>
-          <span title={panel.moderator.fallback ? t("Fallback: {who}", { who: providerLine(panel.moderator.fallback) }) : undefined}>{t("does not vote, writes the report")}</span>
-        </div>
-        <ModelSelect provider={panel.moderator.provider} preset={panel.moderator.model} value={models["@moderator"] ?? ""} onChange={(v) => onModel("@moderator", v)} label={t("Moderator model")} />
-        <span class="seat-remove" aria-hidden="true" />
-      </div>
-      <div class="menu-sep" />
-      <div class="menu-actions">
-        <button
-          type="button"
-          class="menu-item accent"
-          disabled={seats.length >= MAX_SEATS}
-          title={seats.length >= MAX_SEATS ? t("No more than {n} participants", { n: MAX_SEATS }) : undefined}
-          onClick={() => onSeats([...(custom ? seats : seats.map((x) => ({ ...x, model: modelOf(x) }))), newSeat(seats, meta.roles)])}
-        >
-          <Icon name="plus" size={16} stroke={2} />
-          {t("Add participant")}
-        </button>
-        <button type="button" class="menu-item" onClick={onEditRoles}>
-          {t("Edit roles…")}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function ScenarioMenu({
-  meta,
-  panel,
-  seats,
-  scenario,
-  critique,
-  depth,
-  anonymous,
-  earlyStop,
-  earlyStopForced,
-  onEarlyStop,
-  research,
-  roles,
-  onResearch,
-  onScenario,
-  onRounds,
-  onDepth,
-  onAnonymous,
-}: {
-  meta: Meta;
-  panel: MetaPanel;
-  seats: LineupSeat[];
-  scenario: string;
-  critique: number;
-  depth: Depth;
-  anonymous: boolean;
-  earlyStop: boolean;
-  earlyStopForced: boolean;
-  onEarlyStop: (v: boolean) => void;
-  research: string[];
-  roles: MetaRole[];
-  onResearch: (ids: string[]) => void;
-  onScenario: (id: string) => void;
-  onRounds: (n: number) => void;
-  onDepth: (d: Depth) => void;
-  onAnonymous: (v: boolean) => void;
-}) {
-  const stances = new Set(seats.map((p) => p.stance).filter(Boolean));
-  const sharedProvider = new Set(seats.map((s) => s.provider)).size < seats.length;
-  return (
-    <div class="menu" style="top:calc(100% + 6px);right:0;width:min(380px, 100%)" role="dialog" aria-label={t("Scenario")}>
-      {[...meta.scenarios].sort((a, b) => Number(a.requiresStances.some((x) => !stances.has(x))) - Number(b.requiresStances.some((x) => !stances.has(x)))).map((s) => {
-        const missing = s.requiresStances.filter((x) => !stances.has(x));
-        return (
-          <button
-            type="button"
-            key={s.id}
-            class="scen-item"
-            aria-pressed={s.id === scenario}
-            disabled={missing.length > 0}
-            onClick={() => onScenario(s.id)}
-            title={missing.length ? t("Needs participants with sides: {sides}", { sides: missing.join(", ") }) : undefined}
-          >
-            <span class="grow">
-              <b>{pt(s.title)}</b>
-              <span>{missing.length ? t("Needs a panel with sides: {sides}", { sides: missing.map((m) => pt(s.stances[m] ?? m)).join(", ") }) : pt(s.description)}</span>
-            </span>
-            <span class="mark">{s.id === scenario ? "✓" : ""}</span>
-          </button>
-        );
-      })}
-      <div class="menu-sep" />
-      <div class="menu-row wrap">
-        <span>{t("Depth")}</span>
-        <span class="seg" role="group" aria-label={t("Depth")} aria-disabled={research.length > 0}>
-          {DEPTHS.map((d) => (
-            <button type="button" key={d.id} aria-pressed={!research.length && d.id === depth} disabled={research.length > 0} onClick={() => onDepth(d.id)}>
-              {t(d.label)}
-            </button>
-          ))}
-        </span>
-        <span class="row-hint">
-          <Fold open={research.length > 0}>
-            <span class="warn">{t("off with Deep Research: answers are not cut, every participant reads and discusses the dossiers in full")}</span>
-          </Fold>
-          <Fold open={!research.length}>{t(DEPTH_HINTS[depth])}</Fold>
-        </span>
-      </div>
-      <div class="menu-row wrap">
-        <span>{t("Deep Research")}</span>
-        <span class="dr-seats" role="group" aria-label={t("Deep Research")}>
-          {seats.map((s, i) => {
-            const on = research.includes(s.id);
-            const role = pt(roles.find((r) => r.id === s.role)?.title) ?? s.role;
-            const provider = PROVIDER_NAMES[s.provider] ?? s.provider;
-            return (
-              <button
-                type="button"
-                key={s.id}
-                class="dr-seat"
-                aria-pressed={on}
-                title={`${role} · ${provider}`}
-                onClick={() => onResearch(on ? research.filter((id) => id !== s.id) : [...research, s.id])}
-              >
-                <span class="dot" style={`background:${seatColor(i)}`} aria-hidden="true" />
-                {sharedProvider ? `${provider} · ${initials(role)}` : provider}
-              </button>
-            );
-          })}
-        </span>
-        <span class="row-hint">
-          <Fold open={research.length > 0}>{t("once before round 1: a long research with sources, +10–25 min")}</Fold>
-          <Fold open={!research.length}>{t("once before round 1: chosen participants research at length")}</Fold>
-        </span>
-      </div>
-      <div class="menu-row">
-        <span>{t("Critique rounds")}</span>
-        <span class="seg" role="group" aria-label={t("Critique rounds")}>
-          {[0, 1, 2, 3].map((n) => (
-            <button type="button" key={n} aria-pressed={n === critique} onClick={() => onRounds(n)}>
-              {n}
-            </button>
-          ))}
-        </span>
-      </div>
-      <label class="menu-row">
-        <span>
-          {t("Anonymous critique")}
-          <br />
-          <span class="hint muted" style="font-size:12px">
-            {anonymous ? t("participants do not know which model wrote what") : t("participants see who is Claude, Gemini or GPT")}
-          </span>
-        </span>
-        <input type="checkbox" role="switch" class="switch" checked={anonymous} onChange={(e) => onAnonymous((e.target as HTMLInputElement).checked)} />
-      </label>
-      <label class="menu-row">
-        <span>
-          {t("Early stop")}
-          <br />
-          <span class="hint muted" style="font-size:12px">
-            {earlyStopForced ? t("set by this scenario") : earlyStop ? t("the moderator ends the discussion once positions converge") : t("all critique rounds run to the end")}
-          </span>
-        </span>
-        <input type="checkbox" role="switch" class="switch" checked={earlyStop} disabled={earlyStopForced} onChange={(e) => onEarlyStop((e.target as HTMLInputElement).checked)} />
-      </label>
-      <div class="menu-note">
-        {t("Participants: {n} · about {turns} turns", { n: seats.length, turns: seats.length * (critique + 1) + critique + 1 + research.length })} · {panel.transport === "acp" ? "ACP" : "headless"}
-      </div>
-    </div>
-  );
-}
-
-/** The hero's shape while the space it names is loading: same height, so nothing below moves. */
-function HeroSkeleton() {
-  return (
-    <div class="home-hero" aria-busy="true">
-      <Skel w={40} h={40} r={10} />
-      <Skel w={420} h={30} r={8} class="hero-title-skel" />
-      <Skel w={220} h={14} class="hero-sub-skel" />
-    </div>
-  );
-}
-
-/** The whole home screen while panels load: hero, an empty composer and the starters row. */
-function HomeSkeleton({ hint }: { hint: boolean }) {
-  return (
-    <div class="home home-skel" aria-busy="true" aria-label={t("Loading")}>
-      <HeroSkeleton />
-      <div class="composer-wrap">
-        <div class="composer">
-          <span class="q-input-skel">
-            <Skel w="46%" h={16} />
-          </span>
-          <div class="skel-row">
-            <Skel w={34} h={34} r={17} />
-            <Skel w={150} h={34} r={17} />
-            <span style="flex:1" />
-            <Skel w={220} h={34} r={17} />
-            <Skel w={36} h={36} r={18} />
-          </div>
-        </div>
-        {hint && (
-          <div class="librarian-hint">
-            <Skel w={15} h={17} r={4} />
-            <Skel w="52%" h={12} />
-          </div>
-        )}
-      </div>
-      <div class="starters">
-        {[120, 118, 122].map((w, i) => (
-          <Skel key={i} w={w} h={34} r={17} />
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/** Asks before Deep Research when a 5-hour subscription limit is already more than half spent. */
-function LimitWarning({ hot, onStart, onWithout, onCancel }: { hot: HotLimit[]; onStart: () => void; onWithout: () => void; onCancel: () => void }) {
-  const when = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }) : null);
-  return (
-    <div class="limit-warn" role="alertdialog" aria-label={t("Deep Research and limits")}>
-      <div class="limit-warn-text">
-        <strong>{t("Deep Research will use the limits fast")}</strong>
-        <span>{t("More than half of the 5-hour limit is already spent:")}</span>
-        <ul>
-          {hot.map((h) => (
-            <li key={h.provider}>
-              {PROVIDER_NAMES[h.provider] ?? h.provider}: {h.percent}%{when(h.resetsAt) ? ` · ${t("resets at {time}", { time: when(h.resetsAt)! })}` : ""}
-            </li>
-          ))}
-        </ul>
-        <span class="hint">{t("A long research can run out of the limit, and the participant will drop out of the consilium.")}</span>
-      </div>
-      <div class="limit-warn-actions">
-        <button type="button" class="btn ghost small" onClick={onCancel}>
-          {t("Cancel")}
-        </button>
-        <button type="button" class="btn ghost small" onClick={onWithout}>
-          {t("Start without research")}
-        </button>
-        <button type="button" class="btn small" onClick={onStart}>
-          {t("Start the research")}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/** Shows or hides its content with a fade and a height change, so the rows below glide instead of jumping. */
-function Fold({ open, children }: { open: boolean; children: ComponentChildren }) {
-  return (
-    <span class="fold-box" data-open={open} aria-hidden={!open} inert={!open}>
-      <span>{children}</span>
-    </span>
   );
 }

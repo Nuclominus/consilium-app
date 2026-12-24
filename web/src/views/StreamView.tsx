@@ -5,7 +5,9 @@ import { formatDuration, initials, MODERATOR_COLOR, providerLine, seatColor, sea
 import { href } from "../router";
 import type { Seat, SessionDetail } from "../types";
 import { Icon } from "./icons";
-import { reportLead, reportMarkdown } from "./ReportView";
+import { ModelChoice } from "./ModelChoice";
+import { shortError } from "../errors";
+import { reportLead, reportMarkdown } from "../reportHtml";
 import { t, tn } from "../i18n";
 import { pt } from "../i18n/presets";
 
@@ -44,7 +46,7 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
   const atBottom = useRef(true);
   const name = (seatId: string) => {
     const s = seatById.get(seatId);
-    return s ? seatTitle(s, stanceTitles) : seatId;
+    return s ? seatTitle(s, stanceTitles) : seatId === "moderator" ? t("Moderator") : seatId;
   };
 
   // Start at the latest message; then follow new ones only while the reader is at the bottom.
@@ -55,7 +57,7 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
   useEffect(() => {
     const el = scroller.current;
     if (el && atBottom.current) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-  }, [view.timeline.length, view.thinking.size, view.synthesizing, running, view.context?.phase, view.context?.spaces.map((l) => l.stage).join()]);
+  }, [view.timeline.length, view.modelQuestions.size, view.thinking.size, view.synthesizing, running, view.context?.phase, view.context?.spaces.map((l) => l.stage).join()]);
 
   // The field below grows and shrinks with its mode; whoever was at the end stays there.
   useEffect(() => {
@@ -143,7 +145,7 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
               if (!item.ok)
                 return (
                   <div class="system-note bad enter" key={item.seq}>
-                    {t("{name} has no dossier: {reason}. It goes on without one.", { name: name(item.seat), reason: item.error ?? "" })}
+                    {t("{name} has no dossier: {reason}. It goes on without one.", { name: name(item.seat), reason: shortError(item.error ?? "", t) })}
                   </div>
                 );
               const idx = seatIndex.get(item.seat) ?? 0;
@@ -177,15 +179,27 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
             case "dropped":
               return (
                 <div class="system-note bad enter" key={item.seq}>
-                  {t("{name} drops out: {reason}", { name: name(item.seat), reason: item.reason })}
+                  {t("{name} drops out: {reason}", { name: name(item.seat), reason: shortError(item.reason, t) })}
                 </div>
               );
             case "retry":
               return (
                 <div class="system-note enter" key={item.seq}>
-                  {t("{name}: retry {n} ({reason})", { name: name(item.seat), n: item.attempt, reason: item.reason })}
+                  {t("{name}: retry {n} ({reason})", { name: name(item.seat), n: item.attempt, reason: shortError(item.reason, t) })}
                 </div>
               );
+            case "replaced":
+              return (
+                <div class="system-note enter" key={item.seq}>
+                  {t("{name} goes on with another model: {model}", { name: name(item.seat), model: providerLine(item.to.provider, item.to.model) })}
+                </div>
+              );
+            case "kept":
+              return running ? (
+                <div class="system-note enter" key={item.seq}>
+                  {t("{name}: no other model was chosen", { name: name(item.seat) })}
+                </div>
+              ) : null;
             case "stopped":
               return (
                 <div class="system-note enter" key={item.seq}>
@@ -233,7 +247,8 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
             </div>
           );
         })}
-        {view.synthesizing && (
+        {running && [...view.modelQuestions.values()].map((q) => <ModelChoice key={q.seq} id={id} question={q} title={name(q.seat)} moderator={q.seat === "moderator"} />)}
+        {view.synthesizing && !view.modelQuestions.has("moderator") && (
           <div class="typing enter">
             <span class="avatar mod" aria-hidden="true">
               {t("M")}
@@ -265,7 +280,7 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
             {resumeError && <span class="error">{t("Could not continue: {error}", { error: resumeError })}</span>}
           </div>
         )}
-        {view.failed && <div class="system-note bad enter">{t("The session ended with an error: {error}", { error: t(view.failed) })}</div>}
+        {view.failed && <div class="system-note bad enter">{t("The session ended with an error: {error}", { error: shortError(t(view.failed), t) })}</div>}
 
         {!running && report && (
           <div class="round-sep">
@@ -370,7 +385,7 @@ function FollowUpMsg({ f, view, title, compact, onAgain }: { f: FollowUpItem; vi
       )}
       {f.state === "failed" && (
         <div class="system-note bad resume-note enter">
-          <span>{t("{name} did not answer: {error}", { name: title, error: t(f.error ?? "") })}</span>
+          <span>{t("{name} did not answer: {error}", { name: title, error: shortError(t(f.error ?? ""), t) })}</span>
           {onAgain && (
             <button type="button" class="btn ghost small" onClick={() => onAgain(f)}>
               {t("Ask again")}
@@ -399,7 +414,7 @@ function AnswerMsg({ a, prev, seat, color, title, compact }: { a: Answer; prev?:
       <div class="msg-body">
         <div class="msg-meta">
           <b>{title}</b>
-          {seat && <span>{compact ? t("round {n}", { n: a.round + 1 }) : providerLine(seat.provider, seat.usedModel ?? seat.model)}</span>}
+          {seat && <span>{compact ? t("round {n}", { n: a.round + 1 }) : a.by ? providerLine(a.by.provider, a.by.model) : providerLine(seat.provider, seat.usedModel ?? seat.model)}</span>}
           {conf !== null && (
             <span class={`conf${delta <= -5 ? " down" : delta >= 5 ? " up" : ""}`}>
               {t("confidence")} {before !== undefined && Math.abs(delta) >= 1 ? `${Math.round(before * 100)}% → ` : ""}
@@ -485,7 +500,7 @@ function ResearchCards({ view, name, seatIndex, limitMin }: { view: SessionView;
               <div style={`width:${d ? 100 : step === 0 ? 10 : Math.min(85, 30 + p.tools * 3)}%`} class={d && !d.ok ? "bad" : d ? "ok" : ""} />
             </div>
             {d && !d.ok ? (
-              <div class="lib-step bad">{d.error}</div>
+              <div class="lib-step bad">{shortError(d.error ?? "", t)}</div>
             ) : (
               RESEARCH_STEPS.map((title, n) => {
                 const state = n < step ? "done" : n === step ? "now" : "todo";
@@ -576,11 +591,13 @@ export function ProgressRow({ view, startedAt, stanceTitles }: { view: SessionVi
   const round = view.currentRound;
   return (
     <div class="progress-row" aria-label={t("Participants' state")}>
+      {view.modelQuestions.has("moderator") && <span class="wait">{t("{name} waits for another model", { name: t("Moderator") })}</span>}
       {view.synthesizing ? (
-        <span class="busy">{t("The moderator is writing the summary")}</span>
+        !view.modelQuestions.has("moderator") && <span class="busy">{t("The moderator is writing the summary")}</span>
       ) : (
         view.seats.map((s) => {
           const who = seatTitle(s, stanceTitles);
+          if (view.modelQuestions.has(s.id)) return <span key={s.id} class="wait">{t("{name} waits for another model", { name: who })}</span>;
           if (dropped.has(s.id)) return <span key={s.id} class="gone">{t("{name} dropped out", { name: who })}</span>;
           if (round < 0 && view.research) {
             if (!view.research.seats.includes(s.id)) return <span key={s.id} class="wait">{t("{name} waits for the research", { name: who })}</span>;

@@ -2,12 +2,12 @@
 
 [Українська](../uk/GUIDE.md) · **English**
 
-This page collects every detail that did not fit into the [README](../../README.en.md): agent isolation, API keys, the macOS app, the command line, MCP, panels, the output format, the server API and publishing the site. The project's plan and decisions: [PLAN.md](PLAN.md).
+This page collects every detail that did not fit into the [README](../../README.en.md): agent isolation, API keys, the macOS app, the command line, MCP, panels, the output format, the server API and publishing the site. The project's original plan (archived): [PLAN.md](PLAN.md).
 
 ## Requirements and checking the environment
 
 - Node.js 22+
-- At least one subscription with a CLI you are already signed in to:
+- At least two agents. Each can be connected with an [API key](#connecting-with-an-api-key) or with a subscription and a CLI you are already signed in to:
   - **Claude**: [Claude Code](https://code.claude.com) signed in to your plan (`claude`, then `/login`)
   - **Gemini**: the Antigravity CLI `agy` signed in to Google AI Pro
   - **GPT**: the Codex CLI `codex` signed in to ChatGPT (`codex login`)
@@ -57,11 +57,14 @@ To look at the UI without spending subscriptions: `npm start -- --demo`.
 
 What the UI has:
 
-- **New question**: the question text, context (drag files or folders, pick them with a button, or paste a link or path), the choice of panel, scenario and number of rounds.
-- **Progress**: the agents' answers live, what they are doing now (searching, reading files), the moderator's checks. Between rounds you can add a note for the participants.
-- **Report**: the moderator's summary, sources, open questions, export to `.md`.
+- **New question**: the question text, context (drag files or folders, pick them with a button, paste a link or path, or mention a space with `@`), the choice of panel, scenario, depth and number of rounds.
+- **Progress**: the agents' answers live, what they are doing now (searching, reading files), the moderator's checks. Between rounds you can add a note for the participants, and an interrupted consilium can be continued.
+- **Report**: the moderator's summary, sources, open questions, export to Markdown, PDF and `.zip`. After the report you can ask a participant or the moderator, or start a "What if" branch from any round.
 - **Position map**: how each participant's confidence changed, who agreed with whom, theses by round.
-- The sidebar: session history, subscription usage for the month and Claude's current limits (5 hours and week).
+- **Recurring consilium**: the same question daily, weekly or monthly, with a list of changes since the previous report.
+- The sidebar: session history, spaces, decisions, subscription usage for the month and the current limits of Claude, Gemini and GPT.
+
+Each part is described in the [user guide](user/README.md).
 
 ## The macOS app
 
@@ -96,11 +99,11 @@ npm run dev -- panels   # panels, roles and scenarios
 npm run dev -- usage    # subscription usage for the month
 ```
 
-`ask` options: `-p/--panel` (a preset or a path to YAML), `-s/--scenario`, `-f/--files` and `-u/--url` (can repeat), `-r/--rounds` (critique rounds), `-l/--language` (the question's language by default), `-t/--transport acp|headless`, `-i/--interactive`, `-o/--out` (sessions folder), `--project <dir>` with `--selection librarian|keyword`, `--budget <KB>`, `--agent-notes`, `-y/--yes`.
+`ask` options: `-p/--panel` (a preset or a path to YAML), `-s/--scenario`, `-f/--files` and `-u/--url` (can repeat), `-r/--rounds` (critique rounds), `-l/--language` (the question's language by default), `-t/--transport acp|headless`, `-i/--interactive`, `-d/--depth fast|standard|deep`, `--research <id,…>|all` (Deep Research before round 1), `--named` (the critique shows which model wrote what; anonymous by default), `-o/--out` (sessions folder), `--project <dir>` with `--selection librarian|keyword`, `--budget <KB>`, `--agent-notes`, `-y/--yes`.
 
 ### An existing project
 
-If the question is about your project, give its folder (the "Project" card in the web UI or `--project`). Participants don't see the whole project. The moderator as librarian (or keyword search, with no model) picks the README, the relevant documentation sections and, if needed, code within 160 KB. You check the list, and Consilium copies these fragments into the session's `materials/project/`. All participants read the same copy, and the pack's hash goes into the report. Agent files (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`) are added only if you choose so, as a separate section. The design is described in [design/context-pack.md](design/context-pack.md).
+If the question is about your project, add its folder as a space and mention it with `@` in the web UI, or pass it to `--project`. Participants don't see the whole project. The moderator as librarian (or keyword search, with no model) picks the README, the relevant documentation sections and, if needed, code within 160 KB. You check the list, and Consilium copies these fragments into the session's `materials/project/`. All participants read the same copy, and the pack's hash goes into the report. Agent files (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`) are added only if you choose so, as a separate section. The design is described in [design/context-pack.md](design/context-pack.md).
 
 ## Starting a consilium from other AI agents (MCP)
 
@@ -137,16 +140,22 @@ The default moderator is Claude, the fallback is Gemini. One provider can take s
 
 Put your own roles, panels and scenarios into `~/.config/consilium/{roles,panels,scenarios}/*.yaml`: they override the built-in ones from `presets/`. A scenario is YAML with extra instructions on top of the shared engine (independent positions → critique → moderator's check → synthesis): sides (`stances`), instructions for the opening, the critique and the moderator's decision, its own report sections. A participant gets a side through the `stance` field in the panel.
 
+Your own panels can also be created, changed and imported in the app, on the "Participant panels" page. These are the same files: the panel id (the file name) stays the same after a rename, so `--panel` keeps working, and comments in the file are kept. The `spaces` field lists the spaces where the panel is offered first. An import always creates a new panel, writes only the settings, without comments, and does not carry `spaces` or `transport` over: someone else's file does not decide how agents are started.
+
 ## Output
 
-Each session is stored in `sessions/<date>-<question>/`:
+Each session is stored in its own folder, `<date>-<question>/`. The app keeps them in `~/Documents/Consilium` or in the folder chosen in the agent settings. `ask` writes there too, or to `./sessions` if there is no such folder yet. `serve` without `-o` writes to `./sessions`.
 
 - `report.md`: the moderator's report, the participants' positions, metadata;
 - `transcript.json`: all turns, and for a "what if" branch also the session, round and condition it started from;
+- `checkpoint.json`: the state after the last finished round, from which an interrupted consilium continues (gone once the report is written);
 - `followups.json`: clarifications after the report, if there were any;
+- `research/`: Deep Research dossiers;
+- `links.json`: the result of checking the report's links;
+- `limits.json`: how much of the subscription limits the consilium used;
 - `materials/`: copies of the materials given.
 
-The same sessions are visible in the web UI.
+The same sessions are visible in the web UI. Next to the session folders the app keeps `.sessions-index.json`, short summaries that make the session list open quickly. The sessions do not depend on it: delete it, and the app builds it again.
 
 ## Security
 
@@ -161,9 +170,33 @@ npm run build      # core + web UI (dist/)
 npm run dev -- doctor --only claude,gemini --live --probe  # + reading a file, write ban, web access over ACP
 ```
 
-Web UI (Preact + Vite, `web/`): `npm run dev -- serve --no-token` in one terminal and `npm run dev:web` (Vite with a proxy to 4317) in another. Server options: `serve [--port <n>|0] [--open] [--demo] [--no-token] [-o <folder>]`, the token can also be set with `CONSILIUM_TOKEN`, the port with `CONSILIUM_PORT`.
+Web UI (Preact + Vite, `web/`): `npm run dev -- serve --no-token` in one terminal and `npm run dev:web` (Vite with a proxy to 4317) in another. Server options: `serve [--port <n>|0] [--host <address>] [--open] [--demo] [--no-token] [--headless] [--idle-exit <minutes>] [-o <folder>]` (`--host` takes local addresses only), the token can also be set with `CONSILIUM_TOKEN`, the port with `CONSILIUM_PORT`.
 
-Server API: `GET /api/meta`, `GET|POST /api/sessions`, `GET /api/sessions/:id`, `GET /api/sessions/:id/events` (SSE), `POST /api/sessions/:id/notes`, `GET /api/sessions/:id/report.md`, `GET /api/usage`, `PUT /api/connections/:provider` (subscription or API key), `POST /api/uploads` + `PUT|DELETE /api/uploads/:id?path=...` (context files from the browser).
+Server API (`:id` is the name of the session folder, or the id of a series or a space):
+
+| Address | What it does |
+|---|---|
+| `GET /api/meta` | panels, scenarios, roles, version |
+| `GET /api/usage`, `GET /api/models?provider=` | subscription usage and limits, an agent's models |
+| `GET\|POST /api/setup`, `PUT /api/connections/:provider` | agent status and settings, subscription or API key |
+| `GET\|POST /api/sessions`, `GET\|PUT\|DELETE /api/sessions/:id` | the list, a new consilium, one session, its title and pin, deleting it |
+| `GET /api/search?q=` | search in the questions and reports of all sessions |
+| `GET /api/sessions/:id/events` | live events (SSE) |
+| `POST /api/sessions/:id/context` | approve the context the librarian picked |
+| `POST /api/sessions/:id/model` | another model for a participant or moderator whose own is unavailable, or going on without one |
+| `POST /api/sessions/:id/notes`, `…/stop`, `…/resume` | a note between rounds, stop, continue an interrupted one |
+| `POST /api/sessions/:id/ask`, `…/branch`, `…/check-links` | a question after the report, a "What if" branch, a link check |
+| `GET /api/sessions/:id/report.md`, `…/archive.zip`, `…/research/:name` | the report, the whole session, a dossier |
+| `GET\|POST /api/series`, `GET\|PUT /api/series/:id`, `POST /api/series/:id/run` | recurring consiliums |
+| `GET\|POST /api/decisions`, `PUT\|DELETE /api/decisions/:id`, `POST /api/decisions/:id/postpone` | decisions after reports and postponing a check |
+| `GET\|POST /api/spaces`, `PUT\|DELETE /api/spaces/:id` | spaces |
+| `PUT\|DELETE /api/roles/:id` | your own roles |
+| `POST /api/panels`, `POST /api/panels/import`, `PUT\|DELETE /api/panels/:id` | your own panels, import from YAML |
+| `GET /api/context/peek`, `POST /api/context/prepare` | a look at a project and picking its context |
+| `POST /api/uploads`, `PUT\|DELETE /api/uploads/:id?path=` | context files from the browser |
+| `/api/agent/*` | the separate access for MCP |
+
+Requests that change something need the `X-Consilium: 1` header.
 
 ## Site and releases
 
@@ -174,4 +207,4 @@ One-time setup:
 2. Run the `Site` workflow (or change something in `site/` on `develop`): it puts the site into the `gh-pages` branch of `consilium-app`, separate from the default branch.
 3. In `consilium-app`: Settings → Pages → Deploy from a branch → `gh-pages`, `/ (root)`.
 
-To release a new build, push a tag: `git tag v0.5.1 && git push origin v0.5.1`. The `Release macOS app` workflow builds the `.dmg` and `.zip` on a macOS runner and publishes the release in `consilium-app` (the DMG is always named `Consilium-arm64.dmg`, so the README's `releases/latest/download/Consilium-arm64.dmg` link leads to the latest version), and the site's "Download" buttons pick up the latest one by themselves.
+To release a new version, run `npm run release -- minor` (or `patch`, `major`, an exact version). The command prepares the release notes, shows them, and after you confirm merges the pull request and pushes the tag; details are in [signing.md](signing.md#releasing). The `Release macOS app` workflow builds the `.dmg` and `.zip` on a macOS runner and publishes the release in `consilium-app` (the DMG is always named `Consilium-arm64.dmg`, so the README's `releases/latest/download/Consilium-arm64.dmg` link leads to the latest version), and the site's "Download" buttons pick up the latest one by themselves.

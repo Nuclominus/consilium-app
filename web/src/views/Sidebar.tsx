@@ -11,6 +11,7 @@ import { useMenus } from "./menu";
 import { SessionMenu, type SessionAction } from "./SessionMenu";
 import { api } from "../api";
 import { host } from "../host";
+import { readSetting, saveSetting } from "../viewSettings";
 import { SidebarResizer } from "./SidebarResize";
 import { locale, t, tn } from "../i18n";
 import { SidebarSettings, type Limit } from "./SidebarSettings";
@@ -23,7 +24,7 @@ const FOLDED_KEY = "consilium-sidebar-folded";
 
 function loadFolded(): Set<string> {
   try {
-    const v = JSON.parse(localStorage.getItem(FOLDED_KEY) ?? "[]") as unknown;
+    const v = JSON.parse(readSetting(FOLDED_KEY) ?? "[]") as unknown;
     return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
   } catch {
     return new Set();
@@ -211,11 +212,14 @@ function RenameRow({ s, onDone }: { s: SessionSummary; onDone: (title: string | 
 export function Sidebar({
   sessions,
   series,
+  atHome,
   currentSeries,
+  decisions,
   usage,
   version,
   devTools,
   currentId,
+  searching,
   collapsed,
   onCollapse,
   spaces,
@@ -228,7 +232,10 @@ export function Sidebar({
 }: {
   sessions: SessionSummary[];
   series: SeriesSummary[];
+  atHome: boolean;
   currentSeries: string | null;
+  /** The decision journal: how many decisions wait for a check today, and whether its page is open. */
+  decisions: { due: number; open: boolean };
   usage: Usage | null;
   /** The app's version, once known. */
   version?: string;
@@ -236,6 +243,8 @@ export function Sidebar({
   /** What has not loaded yet: those parts show placeholders of their own size. */
   loading?: { sessions: boolean; space: boolean; usage: boolean };
   currentId: string | null;
+  /** The search page is open. */
+  searching: boolean;
   collapsed: boolean;
   onCollapse: (collapsed: boolean) => void;
   spaces: Space[];
@@ -247,7 +256,6 @@ export function Sidebar({
   /** "New question with this report". */
   onSessionAction: (s: SessionSummary, a: "followUp") => void;
 }) {
-  const [query, setQuery] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const menus = useMenus<string>();
   const [folded, setFolded] = useState<Set<string>>(loadFolded);
@@ -256,15 +264,11 @@ export function Sidebar({
       const next = new Set(cur);
       if (next.has(key)) next.delete(key);
       else next.add(key);
-      try {
-        localStorage.setItem(FOLDED_KEY, JSON.stringify([...next]));
-      } catch {
-        // Private mode: the choice lasts until reload.
-      }
+      saveSetting(FOLDED_KEY, JSON.stringify([...next]));
       return next;
     });
-  const searchRef = useRef<HTMLInputElement>(null);
   const limits = limitsOf(usage);
+  const dueLabel = decisions.due ? tn(decisions.due, "{n} decision to check", "{n} decisions to check") : undefined;
   const [menu, setMenu] = useState<{ s: SessionSummary; at: { x: number; y: number } } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   /** A new title shows at once, before the list comes back. */
@@ -310,10 +314,6 @@ export function Sidebar({
       </Fragment>
     );
   };
-  useEffect(() => {
-    if (query === "") searchRef.current?.focus();
-  }, [query === ""]);
-
   if (collapsed)
     return (
       <nav class="sidebar rail" aria-label={t("Consilium")} style="view-transition-name:sidebar">
@@ -323,18 +323,13 @@ export function Sidebar({
         <a class="rail-btn new" href="/" aria-label={t("New question")} title={t("New question")}>
           <Icon name="plus" stroke={2} />
         </a>
-        <button
-          type="button"
-          class="rail-btn"
-          aria-label={t("Search sessions")}
-          title={t("Search sessions")}
-          onClick={() => {
-            onCollapse(false);
-            setQuery("");
-          }}
-        >
+        <a class="rail-btn" href="/search" aria-label={t("Search")} title={t("Search")} aria-current={searching ? "page" : undefined}>
           <Icon name="search" />
-        </button>
+        </a>
+        <a class="rail-btn decisions-link" href="/decisions" aria-current={decisions.open ? "page" : undefined} aria-label={[t("Decisions"), dueLabel].filter(Boolean).join(", ")} title={dueLabel ?? t("Decisions")}>
+          <Icon name="decision" />
+          {dueLabel && <span class="due-dot" />}
+        </a>
         <button
           type="button"
           class="rail-btn"
@@ -350,8 +345,6 @@ export function Sidebar({
       </nav>
     );
 
-  const q = query?.trim().toLowerCase() ?? "";
-  const found = q ? sessions.filter((s) => s.question.toLowerCase().includes(q) || !!s.title?.toLowerCase().includes(q)) : [];
   const known = new Set(spaces.map((x) => x.id));
   // Pinned chats first, whatever their space; then "Recent" holds chats without a space
   // (or of a space that was removed), then one group per space.
@@ -518,48 +511,26 @@ export function Sidebar({
         </button>
       </div>
       <div class="side-actions">
-        {query === null ? (
-          <>
-            <a class="side-link new" href="/" aria-current={currentId === null && currentSeries === null ? "page" : undefined}>
-              <Icon name="plus" />
-              <span class="grow one-line">{space ? t("New question in space") : t("New question")}</span>
-            </a>
-            <button type="button" class="side-icon boxed" aria-label={t("Search sessions")} title={t("Search sessions")} onClick={() => setQuery("")}>
-              <Icon name="search" />
-            </button>
-          </>
-        ) : (
-          <>
-            <label class="side-search">
-              <Icon name="search" size={16} />
-              <span class="sr-only">{t("Search sessions")}</span>
-              <input
-                ref={searchRef}
-                value={query}
-                placeholder={t("Search sessions")}
-                onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
-                onKeyDown={(e) => e.key === "Escape" && setQuery(null)}
-                onBlur={() => !query.trim() && setQuery(null)}
-              />
-            </label>
-            <button type="button" class="side-icon boxed" aria-label={t("Close search")} title={t("Close search")} onMouseDown={(e) => e.preventDefault()} onClick={() => setQuery(null)}>
-              <Icon name="close" />
-            </button>
-          </>
-        )}
+        <a class="side-link new" href="/" aria-current={atHome ? "page" : undefined}>
+          <Icon name="plus" />
+          <span class="grow one-line">{space ? t("New question in space") : t("New question")}</span>
+        </a>
+        <a class="side-link" href="/search" aria-current={searching ? "page" : undefined}>
+          <Icon name="search" />
+          <span class="grow one-line">{t("Search")}</span>
+        </a>
       </div>
+      <a class="side-link decisions-link" href="/decisions" aria-current={decisions.open ? "page" : undefined}>
+        <Icon name="decision" />
+        <span class="grow one-line">{t("Decisions")}</span>
+        {dueLabel && (
+          <span class="due-count" role="img" aria-label={dueLabel} title={dueLabel}>
+            {decisions.due}
+          </span>
+        )}
+      </a>
       <div class="sessions" onScroll={() => menus.open && menus.set(null)}>
-        {q ? (
-          <>
-            <div class="side-label">{t("Found")}</div>
-            {found.length === 0 && (
-              <div class="muted" style="padding:0 10px;font-size:14px">
-                {t("Nothing found")}
-              </div>
-            )}
-            {found.map((s) => row(s))}
-          </>
-        ) : loading.sessions ? (
+        {loading.sessions ? (
           <div class="side-skel" aria-busy="true" aria-label={t("Loading sessions")}>
             <Skel w="40%" h={10} />
             {[78, 64, 86, 58].map((w, i) => (

@@ -1,0 +1,200 @@
+/* Report pane: the report centred, with an overview rail beside it when the pane is wide */
+.report-wrap { display: flex; justify-content: center; align-items: flex-start; gap: 40px; padding: 26px 40px 40px; max-width: 1340px; margin: 0 auto; box-sizing: border-box; }
+.report { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 18px; max-width: 960px; }
+.report-prose [id], .report-facts [id] { scroll-margin-top: 20px; }
+.report-rail { display: none; flex: 0 0 300px; position: sticky; top: 26px; flex-direction: column; gap: 14px; max-height: calc(100vh - 140px); overflow-y: auto; }
+@container (min-width: 1180px) { .report-rail { display: flex; } }
+.rail-card { border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; background: var(--pane); }
+.rail-label { font-size: 11px; font-weight: 600; color: var(--muted); letter-spacing: .06em; text-transform: uppercase; margin-bottom: 4px; }
+.rail-toc { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.rail-toc a { display: block; padding: 5px 0 5px 12px; border-left: 2px solid var(--line); color: var(--muted); text-decoration: none; line-height: 1.35; transition: color var(--mid) var(--ease), border-color var(--mid) var(--ease); }
+.rail-toc a:hover { color: var(--ink); }
+.rail-toc a[aria-current] { color: var(--ink); font-weight: 600; border-left-color: var(--green); }
+.rail-big { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.rail-big b { font-family: var(--display); font-size: 28px; font-weight: 600; }
+.rail-big span { color: var(--muted); font-size: 12px; }
+.rail-card > .meter { flex: none; height: 6px; }
+.rail-trails { display: flex; flex-direction: column; gap: 10px; }
+.rail-trail { display: flex; flex-direction: column; gap: 4px; }
+.rail-trail-head { display: flex; align-items: center; gap: 8px; }
+.rail-trail-head .name { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail-trail-head .val { color: var(--ink-2); font-size: 12px; white-space: nowrap; }
+.rail-trail .trail { display: block; flex: none; }
+.rail-link { margin-top: 6px; font-weight: 500; color: var(--green); text-decoration: none; }
+.rail-link:hover { text-decoration: underline; }
+.report-prose .pos-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin: 10px 0 8px; }
+.report-prose .pos-card { border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.report-prose .pos-head { display: flex; align-items: flex-start; gap: 8px; line-height: 1.35; }
+.report-prose .pos-head .seat-dot { margin-top: 6px; }
+.report-prose .pos-head b { flex: 1; min-width: 0; font-size: 14px; }
+.report-prose .pos-text { font-size: 14px; line-height: 1.55; }
+.report-prose .pos-text > * { margin: 0 0 8px; }
+.report-prose .pos-text > :last-child { margin-bottom: 0; }
+.report-prose .pos-text :is(ul, ol) { padding-left: 18px; }
+.report .kicker { font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: .04em; text-transform: uppercase; }
+.report .kicker .research { color: var(--purple); }
+.report h1.q { font-family: var(--display); font-weight: 600; font-size: 21px; line-height: 1.3; margin: 6px 0 0; }
+.report .q-full { margin: 6px 0 0; color: var(--muted); font-size: 14px; line-height: 1.5; white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.report-facts { display: flex; flex-direction: column; gap: 12px; }
+
+/* Deep Research dossiers: a card in the overview rail (wide pane) or the first fact card (narrow pane) */
+.dr-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.dr-head > span { font-size: 12px; color: var(--muted); }
+.dr-list { display: flex; flex-direction: column; gap: 2px; margin: 0 -8px; }
+.dr-row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; padding: 8px; border: 0; border-radius: 10px; background: transparent; color: var(--ink); text-align: left; font: inherit; cursor: pointer; transition: background var(--fast) var(--ease); }
+.dr-row:hover, .dr-row:focus-visible { background: var(--chip); }
+.dr-row .dr-name { font-weight: 600; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dr-row .dr-meta { grid-column: 2 / 4; color: var(--muted); font-size: 12px; }
+.dr-open { flex: none; color: var(--muted); transition: color var(--fast) var(--ease); }
+.dr-row:hover .dr-open, .dr-tile:hover .dr-open { color: var(--green); }
+.dr-note { font-size: 12px; color: var(--muted); }
+.dr-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+.dr-tile { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); text-align: left; font: inherit; cursor: pointer; transition: border-color var(--fast) var(--ease); }
+.dr-tile:hover, .dr-tile:focus-visible { border-color: var(--green); }
+.dr-tile-head { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.dr-tile-head .dr-open { margin-left: auto; }
+.dr-tile .dr-meta { font-size: 12px; color: var(--muted); }
+.dr-tile .dr-summary { font-size: 13px; color: var(--ink-2); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+/* The rail shows the dossiers on a wide pane, so the fact card steps aside there. */
+@container (min-width: 1180px) { .dossier-fact { display: none; } }
+
+/* A dossier's own window: title strip (drags the macOS window), then the dossier on a pane */
+.dossier-page { height: 100vh; display: flex; flex-direction: column; }
+.dossier-titlebar { height: 40px; flex: none; display: flex; align-items: center; padding: 0 18px; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; -webkit-app-region: drag; user-select: none; }
+html.desktop-mac .dossier-titlebar { padding-left: 86px; }
+.dossier-pane { flex: 1; min-height: 0; margin: 0 10px 10px; border: 1px solid var(--line); border-radius: 18px; background: var(--pane); display: flex; flex-direction: column; overflow: hidden; }
+.dossier-head { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 10px 12px; padding: 16px 24px; border-bottom: 1px solid var(--line); }
+.dossier-dot { width: 12px; height: 12px; border-radius: 6px; }
+.dossier-title { flex: 1; min-width: 240px; }
+.dossier-title h1 { margin: 0; font-family: var(--display); font-weight: 600; font-size: 19px; line-height: 1.3; }
+.dossier-meta { margin-top: 3px; color: var(--muted); font-size: 13px; }
+.dossier-body { flex: 1; min-height: 0; overflow-y: auto; container-type: size; }
+.dossier-wrap { display: flex; align-items: flex-start; gap: 32px; padding: 24px 28px 40px; max-width: 1200px; margin: 0 auto; box-sizing: border-box; }
+.dossier-article { flex: 1 1 0; min-width: 0; max-width: 780px; }
+.dossier-article [id] { scroll-margin-top: 20px; }
+.dossier-question { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; background: var(--card); font-size: 13.5px; color: var(--ink-2); margin-bottom: 18px; }
+.dossier-question b { color: var(--ink); }
+/* The rail scrolls on its own (the wheel over it moves the rail, not the dossier); 100cqh is the body's height. */
+.dossier-rail { flex: 0 0 300px; min-width: 0; position: sticky; top: 24px; display: flex; flex-direction: column; gap: 14px; max-height: calc(100cqh - 48px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.dossier-rail > * { flex: none; }
+.dossier-sources { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; }
+.dossier-sources li { display: flex; gap: 8px; min-width: 0; padding: 2px 0; }
+.dossier-sources .n { flex: none; width: 18px; color: var(--muted); }
+.dossier-sources a { color: var(--green); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dossier-sources a:hover { text-decoration: underline; }
+.dossier-src-text { color: var(--ink-2); overflow-wrap: anywhere; }
+.research-helpers { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.research-helpers li { display: flex; gap: 9px; align-items: flex-start; padding: 4px 0; font-size: 12.5px; line-height: 1.35; color: var(--ink); overflow-wrap: anywhere; }
+.research-helpers small { display: block; color: var(--muted); font-size: 11.5px; margin-top: 1px; }
+.research-helpers .mark { flex: none; width: 16px; height: 16px; border-radius: 8px; display: grid; place-items: center; font-size: 10px; margin-top: 1px; background: var(--accent-soft); color: var(--green); }
+.research-helpers .mark.failed { background: var(--bad-bg); color: var(--danger); }
+.research-counts { color: var(--muted); font-size: 12px; line-height: 1.45; }
+.research-counts.split { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 4px; }
+.dossier-rail .link-btn { align-self: flex-start; padding: 2px 0; margin-top: 4px; }
+.dossier-rail .link-btn:hover { background: none; text-decoration: underline; }
+.dossier-loading { display: flex; flex-direction: column; gap: 12px; padding: 24px 28px; }
+.dossier-error { margin: 24px 28px; }
+@container (max-width: 900px) {
+  .dossier-wrap { flex-direction: column; }
+  .dossier-rail { position: static; flex: none; width: 100%; max-height: none; overflow: visible; }
+}
+.fact { border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px; font-size: 14px; }
+.fact h2 { font-family: var(--display); font-weight: 500; font-size: 14px; margin: 0; }
+.fact-head { display: flex; justify-content: space-between; align-items: baseline; gap: 6px 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.fact-meta { color: var(--muted); font-size: 13px; }
+.fact-count { color: var(--muted); font-family: var(--font); font-weight: 400; }
+.fact-note { margin-top: 10px; padding: 8px 12px; }
+.seat-dot { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 4px; }
+.seat-dots { flex: none; display: inline-flex; gap: 4px; }
+.seat-dots.asked-by { margin-left: 8px; vertical-align: 1px; }
+/* Same look as tables in agent text: a frame, a filled header row, right-aligned numbers. */
+.seat-wrap { border: 1px solid var(--line); border-radius: 12px; overflow-x: auto; }
+.seat-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.seat-table th, .seat-table td { padding: 9px 12px; border-bottom: 1px solid var(--line); text-align: left; font-weight: 400; }
+.seat-table thead th { padding: 8px 12px; background: var(--th-bg); color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .02em; }
+.seat-table tbody th { font-weight: 500; }
+.seat-table th:first-child { width: 36%; }
+.seat-table tbody tr:last-child th, .seat-table tbody tr:last-child td { border-bottom: none; }
+.seat-table .num { text-align: right; white-space: nowrap; }
+.seat-table .who { display: inline-flex; align-items: center; gap: 8px; }
+.seat-table tr.dropped .who { color: var(--muted); }
+.tag-bad { font-size: 11px; font-weight: 600; color: var(--danger); background: var(--bad-bg); border-radius: 999px; padding: 1px 8px; }
+.q-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 28px; line-height: 1.5; }
+.q-grid li { display: flex; gap: 10px; }
+/* display:flex above beats the browser's own [hidden] rule, so the collapsed extra questions need it restated. */
+.q-grid li[hidden] { display: none; }
+.q-grid li > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.q-grid .seat-dots { margin-top: 7px; }
+.more-btn { margin-top: 12px; min-height: 34px; padding: 0 14px; border: 1px solid var(--line-2); border-radius: 999px; background: transparent; color: var(--ink-2); font: inherit; font-size: 13px; cursor: pointer; }
+.more-btn:hover { background: var(--ghost-hover); }
+.more-btn.link-check { margin: 0 0 0 auto; min-height: 30px; }
+.more-btn.link-check:disabled { opacity: .6; cursor: default; }
+.link-mark { flex: none; align-self: flex-start; margin-top: 2px; font-size: 12px; border-radius: 999px; padding: 1px 8px; white-space: nowrap; color: var(--muted); background: var(--ground); animation: fade var(--mid) var(--ease) both; }
+.link-mark.ok { color: var(--green); background: var(--accent-soft); }
+.link-mark.broken { color: var(--danger); background: var(--bad-bg); }
+.src-files { display: flex; flex-direction: column; gap: 4px; }
+.src-file { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 10px; color: var(--muted); }
+.src-file.cited { background: var(--empty-cell); color: var(--ink); }
+.src-file.cited svg { color: var(--ink-2); }
+.src-path { flex: 1; min-width: 0; overflow-wrap: anywhere; font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
+.src-badge { flex: none; font-size: 12px; font-weight: 600; color: var(--green); background: var(--accent-soft); border-radius: 999px; padding: 2px 10px; }
+.src-ext { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; line-height: 1.5; }
+.src-ext li { display: flex; gap: 10px; overflow-wrap: anywhere; }
+.src-ext li .seat-dots { margin-top: 7px; }
+.src-ext.split, .src-ext-wrap.split { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.src-ext.src-more { padding-top: 6px; }
+/* A list's folded tail: height and opacity animate together. */
+.fold { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--mid) var(--ease), opacity var(--mid) var(--ease); }
+.fold.open { grid-template-rows: 1fr; opacity: 1; }
+.fold-in { min-height: 0; overflow: hidden; }
+.src-files > .fold { margin-top: -4px; }
+.src-files .fold-in > .src-files { padding-top: 4px; }
+@media (max-width: 640px) { .q-grid { grid-template-columns: minmax(0, 1fr); } }
+.kv { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; }
+.kv span:last-child { color: var(--muted); text-align: right; }
+/* Usage card: tokens as a ribbon of fresh input, output and cache (cache is a pale tint of input) */
+.usage-card { --tok-in: var(--green); --tok-out: var(--orange); --tok-cache: color-mix(in srgb, var(--green) 32%, var(--pane)); }
+.token-bar { display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; background: var(--line-2); flex: none; }
+.token-bar.thin { height: 5px; border-radius: 3px; }
+.token-bar > i { display: block; flex: 0 1 0; min-width: 2px; transition: flex-grow var(--slow) var(--ease); }
+.token-bar .in, .token-legend .in { background: var(--tok-in); }
+.token-bar .out, .token-legend .out { background: var(--tok-out); }
+.token-bar .cache, .token-legend .cache { background: var(--tok-cache); }
+.token-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.token-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.token-legend i { width: 8px; height: 8px; border-radius: 2px; }
+.token-legend b { font-weight: 500; color: var(--ink-2); }
+.usage-row { display: flex; flex-direction: column; gap: 3px; }
+.usage-row .kv { padding: 0; font-size: 12.5px; }
+.usage-row + .usage-row { margin-top: 4px; }
+.sources a { display: block; padding: 2px 0; overflow-wrap: anywhere; }
+
+/* Map pane */
+.map { padding: 22px 28px 40px; display: flex; flex-direction: column; gap: 16px; }
+.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font-size: 13px; color: var(--ink-2); }
+.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+.legend .grow { flex: 1; }
+.map-card { border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.map-card h2 { font-family: var(--display); font-weight: 500; font-size: 15px; margin: 0; }
+.map-card .head { display: flex; align-items: baseline; gap: 8px; }
+.map-card .head h2 { flex: 1; }
+.trail-row { display: flex; align-items: center; gap: 12px; }
+.trail-row .name { width: 110px; font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trail .bar { position: absolute; left: 0; top: 0; bottom: 0; border-radius: inherit; background: color-mix(in srgb, var(--green) 70%, var(--accent-soft)); transition: width var(--slow) var(--ease); }
+.trail-row .val { width: 96px; font-size: 13px; text-align: right; color: var(--ink-2); }
+.trail { flex: 1; height: 28px; border-radius: 14px; background: var(--ground); position: relative; }
+.trail .line { position: absolute; top: 13px; height: 2px; opacity: .45; }
+.trail .pt { position: absolute; top: 9px; width: 10px; height: 10px; margin-left: -5px; box-sizing: border-box; border-radius: 50%; border: 2px solid; background: var(--pane); transition: left var(--slow) var(--ease); }
+.trail .pt.first { top: 7px; width: 14px; height: 14px; margin-left: -7px; }
+.trail .pt:not(.first):not(.last) { top: 10px; width: 8px; height: 8px; margin-left: -4px; }
+.trail .pt.last { top: 6px; width: 16px; height: 16px; margin-left: -8px; border: 0; }
+.map-grid { display: flex; flex-wrap: wrap; gap: 14px; }
+.map-grid > .map-card:first-child { flex: 0 1 280px; }
+.map-grid > .map-card:last-child { flex: 1 1 300px; }
+.matrix { display: grid; gap: 4px; font-size: 12px; align-items: center; }
+.matrix span { display: flex; align-items: center; justify-content: center; min-height: 30px; border-radius: 6px; }
+.matrix .head { font-weight: 600; justify-content: flex-start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.matrix .col { justify-content: center; font-weight: 600; color: var(--seat); }
+:root[data-theme="dark"] .matrix .col { color: color-mix(in srgb, var(--seat) 55%, #fff); }
+.thesis-row { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; line-height: 1.45; }
+.thesis-row > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }

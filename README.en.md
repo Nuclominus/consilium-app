@@ -57,6 +57,26 @@ Short, with a confidence level, then agreements, disagreements, tables, charts a
 
 </td>
 </tr>
+<tr>
+<td width="33%" valign="top">
+
+**`07` Questions after the report**<br>
+Ask one participant or the moderator to clarify something: they remember the whole discussion, and the report stays the same.
+
+</td>
+<td width="33%" valign="top">
+
+**`08` "What if" branch**<br>
+Go back to any round, add a new condition, and the participants carry on from there. The original session does not change.
+
+</td>
+<td width="33%" valign="top">
+
+**`09` Recurring consilium**<br>
+The same question daily, weekly or monthly, with a list of what changed since the previous report.
+
+</td>
+</tr>
 </table>
 
 ## How it works
@@ -114,7 +134,7 @@ Want to run from source, build your own `.dmg` or work in the terminal? See [Run
 - [Running and building from source](docs/en/BUILD.md): web UI, your own `.dmg`, command line, development.
 - [User guide](docs/en/user/README.md): how each part of the app works.
 - [Full guide](docs/en/GUIDE.md): panels and scenarios, the command line, project context, starting a consilium from other agents over MCP, the server API.
-- [Plan and decisions](docs/en/PLAN.md) · [Context pack design](docs/en/design/context-pack.md) · [Signing and notarization](docs/en/signing.md)
+- [Original plan (archived)](docs/en/PLAN.md) · [Context pack design](docs/en/design/context-pack.md) · [Signing and notarization](docs/en/signing.md)
 - [All documentation](docs/en/README.md)
 
 ## License

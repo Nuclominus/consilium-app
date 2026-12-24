@@ -21,7 +21,7 @@ Agents start without your own settings, hooks, plugins, global instructions and 
 
 ## Where your data is
 
-- Everything runs on your computer. Sessions live in your sessions folder.
+- Everything runs on your computer. Sessions live in your sessions folder. [Decisions](10-decisions.md) live in `~/.config/consilium/decisions.json`.
 - Subscription passwords are entered only in the CLIs themselves, and Consilium never sees them.
 - API keys are stored encrypted in the Keychain.
 - The built-in server accepts connections only from this computer (`127.0.0.1`) and only with a one-time token.

@@ -1,4 +1,5 @@
-import type { AgentStatus, EvalChoice, EvalForecast, EvalInfo, EvalRun, ResearchDossier, ConnectionMode, Depth, LinksReport, LoggedEvent, Meta, PanelParticipant, ProjectPeek, ProviderModels, ReviewItem, SeriesDetail, SeriesSummary, SessionDetail, SessionSummary, SetupStatus, Space, SpacesInfo, Usage } from "./types";
+import type { AgentStatus, EvalChoice, EvalForecast, EvalInfo, EvalRun, ResearchDossier, ConnectionMode, Depth, LinksReport, LoggedEvent, Meta, Moderator, PanelDraft, PanelParticipant, ProjectPeek, ProviderModels, ReviewItem, SeriesDetail, SeriesSummary, SessionDetail, SessionSummary, SetupStatus, Space, SpacesInfo, Usage, Decision, Objection, Verdict, PlannedLaunch, SearchResult } from "./types";
+import type { PastRun } from "../../src/usage/forecast";
 import type { Schedule } from "./schedule";
 
 async function get<T>(url: string): Promise<T> {
@@ -39,10 +40,22 @@ async function errorText(res: Response): Promise<string> {
 
 const enc = encodeURIComponent;
 
+export interface DecisionFields {
+  title: string;
+  session?: string | null;
+  decidedOn: string;
+  expectation: string;
+  objection?: Objection | null;
+  reviewOn: string;
+}
+export type LaunchBody = { question: string; panel: string; scenario?: string; rounds?: number; depth?: Depth; earlyStop?: boolean; research?: string[]; anonymous?: boolean; participants?: PanelParticipant[]; moderator?: Moderator; previous?: string[]; files?: string[]; urls?: string[]; upload?: string; demo?: boolean; models?: Record<string, string>; space?: string; spaces?: string[]; repeat?: Schedule; context?: { draft: string; items: { path: string; lines?: { from: number; to: number }; reason?: string }[]; agentNotes?: boolean } };
+
 export const api = {
   meta: () => get<Meta>("/api/meta"),
   usage: () => get<Usage>("/api/usage"),
   sessions: () => get<SessionSummary[]>("/api/sessions"),
+  /** In the questions and reports of all sessions. */
+  search: (q: string) => get<SearchResult>(`/api/search?q=${enc(q)}`),
   session: (id: string) => get<SessionDetail>(`/api/sessions/${enc(id)}`),
   dossier: (id: string, name: string) => get<ResearchDossier>(`/api/sessions/${enc(id)}/research/${enc(name)}`),
   setup: (opts: { login?: boolean; only?: string[] } = {}) =>
@@ -51,14 +64,27 @@ export const api = {
   connect: (provider: string, body: { mode?: ConnectionMode; key?: string; removeKey?: boolean }) => send<AgentStatus>("PUT", `/api/connections/${enc(provider)}`, body),
   saveSetup: (body: { onboarded?: boolean; sessionsDir?: string; allowAgents?: boolean }) =>
     post<{ onboarded: boolean; sessionsDir: string; allowAgents: boolean }>("/api/setup", body),
-  start: (body: { question: string; panel: string; scenario?: string; rounds?: number; depth?: Depth; earlyStop?: boolean; research?: string[]; anonymous?: boolean; participants?: PanelParticipant[]; previous?: string[]; files?: string[]; urls?: string[]; upload?: string; demo?: boolean; models?: Record<string, string>; space?: string; spaces?: string[]; repeat?: Schedule; context?: { draft: string; items: { path: string; lines?: { from: number; to: number }; reason?: string }[]; agentNotes?: boolean } }) =>
+  start: (body: LaunchBody) =>
     post<{ id: string }>("/api/sessions", body),
+  /** Dev builds: past runs to forecast a launch by. */
+  forecast: () => get<{ runs: PastRun[]; apiKey: string[] }>("/api/forecast"),
+  /** Dev builds: launches put off until a limit resets. */
+  planned: () => get<PlannedLaunch[]>("/api/planned"),
+  plan: (at: string, request: LaunchBody) => post<PlannedLaunch>("/api/planned", { at, request }),
+  cancelPlanned: (id: string) => send<{ removed: boolean }>("DELETE", `/api/planned/${enc(id)}`),
   series: () => get<SeriesSummary[]>("/api/series"),
   seriesDetail: (id: string) => get<SeriesDetail>(`/api/series/${enc(id)}`),
   /** A finished session becomes the first run of a series. */
   repeat: (session: string, schedule: Schedule) => post<SeriesSummary>("/api/series", { session, schedule }),
   updateSeries: (id: string, body: { schedule?: Schedule; state?: SeriesSummary["state"] }) => send<SeriesDetail>("PUT", `/api/series/${enc(id)}`, body),
   runSeries: (id: string) => post<{ id: string }>(`/api/series/${enc(id)}/run`, {}),
+  decisions: () => get<Decision[]>("/api/decisions"),
+  addDecision: (body: DecisionFields) => post<Decision>("/api/decisions", body),
+  /** `verdict: null` makes the decision wait for a check again. */
+  updateDecision: (id: string, body: Partial<DecisionFields> & { outcome?: string; verdict?: Verdict | null }) => send<Decision>("PUT", `/api/decisions/${enc(id)}`, body),
+  /** Moves the check a month ahead; the text typed so far is kept. */
+  postponeDecision: (id: string, outcome: string) => post<Decision>(`/api/decisions/${enc(id)}/postpone`, { outcome }),
+  deleteDecision: (id: string) => send<{ removed: boolean }>("DELETE", `/api/decisions/${enc(id)}`),
   spaces: () => get<SpacesInfo>("/api/spaces"),
   addSpace: (body: { path: string; name?: string }) => post<Space>("/api/spaces", body),
   updateSpace: (id: string, body: Partial<Pick<Space, "name" | "selection" | "budgetKb" | "assets" | "agentNotes">>) => send<Space>("PUT", `/api/spaces/${enc(id)}`, body),
@@ -87,11 +113,17 @@ export const api = {
   stop: (id: string, mode: "summarize" | "cancel") => post<{ stopping: string }>(`/api/sessions/${enc(id)}/stop`, { mode }),
   saveRole: (id: string, body: { title: string; summary?: string; prompt: string }) => send<{ id: string; source: string }>("PUT", `/api/roles/${enc(id)}`, body),
   deleteRole: (id: string) => send<{ removed: boolean }>("DELETE", `/api/roles/${enc(id)}`),
+  /** `from`: the panel whose settings outside the form go along. */
+  createPanel: (body: PanelDraft & { from?: string }) => post<{ id: string }>("/api/panels", body),
+  updatePanel: (id: string, body: PanelDraft) => send<{ id: string }>("PUT", `/api/panels/${enc(id)}`, body),
+  deletePanel: (id: string) => send<{ removed: boolean }>("DELETE", `/api/panels/${enc(id)}`),
+  importPanel: (yaml: string) => post<{ id: string; name: string }>("/api/panels/import", { yaml }),
   /** Dev builds: the moderator writes the saved session's report again. */
   regenerateReport: (id: string) => post<{ regenerating: boolean }>(`/api/sessions/${enc(id)}/regenerate-report`, {}),
   /** Opens every link the participants cited and records which ones work. */
   checkLinks: (id: string) => post<LinksReport>(`/api/sessions/${enc(id)}/check-links`, {}),
   /** Continue an interrupted consilium from its last finished round. */
+  chooseModel: (id: string, body: { seat: string } & ({ provider: string; model?: string } | { skip: true })) => post<{ chosen: boolean }>(`/api/sessions/${enc(id)}/model`, body),
   resume: (id: string) => post<{ resumed: boolean }>(`/api/sessions/${enc(id)}/resume`, {}),
   /** A new session that goes on from `afterRound` of this one under a new condition. */
   branch: (id: string, body: { afterRound: number; note: string; rounds: number }) => post<{ id: string }>(`/api/sessions/${enc(id)}/branch`, body),

@@ -1,0 +1,159 @@
+/*
+ * Light theme "Ocean glow" and dark theme "Night ocean" (agent-chat mockups, approved 2026-12-09).
+ * Names stay from the first design (--green is the accent, --ink the text) so older views keep working.
+ */
+:root {
+  --ground: #f1f5f9;
+  --side: #e5edf5;
+  --side-bg: rgba(229, 237, 245, .75);
+  --app-bg: radial-gradient(900px 420px at 60% -8%, #cfe7ee 0%, rgba(207, 231, 238, 0) 70%), radial-gradient(700px 400px at 100% 100%, #dcebfa 0%, rgba(220, 235, 250, 0) 70%), #f3f6f9;
+  --card: #ffffff;
+  --pane: #ffffff;
+  --mod: #0e7a72;
+  --ink: #0f1d2e;
+  --ink-2: #33465c;
+  --muted: #55677d;
+  --line: #d8e1ec;
+  --line-2: #d2dce8;
+  --chip: #e5edf5;
+  --green: #0c746c;
+  --green-dark: #0a5a54;
+  --accent-soft: #daf1ee;
+  --blue: #3b6fd8;
+  --orange: #c8642a;
+  --purple: #7a4fb8;
+  --danger: #a3352b;
+  /* Fills and text on them */
+  --primary: #12324f;
+  --primary-bg: linear-gradient(135deg, #12324f 0%, #0e7a72 100%);
+  --on-primary: #fff;
+  --on-accent: #fff;
+  --disabled: #a8b6c5;
+  --field: #fff;
+  --ghost: transparent;
+  --ghost-hover: var(--chip);
+  --titlebar: rgba(229, 237, 245, .9);
+  --user-bubble: #e1eaf3;
+  --shadow: 0 6px 24px rgba(15, 29, 46, .06);
+  --shadow-pop: 0 12px 40px rgba(15, 29, 46, .14);
+  --warn-bg: #fbeee4;
+  --warn-line: #f0d3bd;
+  --warn-ink: #8a4219;
+  --bad-bg: #f6dedb;
+  --bad-line: #e7b9b3;
+  --tint-orange: #fbeee4;
+  --tint-blue: #e1e8f8;
+  --tint-purple: #ece4f6;
+  --code-bg: #12324f;
+  --code-ink: #e6edf5;
+  --banner-bg: #fbeee4;
+  --banner-ink: #5c2f0d;
+  --mark-warn: #a14d14;
+  --empty-cell: #f1f5f9;
+  --seat-1: #3b6fd8;
+  --seat-2: #b9581f;
+  --seat-3: #7a4fb8;
+  --seat-4: #1b8080;
+  --seat-5: #b0457a;
+  --seat-6: #6a7a1f;
+  --chart-1: #0e7a72;
+  --chart-2: #3b6fd8;
+  --chart-3: #c8642a;
+  --chart-4: #7a4fb8;
+  --chart-5: #b0457a;
+  --chart-6: #6a7a1f;
+  --th-bg: #f1f5f9;
+  color-scheme: light;
+  --font: Onest, system-ui, sans-serif;
+  --display: Unbounded, Onest, sans-serif;
+  --ease: cubic-bezier(.2, .7, .2, 1);
+  --ease-in-out: cubic-bezier(.4, 0, .2, 1);
+  --fast: 160ms;
+  --mid: 260ms;
+  --slow: 420ms;
+}
+
+/* Print and PDF export always use the light tokens, whatever theme the window shows. */
+@media screen {
+  :root[data-theme="dark"] {
+    --ground: #1b2838;
+    --side: #1e2b3d;
+    --side-bg: rgba(16, 24, 36, .7);
+    --app-bg: radial-gradient(900px 420px at 60% -8%, rgba(46, 120, 170, .38) 0%, rgba(46, 120, 170, 0) 70%), radial-gradient(700px 400px at 100% 100%, rgba(20, 150, 140, .22) 0%, rgba(20, 150, 140, 0) 70%), #0b121c;
+    --card: #152031;
+    --pane: #152031;
+    --mod: #157d74;
+    --ink: #e6edf5;
+    --ink-2: #c0ccda;
+    --muted: #93a3b6;
+    --line: #24344a;
+    --line-2: #2a3a50;
+    --chip: #1e2b3d;
+    --green: #5fd4c4;
+    --green-dark: #9ee6dc;
+    --accent-soft: #12343a;
+    --blue: #6f9bff;
+    --orange: #f0965a;
+    --purple: #b48cf0;
+    --danger: #f08a7e;
+    --primary: #2a6fb0;
+    --primary-bg: linear-gradient(135deg, #2a6fb0 0%, #0f8077 100%);
+    --on-primary: #fff;
+    --on-accent: #0b121c;
+    --disabled: #2f3d52;
+    --field: #152031;
+    --ghost: transparent;
+    --ghost-hover: #1e2b3d;
+    --titlebar: rgba(11, 18, 28, .9);
+    --user-bubble: #1f3350;
+    --shadow: 0 6px 24px rgba(0, 0, 0, .25);
+    --shadow-pop: 0 12px 40px rgba(0, 0, 0, .45);
+    --warn-bg: #3a2516;
+    --warn-line: #5a3a22;
+    --warn-ink: #f4b98c;
+    --bad-bg: #3a1f1c;
+    --bad-line: #6a3a33;
+    --tint-orange: #3a2516;
+    --tint-blue: #1d2a44;
+    --tint-purple: #2b2342;
+    --code-bg: #0b121c;
+    --code-ink: #e6edf5;
+    --banner-bg: #3a2516;
+    --banner-ink: #f4d2b4;
+    --mark-warn: #f4b98c;
+    --empty-cell: #1b2838;
+    --seat-1: #3b6fd8;
+    --seat-2: #b9581f;
+    --seat-3: #7a4fb8;
+    --seat-4: #1b8080;
+    --seat-5: #b0457a;
+    --seat-6: #6a7a1f;
+    --chart-1: #2fb3a6;
+    --chart-2: #6f98ec;
+    --chart-3: #e08a52;
+    --chart-4: #a582d8;
+    --chart-5: #d974a6;
+    --chart-6: #a7b84a;
+    --th-bg: rgba(255, 255, 255, .04);
+    color-scheme: dark;
+  }
+}
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; color: var(--ink); font-family: var(--font); font-size: 15px; }
+html { background: var(--ground); }
+body { background: var(--app-bg); background-attachment: fixed; min-height: 100vh; }
+a { color: var(--green); }
+a:hover { color: var(--green-dark); }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.92em; background: var(--chip); border-radius: 6px; padding: 1px 5px; }
+:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.muted { color: var(--muted); }
+.error { background: var(--bad-bg); color: var(--danger); border-radius: 12px; padding: 12px 16px; }
+.section-label { font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.card { background: var(--card); border: 1px solid var(--line-2); border-radius: 16px; padding: 20px 22px; }
+.card h2 { margin: 0 0 12px; font-family: var(--display); font-size: 16px; font-weight: 500; }
+.empty { padding: 48px 40px; color: var(--muted); }

@@ -27,8 +27,16 @@ export const ParticipantSchema = z.object({
 });
 export type ParticipantSpec = z.infer<typeof ParticipantSchema>;
 
+export const ModeratorSchema = z.object({
+  provider: ProviderIdSchema,
+  model: z.string().optional(),
+  fallback: ProviderIdSchema.optional(),
+});
+
 export const PanelSchema = z
   .object({
+    /** The preset's name; set by the loader, whatever the file says. */
+    id: z.string().optional(),
     name: z.string().min(1),
     scenario: z.string().min(1).default("standard"),
     /** "auto" = answer in the language of the question. */
@@ -48,12 +56,10 @@ export const PanelSchema = z
     turn_timeout: z.number().int().positive().default(300),
     /** Timeout of a participant's Deep Research turn, seconds. */
     research_timeout: z.number().int().positive().default(1500),
-    moderator: z.object({
-      provider: ProviderIdSchema,
-      model: z.string().optional(),
-      fallback: ProviderIdSchema.optional(),
-    }),
+    moderator: ModeratorSchema,
     participants: z.array(ParticipantSchema).min(2, "a panel needs at least 2 participants"),
+    /** Ids of the spaces where the app offers the panel first. */
+    spaces: z.array(z.string()).optional(),
   })
   .superRefine((panel, ctx) => {
     const seen = new Set<string>();

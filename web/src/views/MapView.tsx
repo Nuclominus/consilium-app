@@ -111,7 +111,7 @@ export function MapView({ detail, view, stanceTitles }: { detail: SessionDetail;
               <div class="matrix" style={`grid-template-columns: minmax(64px, 1.3fr) repeat(${seats.length}, minmax(0, 1fr))`} role="table" aria-label={t("Participants' agreement")}>
                 <span role="columnheader" />
                 {seats.map((s, i) => (
-                  <span key={s.id} class="col" role="columnheader" style={`font-weight:600;color:${seatColor(i)}`} title={seatTitle(s, stanceTitles)}>
+                  <span key={s.id} class="col" role="columnheader" style={`--seat:${seatColor(i)}`} title={seatTitle(s, stanceTitles)}>
                     {initials(pt(s.role.title))}
                   </span>
                 ))}

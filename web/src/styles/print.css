@@ -1,0 +1,73 @@
+/*
+ * Print and "Export PDF": the report as a plain document on white A4 pages, not a copy of the
+ * screen. The light tokens apply because the dark ones sit under @media screen. The chat, sidebar,
+ * toolbars and overview rail drop out; the contents come first; every section, the participants'
+ * positions and the fact cards included, is a headed section that flows across pages.
+ */
+.print-toc { display: none; }
+@page { size: A4; margin: 16mm 15mm 18mm; }
+@media print {
+  html, body { background: #fff !important; height: auto; min-height: 0; }
+  body::before { display: none !important; }
+  .app, .main, .session, .pane, .pane-body { display: block !important; height: auto !important; min-height: 0 !important; overflow: visible !important; padding: 0 !important; margin: 0 !important; border: 0 !important; background: none !important; animation: none !important; }
+  .pane-body { container-type: normal; }
+  .sidebar, .session > .chat, .pane-head, .report-rail, .report-decisions, .pane-scrim, .modal-back, .more-btn, .menu, .ask-btn, .ask-col { display: none !important; }
+  .dossier-fact, .dossier-titlebar, .dossier-rail, .dossier-head .seg, .dossier-head .pill { display: none !important; }
+  .dossier-page, .dossier-pane, .dossier-body { display: block !important; height: auto !important; overflow: visible !important; margin: 0 !important; border: 0 !important; border-radius: 0 !important; background: none !important; }
+  .dossier-head { padding: 0 0 12px; }
+  .dossier-wrap { display: block; padding: 12px 0 0; max-width: none; }
+  .dossier-article { max-width: none; font-size: 13.5px; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  a { color: var(--ink-2); text-decoration: none; }
+
+  .report-wrap { display: block; padding: 0; max-width: none; }
+  .report { display: block; max-width: none; animation: none; font-size: 13.5px; }
+  .report h1.q { font-size: 22px; }
+  .report .q-full { display: block; -webkit-line-clamp: unset; overflow: visible; }
+  .report-prose, .report-facts { overflow-wrap: anywhere; }
+  .report-prose { line-height: 1.55; }
+
+  /* Contents */
+  .print-toc { display: block; margin: 14px 0 16px; padding: 10px 0 12px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); break-inside: avoid; }
+  .print-toc-label { font-size: 11px; font-weight: 600; color: var(--muted); letter-spacing: .06em; text-transform: uppercase; margin-bottom: 6px; }
+  .print-toc ol { margin: 0; padding-left: 20px; columns: 2; column-gap: 28px; font-size: 12.5px; line-height: 1.6; color: var(--ink-2); }
+  .print-toc li { break-inside: avoid; }
+
+  /* Sections: one heading style for the moderator's sections and the fact sections */
+  .report-prose h2, .report-facts .fact-head { margin: 22px 0 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+  .report-prose h2, .report-facts .fact h2 { font-family: var(--display); font-weight: 600; font-size: 15px; }
+  .report-prose > h2:first-child { margin-top: 0; }
+  .report-prose h3 { font-size: 14px; margin: 14px 0 6px; }
+  .report-prose h1, .report-prose h2, .report-prose h3, .report-prose h4, .fact-head { break-after: avoid; }
+  .report-prose p, .report-prose li { orphans: 3; widows: 3; }
+  .report-prose .lead-box { margin-bottom: 4px; }
+
+  /* Participants' positions: one after another, each marked with its colour, free to cross a page */
+  .report-prose .pos-grid { display: block; margin: 6px 0 4px; }
+  .report-prose .pos-card { display: block; border: 0; border-left: 3px solid var(--seat, var(--line-2)); border-radius: 0; padding: 2px 0 2px 12px; margin: 0 0 12px; }
+  .report-prose .pos-head { margin-bottom: 3px; break-after: avoid; }
+  .report-prose .pos-head .seat-dot { margin-top: 5px; }
+  .report-prose .pos-text { font-size: 13.5px; }
+
+  /* Facts: plain sections, not cards */
+  .report-facts { display: block; margin-top: 8px; }
+  .fact { border: 0; border-radius: 0; padding: 0; margin: 0 0 6px; font-size: 13px; }
+  .fact-head h2 { flex: 1; }
+  .q-grid li.q-extra { display: flex !important; }
+  .branch-list { display: none; }
+  .fold { grid-template-rows: 1fr !important; opacity: 1 !important; }
+  .q-grid { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .src-file { padding: 3px 0; background: none !important; }
+  .q-grid li, .src-file, .src-ext li, .seat-table tr, .report-prose pre, .report-prose blockquote, .report-prose tr { break-inside: avoid; }
+  /* Questions asked after the report */
+  .print-followups { display: block; margin-top: 8px; font-size: 13.5px; }
+  .print-followups h2 { margin: 22px 0 8px; padding-top: 10px; border-top: 1px solid var(--line); font-family: var(--display); font-weight: 600; font-size: 15px; break-after: avoid; }
+  .print-followup { border-left: 3px solid var(--seat); padding: 2px 0 2px 12px; margin: 0 0 14px; }
+  .print-followup b { break-after: avoid; }
+  .print-followup .q-ask { margin: 2px 0 6px; color: var(--ink-2); font-style: italic; white-space: pre-wrap; break-after: avoid; }
+
+  /* Charts print whole and without the on-screen data toggle; tables print in full. */
+  .report-prose .chart { break-inside: avoid; }
+  .report-prose .chart-data { display: none; }
+  .report-prose .table-wrap { overflow: visible; }
+}

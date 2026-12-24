@@ -2,6 +2,7 @@ import { ApiAgent } from "../agents/api-agent.js";
 import type { AgentEvent, AgentTurnResult, TurnTokens } from "../agents/acp-agent.js";
 import type { ConsiliumAgent } from "../agents/agent.js";
 import type { AgentFactory } from "../agents/factory.js";
+import { modelRefused } from "../agents/model-error.js";
 import { PROVIDERS, type ProviderId } from "../agents/providers.js";
 import type { Panel, Role, Scenario } from "../config/schema.js";
 import type { Material } from "../materials/materials.js";
@@ -70,6 +71,34 @@ export interface TurnRecord {
   attached?: string[];
   /** Tokens the agent reported for this turn (ACP agents only). */
   tokens?: TurnTokens;
+  /** Who ran the turn, when the seat moved to another provider later. */
+  provider?: ProviderId;
+}
+
+export interface ModelChoice {
+  provider: ProviderId;
+  /** Absent: the model the agent starts with. */
+  model?: string;
+}
+
+/** A seat (or "moderator") whose model cannot go on. */
+export interface ModelNeed {
+  seat: string;
+  /** The model that failed. */
+  from: ModelChoice;
+  reason: string;
+  /** When the consilium goes on without an answer. */
+  until: string;
+}
+
+/** Another model took a seat over during the run. */
+export interface ModelReplacement {
+  seat: string;
+  from: ModelChoice;
+  to: ModelChoice;
+  reason: string;
+  /** How many turns of the result came before it. */
+  turn: number;
 }
 
 export type ProgressEvent =
@@ -102,6 +131,11 @@ export type ProgressEvent =
   | { type: "researched"; seat: string; ok: boolean; durationMs: number; text: string; summary: string; sources: string[]; error?: string }
   | { type: "retry"; seat: string; attempt: number; reason: string; delayMs: number }
   | { type: "dropped"; seat: string; reason: string }
+  /** The run waits for the person to choose another model for this seat. */
+  | ({ type: "model_needed" } & ModelNeed)
+  | { type: "model_replaced"; seat: string; from: ModelChoice; to: ModelChoice }
+  /** Nobody chose a model, or the person went on without one. */
+  | { type: "model_skipped"; seat: string }
   | { type: "moderator_check"; round: number; continue: boolean; reason: string }
   /** A short chat title the moderator wrote from the question. */
   | { type: "title"; text: string }
@@ -130,6 +164,13 @@ export interface RunOptions {
    * notes for everyone that came too late for another critique round. They go into the report prompt.
    */
   moderatorNotes?: () => string[];
+  /**
+   * Asks the person for another model when a seat would otherwise drop out; null goes on without it.
+   * Leave it out where nobody is there to answer.
+   */
+  chooseModel?: (need: ModelNeed) => Promise<ModelChoice | null>;
+  /** How long to wait for that answer (ms). */
+  chooseModelWaitMs?: number;
   /** Backoff delays for rate limits (ms). Tests pass zeros. */
   retryDelaysMs?: number[];
   /**
@@ -210,6 +251,8 @@ export interface ConsiliumResult {
   dossiers?: DossierRecord[];
   turns: TurnRecord[];
   dropped: { seat: string; reason: string }[];
+  /** Models changed during the run, oldest first. */
+  replacements?: ModelReplacement[];
   stoppedEarly: { afterRound: number; reason: string } | null;
   /** Set when the person stopped the session. */
   stoppedByUser?: { round: number; summarized: boolean };
@@ -235,6 +278,17 @@ export function ownTurns(r: ConsiliumResult, parent?: BranchOrigin): ConsiliumRe
   return parent ? { ...r, turns: r.turns.slice(parent.turns) } : r;
 }
 
+/** The provider that ran a turn. */
+export function turnProvider(r: Pick<ConsiliumResult, "seats" | "moderator">, t: Pick<TurnRecord, "seat" | "provider">): ProviderId | undefined {
+  return t.provider ?? r.seats.find((s) => s.id === t.seat)?.provider ?? (t.seat.startsWith("moderator") ? r.moderator.provider : undefined);
+}
+
+/** The model another run of the same moderator starts with: the person's choice, else the panel's. */
+export function moderatorModel(panel: Panel, r?: ConsiliumResult): ModelChoice {
+  const to = r?.replacements?.findLast((x) => x.seat === "moderator")?.to;
+  return to ?? { provider: panel.moderator.provider, model: panel.moderator.model };
+}
+
 /** The note each critique round opened with. The result lists notes without rounds, so the prompts tell. */
 export function notesByRound(r: ConsiliumResult): Map<number, string> {
   const out = new Map<number, string>();
@@ -246,6 +300,9 @@ export function notesByRound(r: ConsiliumResult): Map<number, string> {
   }
   return out;
 }
+
+/** A person who has stepped away gets this long before the consilium goes on without the seat. */
+export const CHOOSE_MODEL_WAIT_MS = 10 * 60_000;
 
 const LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
@@ -350,7 +407,7 @@ export async function regenerateReport(opts: {
   // Older transcripts may predate a timeout field: fall back to ten minutes.
   const timeoutMs = Math.max(panel.turn_timeout || 600, result.dossiers?.length ? panel.research_timeout || 0 : 0) * 1000;
   const candidates: { provider: ProviderId; model?: string; fallback: boolean }[] = [
-    { provider: panel.moderator.provider, model: panel.moderator.model, fallback: false },
+    { ...moderatorModel(panel, result), fallback: false },
     ...(panel.moderator.fallback ? [{ provider: panel.moderator.fallback, fallback: true }] : []),
   ];
   let turn: TurnRecord = { round: result.rounds.length, seat: "moderator", kind: "synthesis", prompt, text: "", ok: false, attempts: 0, durationMs: 0, events: [] };
@@ -420,13 +477,19 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
   let moderatorAgent: ConsiliumAgent | null = null;
   let usedFallback = false;
   let moderatorStartError: string | undefined;
-  let moderatorModel: string | undefined;
+  let moderatorUsedModel: string | undefined;
+  let moderatorChoice = moderatorModel(panel, resume);
+  const replacements: ModelReplacement[] = [...(resume?.replacements ?? [])];
+  /** Seats that got another agent in this run: an earlier session id is not theirs. */
+  const moved = new Set<string>();
+  /** Seats the person left without another model: they are not asked about again. */
+  const declined = new Set<string>();
 
   const noteModel = (id: string, agent: ConsiliumAgent) => {
     const seat = seats.find((s) => s.id === id);
-    if (!agent.model || agent.model === (seat ? seat.usedModel : moderatorModel)) return;
+    if (!agent.model || agent.model === (seat ? seat.usedModel : moderatorUsedModel)) return;
     if (seat) seat.usedModel = agent.model;
-    else moderatorModel = agent.model;
+    else moderatorUsedModel = agent.model;
     emit({ type: "model", seat: id, model: agent.model });
   };
 
@@ -495,7 +558,7 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
       if (r.ok && attach) attachedTo.add(agent);
       if (r.ok || r.error?.kind === "cancelled") return rec;
       const kindErr = r.error?.kind ?? "unknown";
-      const maxAttempts = kindErr === "rate_limit" ? delays.length + 1 : kindErr === "timeout" || kindErr === "unknown" ? 2 : 1;
+      const maxAttempts = modelRefused(r.error) ? 1 : kindErr === "rate_limit" ? delays.length + 1 : kindErr === "timeout" || kindErr === "unknown" ? 2 : 1;
       if (attempt >= maxAttempts) return rec;
       const delayMs = kindErr === "rate_limit" ? (delays[attempt - 1] ?? 0) : 0;
       emit({ type: "retry", seat, attempt, reason: `${kindErr}: ${r.error?.message ?? ""}`, delayMs });
@@ -505,26 +568,29 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
   };
 
   /** Asks a participant, parses the position, repairs the format once if needed. */
-  const askPosition = async (seat: Seat, round: number, prompt: string): Promise<PeerPosition | null> => {
-    const agent = agents.get(seat.id);
-    if (!agent || stopMode() !== "none") return null;
-    emit({ type: "thinking", seat: seat.id, round });
-    const rec = await turn(agent, seat.id, round, round === 0 ? "position" : "critique", prompt);
-    if (!rec.ok && rec.error?.kind === "cancelled") {
+  const askPosition = async (seat: Seat, round: number, prompt: () => string): Promise<PeerPosition | null> => {
+    if (!agents.has(seat.id) || stopMode() !== "none") return null;
+    let rec: TurnRecord;
+    for (;;) {
+      emit({ type: "thinking", seat: seat.id, round });
+      rec = await turn(agents.get(seat.id)!, seat.id, round, round === 0 ? "position" : "critique", prompt());
+      if (rec.ok) break;
       turns.push(rec);
-      return null;
-    }
-    if (!rec.ok) {
-      turns.push(rec);
-      drop(seat.id, `${rec.error?.kind}: ${rec.error?.message}`);
-      return null;
+      if (rec.error?.kind === "cancelled") return null;
+      const reason = `${rec.error?.kind}: ${rec.error?.message}`;
+      const got = await replaceSeat(seat, reason);
+      if (got === "stopped") return null;
+      if (got === "none") {
+        drop(seat.id, reason);
+        return null;
+      }
     }
     let position = parsePosition(rec.text);
     let text = rec.text;
     rec.position = position;
     turns.push(rec);
     if (!position && stopMode() === "none") {
-      const fix = await turn(agent, seat.id, round, "format_fix", formatFixPrompt());
+      const fix = await turn(agents.get(seat.id)!, seat.id, round, "format_fix", formatFixPrompt());
       fix.position = fix.ok ? parsePosition(fix.text) : null;
       turns.push(fix);
       if (fix.position) {
@@ -590,6 +656,7 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
     turns.push(rec);
     if (!rec.ok || !rec.text.trim()) {
       const error = rec.ok ? "empty answer" : `${rec.error?.kind}: ${rec.error?.message}`;
+      if (modelRefused(rec.error) && (await replaceSeat(seat, error)) === "replaced") return research(seat);
       emit({ type: "researched", seat: seat.id, ok: false, durationMs: rec.durationMs, text: "", summary: "", sources: [], error });
       return null;
     }
@@ -623,6 +690,7 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
     for (const [id, a] of agents) if (a.sessionId) ids[id] = a.sessionId;
     // A resumed run or a fallback has another moderator session: never keep the old id.
     delete ids.moderator;
+    for (const id of moved) if (!agents.get(id)?.sessionId) delete ids[id];
     if (moderatorAgent?.sessionId) ids.moderator = moderatorAgent.sessionId;
     return Object.keys(ids).length ? { sessions: ids } : {};
   };
@@ -631,11 +699,12 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
     if (!opts.onCheckpoint) return;
     opts.onCheckpoint({
       seats: seats.map((s) => ({ ...s })),
-      moderator: { provider: panel.moderator.provider, model: panel.moderator.model, ...(moderatorModel ? { usedModel: moderatorModel } : {}), usedFallback },
+      moderator: { ...moderatorChoice, ...(moderatorUsedModel ? { usedModel: moderatorUsedModel } : {}), usedFallback },
       rounds: [...rounds],
       ...(dossiers.length ? { dossiers: [...dossiers] } : {}),
       turns: [...turns],
       dropped: [...dropped],
+      ...(replacements.length ? { replacements: [...replacements] } : {}),
       stoppedEarly,
       userNotes: [...userNotes],
       ...(moderatorNotes.length ? { moderatorNotes: [...moderatorNotes] } : {}),
@@ -647,28 +716,125 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
       finishedAt: new Date().toISOString(),
     });
   };
-  /** The moderator's title turn; awaited before the moderator gets any other prompt. */
-  let titleTurn: Promise<void> = Promise.resolve();
+
+  const startOne = async (name: string, provider: ProviderId, model: string | undefined, transport: "acp" | "headless", instructions?: string, resumeSessionId?: string) => {
+    const agent = await opts.createAgent({ name, provider, model, transport, workdir: opts.workdir, ...(instructions ? { instructions } : {}), ...(resumeSessionId ? { resumeSessionId } : {}) });
+    try {
+      await agent.start(Math.min(timeoutMs, 120_000));
+      return agent;
+    } catch (err) {
+      await agent.close().catch(() => {});
+      throw err;
+    }
+  };
+
+  /** Asks the person for another model. "stopped": the consilium was stopped to `level` meanwhile. */
+  const askModel = async (seat: string, from: ModelChoice, reason: string, level: "summarize" | "cancel"): Promise<ModelChoice | "none" | "stopped"> => {
+    if (!opts.chooseModel || declined.has(seat)) return "none";
+    const waitMs = opts.chooseModelWaitMs ?? CHOOSE_MODEL_WAIT_MS;
+    const need: ModelNeed = { seat, from, reason, until: new Date(Date.now() + waitMs).toISOString() };
+    const waitStop = stop?.until(level);
+    let timer: NodeJS.Timeout | undefined;
+    const answer = opts.chooseModel(need).catch(() => null);
+    emit({ type: "model_needed", ...need });
+    const got = await Promise.race([
+      answer.then((c) => c ?? ("none" as const)),
+      new Promise<"none">((resolve) => (timer = setTimeout(() => resolve("none"), waitMs))),
+      ...(waitStop ? [waitStop.promise.then(() => "stopped" as const)] : []),
+    ]);
+    clearTimeout(timer);
+    waitStop?.dispose();
+    if (typeof got !== "string") return got;
+    if (got === "none") declined.add(seat);
+    emit({ type: "model_skipped", seat });
+    return got;
+  };
+
+  /** Asks for another model until one starts; `start` puts it in the seat. */
+  const replaceModel = async (seat: string, from: ModelChoice, reason: string, level: "summarize" | "cancel", start: (to: ModelChoice) => Promise<ConsiliumAgent>, seatIt: (to: ModelChoice, agent: ConsiliumAgent) => void): Promise<"replaced" | "none" | "stopped"> => {
+    let failed = from;
+    let why = reason;
+    for (;;) {
+      const to = await askModel(seat, failed, why, level);
+      if (typeof to === "string") return to;
+      const waitStop = stop?.until(level);
+      const starting = start(to);
+      const agent = await Promise.race([starting.catch((e: unknown) => `failed to start: ${errMsg(e)}`), ...(waitStop ? [waitStop.promise.then(() => null)] : [])]);
+      waitStop?.dispose();
+      if (agent === null) {
+        void starting.then((a) => a.close()).catch(() => {});
+        emit({ type: "model_skipped", seat });
+        return "stopped";
+      }
+      if (typeof agent === "string") {
+        failed = to;
+        why = agent;
+        continue;
+      }
+      // Earlier turns keep the provider that ran them.
+      for (const t of turns) if (t.seat === seat) t.provider ??= from.provider;
+      replacements.push({ seat, from, to, reason, turn: turns.length });
+      moved.add(seat);
+      seatIt(to, agent);
+      emit({ type: "model_replaced", seat, from, to });
+      noteModel(seat, agent);
+      return "replaced";
+    }
+  };
+
+  const replaceSeat = (seat: Seat, reason: string) => {
+    const transport = seat.transport === "api" ? (panel.participants.find((p) => p.id === seat.id)?.transport ?? panel.transport) : seat.transport;
+    return replaceModel(
+      seat.id,
+      { provider: seat.provider, model: seat.model ?? seat.usedModel },
+      reason,
+      "summarize",
+      (to) => startOne(seat.id, to.provider, to.model, transport, seatInstructions(seat, scenario)),
+      (to, agent) => {
+        void agents.get(seat.id)?.close().catch(() => {});
+        agents.set(seat.id, agent);
+        const api = agent instanceof ApiAgent;
+        Object.assign(seat, { provider: to.provider, model: api ? agent.model : to.model, usedModel: undefined, transport: api ? "api" : transport });
+        // The new session has seen neither the discussion nor the seat's own dossier.
+        if (rounds.length) needsPreamble.add(seat.id);
+        if (dossiers.some((d) => d.seat === seat.id)) researchedApart.add(seat.id);
+      },
+    );
+  };
+
+  /** Gives the moderator another model; without one, a refused moderator leaves its place to the fallback. */
+  const replaceModerator = async (reason: string, level: "summarize" | "cancel", refused: boolean) => {
+    const got = await replaceModel(
+      "moderator",
+      { provider: moderatorChoice.provider, model: moderatorChoice.model ?? moderatorUsedModel },
+      reason,
+      level,
+      (to) => startOne("moderator", to.provider, to.model, panel.transport),
+      (to, agent) => {
+        void moderatorAgent?.close().catch(() => {});
+        moderatorAgent = agent;
+        moderatorChoice = to;
+        moderatorUsedModel = undefined;
+        moderatorStartError = undefined;
+      },
+    );
+    if (got === "none" && refused) {
+      void moderatorAgent?.close().catch(() => {});
+      moderatorAgent = null;
+      reportError = reason;
+    }
+    return got;
+  };
 
   try {
     // Start participants and the moderator in parallel.
-    const startOne = async (name: string, provider: ProviderId, model: string | undefined, transport: "acp" | "headless", instructions?: string, resumeSessionId?: string) => {
-      const agent = await opts.createAgent({ name, provider, model, transport, workdir: opts.workdir, ...(instructions ? { instructions } : {}), ...(resumeSessionId ? { resumeSessionId } : {}) });
-      try {
-        await agent.start(Math.min(timeoutMs, 120_000));
-        return agent;
-      } catch (err) {
-        await agent.close().catch(() => {});
-        throw err;
-      }
-    };
-
     // A resumed run whose discussion is over only needs the moderator for the report.
     const toStart = discussionDone ? [] : seats.filter((s) => !dropped.some((d) => d.seat === s.id));
     const started = await Promise.allSettled([
       ...toStart.map((s) => startOne(s.id, s.provider, s.model, s.transport === "api" ? "acp" : s.transport, seatInstructions(s, scenario), resume?.sessions?.[s.id])),
-      startOne("moderator", panel.moderator.provider, panel.moderator.model, panel.transport),
+      startOne("moderator", moderatorChoice.provider, moderatorChoice.model, panel.transport),
     ]);
+    const failedStarts: { seat: Seat; error: string }[] = [];
     toStart.forEach((s, i) => {
       const r = started[i]!;
       if (r.status === "fulfilled") {
@@ -682,7 +848,7 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
         if (r.value.resumed) continued.add(s.id);
       } else {
         emit({ type: "agent_started", seat: s.id, ok: false, error: errMsg(r.reason) });
-        drop(s.id, `failed to start: ${errMsg(r.reason)}`);
+        failedStarts.push({ seat: s, error: `failed to start: ${errMsg(r.reason)}` });
       }
     });
     const modStart = started[toStart.length]!;
@@ -702,15 +868,25 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
       for (const a of agents.values()) void a.close().catch(() => {});
     });
     const stopping = () => stopMode() !== "none";
+    // When nobody started, the cause is not one model: no network, no CLI, nobody signed in.
+    const askForStarts = agents.size > 0;
+    await Promise.all(
+      failedStarts.map(async ({ seat, error }) => {
+        const got = askForStarts ? await replaceSeat(seat, error) : "none";
+        if (got === "none") drop(seat.id, error);
+      }),
+    );
+    if (stopping()) throw new StoppedBeforeStart();
     if (!discussionDone && alive().length < 2) throw new Error(`only ${alive().length} participant(s) could start; a consilium needs at least 2`);
 
     // Round 0: independent positions. The idle moderator names the chat meanwhile.
     if (stopping()) throw new StoppedBeforeStart();
-    if (moderatorAgent && !title) {
-      const mod = moderatorAgent;
-      titleTurn = (async () => {
+    /** Awaited before the moderator gets any other prompt. */
+    const titleTurn = (async () => {
+      if (!moderatorAgent) await replaceModerator(`failed to start: ${moderatorStartError ?? "unknown"}`, "summarize", false);
+      while (moderatorAgent && !title) {
         const prompt = titlePrompt({ question: opts.parent?.note ?? opts.question, language: panel.language });
-        const r = await mod.send(prompt, { timeoutMs: Math.min(timeoutMs, 90_000) }).catch(
+        const r = await moderatorAgent.send(prompt, { timeoutMs: Math.min(timeoutMs, 90_000) }).catch(
           (e: unknown): AgentTurnResult => ({ ok: false, text: "", events: [], durationMs: 0, error: { kind: "unknown", message: errMsg(e) } }),
         );
         turns.push({ round: 0, seat: "moderator", kind: "title", prompt, text: r.text, ok: r.ok, error: r.error, attempts: 1, durationMs: r.durationMs, events: r.events, ...(r.tokens ? { tokens: r.tokens } : {}) });
@@ -719,8 +895,10 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
           title = t;
           emit({ type: "title", text: t });
         }
-      })();
-    }
+        // The refusal is known this early: a new model is ready by the time the moderator is needed.
+        if (stopping() || !modelRefused(r.error) || (await replaceModerator(`${r.error!.kind}: ${r.error!.message}`, "summarize", true)) !== "replaced") break;
+      }
+    })();
     if (resume) {
       // A new session has not seen a dossier written in the old one; a continued one has.
       for (const d of dossiers) if (!continued.has(d.seat)) researchedApart.add(d.seat);
@@ -748,7 +926,7 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
     if (!rounds.some((r) => r.round === 0)) {
       emit({ type: "round_start", round: 0 });
       const r0 = await Promise.all(
-        alive().map(async (s) => [s, await askPosition(s, 0, openingPrompt({ question: opts.question, role: s.role, seat: { label: s.label, roleTitle: s.role.title }, materials: opts.materials, language: panel.language, scenario, stance: s.stance, readsViaShell: PROVIDERS[s.provider].sandboxedShell === true, depth: turnDepth, researched: researched.has(s.id), ownDossier: researchedApart.has(s.id) ? dossiers.find((d) => d.seat === s.id)?.text : undefined }))] as const),
+        alive().map(async (s) => [s, await askPosition(s, 0, () => openingPrompt({ question: opts.question, role: s.role, seat: { label: s.label, roleTitle: s.role.title }, materials: opts.materials, language: panel.language, scenario, stance: s.stance, readsViaShell: PROVIDERS[s.provider].sandboxedShell === true, depth: turnDepth, researched: researched.has(s.id), ownDossier: researchedApart.has(s.id) ? dossiers.find((d) => d.seat === s.id)?.text : undefined }))] as const),
       );
       for (const [s, p] of r0) if (p) latest.set(s.id, p);
       if (latest.size) rounds.push({ round: 0, positions: Object.fromEntries(latest) });
@@ -773,14 +951,17 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
         alive().map(async (s) => {
           const peers = alive().filter((o) => o.id !== s.id && snapshot.has(o.id)).map((o) => snapshot.get(o.id)!);
           // Each session keeps its own history, so others' dossiers are shown once, in the first critique round.
-          const fresh = needsPreamble.has(s.id);
-          const peerDossiers = round === 1 || fresh ? dossiers.filter((d) => d.seat !== s.id).map((d) => dossierView(d, titleForPeers)).filter((d): d is DossierView => !!d) : [];
-          const critique = critiquePrompt({ round, peers, userNote: note, condition: !!condition, language: panel.language, scenario, stance: s.stance, readsViaShell: PROVIDERS[s.provider].sandboxedShell === true, depth: turnDepth, dossiers: peerDossiers });
-          needsPreamble.delete(s.id);
-          const preamble = fresh
-            ? resumePreamble({ question: opts.question, role: s.role, seat: { label: s.label, roleTitle: s.role.title }, materials: opts.materials, language: panel.language, scenario, stance: s.stance, readsViaShell: PROVIDERS[s.provider].sandboxedShell === true, depth: turnDepth, afterRound: round - 1, own: snapshot.get(s.id)!, ownDossier: dossiers.find((d) => d.seat === s.id)?.text, notes: earlierNotes, branched: !!opts.parent })
-            : "";
-          return [s, await askPosition(s, round, preamble + critique)] as const;
+          const prompt = () => {
+            const fresh = needsPreamble.has(s.id);
+            const peerDossiers = round === 1 || fresh ? dossiers.filter((d) => d.seat !== s.id).map((d) => dossierView(d, titleForPeers)).filter((d): d is DossierView => !!d) : [];
+            const critique = critiquePrompt({ round, peers, userNote: note, condition: !!condition, language: panel.language, scenario, stance: s.stance, readsViaShell: PROVIDERS[s.provider].sandboxedShell === true, depth: turnDepth, dossiers: peerDossiers });
+            needsPreamble.delete(s.id);
+            const preamble = fresh
+              ? resumePreamble({ question: opts.question, role: s.role, seat: { label: s.label, roleTitle: s.role.title }, materials: opts.materials, language: panel.language, scenario, stance: s.stance, readsViaShell: PROVIDERS[s.provider].sandboxedShell === true, depth: turnDepth, afterRound: round - 1, own: snapshot.get(s.id)!, ownDossier: dossiers.find((d) => d.seat === s.id)?.text, notes: earlierNotes, branched: !!opts.parent })
+              : "";
+            return preamble + critique;
+          };
+          return [s, await askPosition(s, round, prompt)] as const;
         }),
       );
       const previous = new Map(latest);
@@ -790,8 +971,9 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
       if (results.some(([, p]) => p)) rounds.push({ round, positions: Object.fromEntries([...latest].filter(([id]) => kept(id))) });
       if (!stopping()) checkpoint();
 
-      if (earlyStop && !stopping() && round < panel.rounds.critique && moderatorAgent) {
+      if (earlyStop && !stopping() && round < panel.rounds.critique) {
         await titleTurn;
+        if (!moderatorAgent) continue;
         const seatsForModerator = alive()
           .filter((s) => latest.has(s.id))
           .map((s) => ({ ...latest.get(s.id)!, roleTitle: moderatorTitle(s) }));
@@ -800,8 +982,15 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
           results.map(([s]) => previous.get(s.id)?.position),
         );
         const prompt = moderatorCheckPrompt({ question: opts.question, round, seats: seatsForModerator, language: panel.language, scenario, consensus });
-        const rec = await turn(moderatorAgent, "moderator", round, "moderator_check", prompt);
-        turns.push(rec);
+        const askCheck = async (): Promise<TurnRecord> => {
+          const rec = await turn(moderatorAgent!, "moderator", round, "moderator_check", prompt);
+          turns.push(rec);
+          const refused = modelRefused(rec.error);
+          // A slow or broken check only means the discussion goes on, so it is not worth a question.
+          if (!rec.error || !(refused || rec.error.kind === "rate_limit" || rec.error.kind === "auth")) return rec;
+          return (await replaceModerator(`${rec.error.kind}: ${rec.error.message}`, "summarize", refused)) === "replaced" ? askCheck() : rec;
+        };
+        const rec = await askCheck();
         const check = rec.ok ? parseModeratorCheck(rec.text) : null;
         if (check) {
           emit({ type: "moderator_check", round, continue: check.continue, reason: check.reason });
@@ -841,7 +1030,13 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
     if (stopMode() !== "cancel") await titleTurn;
     const canSummarize = rounds.length > 0 && stopMode() !== "cancel";
     if (!canSummarize && stopping()) reportError = "stopped by the person before the report";
-    let ok = moderatorAgent && canSummarize ? await trySynthesis(moderatorAgent, panel.moderator.provider) : false;
+    let ok = false;
+    if (canSummarize && !moderatorAgent) await replaceModerator(reportError ?? `failed to start: ${moderatorStartError ?? "unknown"}`, "cancel", false);
+    while (canSummarize && moderatorAgent && !ok) {
+      ok = await trySynthesis(moderatorAgent, moderatorChoice.provider);
+      if (ok || stopMode() === "cancel") break;
+      if ((await replaceModerator(reportError ?? "unknown", "cancel", false)) !== "replaced") break;
+    }
     if (!ok && canSummarize && stopMode() !== "cancel" && panel.moderator.fallback) {
       const fb = await startOne("moderator-fallback", panel.moderator.fallback, undefined, panel.transport).catch((e: unknown) => {
         reportError = `fallback moderator failed to start: ${errMsg(e)}`;
@@ -851,7 +1046,7 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
         await moderatorAgent?.close().catch(() => {});
         moderatorAgent = fb;
         usedFallback = true;
-        moderatorModel = undefined;
+        moderatorUsedModel = undefined;
         noteModel("moderator", fb);
         ok = await trySynthesis(fb, panel.moderator.fallback);
       }
@@ -867,11 +1062,12 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
 
   return {
     seats,
-    moderator: { provider: usedFallback && panel.moderator.fallback ? panel.moderator.fallback : panel.moderator.provider, model: usedFallback ? undefined : panel.moderator.model, ...(moderatorModel ? { usedModel: moderatorModel } : {}), usedFallback, ...(moderatorStartError ? { startError: moderatorStartError } : {}) },
+    moderator: { provider: usedFallback && panel.moderator.fallback ? panel.moderator.fallback : moderatorChoice.provider, model: usedFallback ? undefined : moderatorChoice.model, ...(moderatorUsedModel ? { usedModel: moderatorUsedModel } : {}), usedFallback, ...(moderatorStartError ? { startError: moderatorStartError } : {}) },
     rounds,
     ...(dossiers.length ? { dossiers } : {}),
     turns,
     dropped,
+    ...(replacements.length ? { replacements } : {}),
     stoppedEarly,
     ...(stopMode() !== "none" ? { stoppedByUser: { round: stoppedAtRound, summarized: report !== null } } : {}),
     userNotes,

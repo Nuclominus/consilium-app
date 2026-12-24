@@ -1,0 +1,52 @@
+/* Launch forecast and planned launches on the home screen (dev builds) */
+:root { --fc-used: #8fa3b8; --fc-next: var(--chart-1); --fc-short: var(--chart-3); }
+@media screen { :root[data-theme="dark"] { --fc-used: #6b7f96; } }
+
+.forecast-sum { flex: none; max-width: 146px; font-size: 13px; line-height: 1.25; color: var(--ink-2); text-align: right; text-wrap: balance; }
+.forecast-sum.short { color: var(--warn-ink); font-weight: 600; }
+
+.forecast-fold > .fold-box > span { padding: 0 3px; margin: 0 -3px; }
+.forecast, .planned { margin-top: 12px; padding: 16px 18px; background: var(--card); border: 1px solid var(--line-2); border-radius: 18px; display: flex; flex-direction: column; gap: 14px; font-size: 14px; }
+.forecast-fold .forecast { margin-bottom: 3px; }
+.forecast header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 16px; }
+.forecast h2, .planned h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.forecast header .muted, .planned .muted { font-size: 13px; }
+.forecast-rows, .planned ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.forecast-row { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 5px 10px; align-items: center; }
+.forecast-row .avatar { grid-row: 1 / span 2; }
+.forecast-row .avatar:has(+ .forecast-line:last-child) { grid-row: 1; }
+.forecast-line { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 12px; }
+.forecast-name { font-weight: 500; }
+.forecast-name small { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--muted); }
+.forecast-use { font-size: 13px; color: var(--ink-2); margin-left: auto; text-align: right; }
+.forecast-row.short .forecast-use { color: var(--warn-ink); font-weight: 600; }
+.forecast-bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--chip); }
+.forecast-bar i { transition: width var(--mid) var(--ease); }
+.forecast-bar .used { background: var(--fc-used); }
+.forecast-bar .next { background: var(--fc-next); }
+.forecast-row.short .next { background: var(--fc-short); }
+.forecast-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 12px 14px; border-radius: 14px; background: var(--accent-soft); color: var(--ink); line-height: 1.4; }
+.forecast-note > span:first-child { flex: 1 1 240px; }
+.forecast-note:focus, .forecast h2:focus { outline: none; }
+.forecast-note.warn { background: var(--warn-bg); color: var(--warn-ink); }
+.forecast-stop { display: block; }
+.forecast-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.forecast-depths { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.forecast-depths button { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 14px; background: transparent; color: var(--ink); text-align: left; font-size: 13px; transition: background var(--fast), border-color var(--fast); }
+.forecast-depths button:hover { background: var(--ground); }
+.forecast-depths button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--green); box-shadow: inset 0 0 0 1px var(--green); }
+.forecast-depths b { font-size: 14px; font-weight: 600; }
+.forecast-depths span { color: var(--ink-2); }
+.forecast-depths .short { color: var(--warn-ink); font-weight: 600; }
+
+.planned { gap: 10px; }
+.planned li { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.planned-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.planned-text b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.planned .bad { color: var(--danger); font-size: 13px; }
+.planned p { margin: 0; }
+
+@media (max-width: 720px) {
+  .composer-bar .forecast-sum { order: -1; flex: 1 0 100%; max-width: none; text-align: left; padding: 0 6px; }
+}
+@media (max-width: 480px) { .forecast-depths { grid-template-columns: minmax(0, 1fr); } }

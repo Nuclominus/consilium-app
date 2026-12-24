@@ -1,3 +1,4 @@
+import { shortError } from "../errors";
 import { useMemo, useState } from "preact/hooks";
 import { api } from "../api";
 import type { ContextPhase, LibrarianState } from "../model";
@@ -70,7 +71,7 @@ export function LibrarianCards({ context, colorOf }: { context: ContextPhase; co
               <div style={`width:${l.stage === "ready" || l.stage === "failed" ? 100 : Math.max(8, step * 33 + 12)}%`} class={l.stage === "failed" ? "bad" : l.stage === "ready" ? "ok" : ""} />
             </div>
             {l.stage === "failed" ? (
-              <div class="lib-step bad">{l.error}</div>
+              <div class="lib-step bad">{shortError(l.error ?? "", t)}</div>
             ) : (
               STEPS.map((title, n) => {
                 const state = n < step ? "done" : n === step ? "now" : "todo";
@@ -170,7 +171,7 @@ export function ContextReviewCard({ id, context, participants, colorOf, onDone }
       </header>
       {failed.map((l) => (
         <div class="error" role="status" key={l.id}>
-          {t("The librarian of space {name} failed: {error}. Its context will be missing.", { name: l.name, error: l.error ?? "" })}
+          {t("The librarian of space {name} failed: {error}. Its context will be missing.", { name: l.name, error: shortError(l.error ?? "", t) })}
         </div>
       ))}
       {groups.map((g, i) => {

@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL, URL } from "node:url";
 import { createUpdater } from "./updater.mjs";
+import { createViewSettings } from "./view-settings.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
@@ -41,7 +42,7 @@ if (IS_DEV_BUILD) {
   // Agents reach the release build through agent-api.json; the dev build announces itself elsewhere.
   process.env.CONSILIUM_AGENT_API ??= path.join(CONFIG_DIR, "agent-api-dev.json");
 }
-// Window ground before the page paints: the light or dark theme's, as the system is set.
+// Window ground before the page paints: the chosen theme's, or the system's.
 const BACKGROUND = { light: "#f3f6f9", dark: "#0b121c" };
 
 /** @type {BrowserWindow | null} */
@@ -68,10 +69,16 @@ const UK = {
   "{who} started a consilium": "{who} запустив консиліум",
   "Context of projects {names} is ready": "Контекст проєктів {names} готовий",
   "Context of project {names} is ready": "Контекст проєкту {names} готовий",
+  "A model is unavailable": "Модель недоступна",
+  "Choose another one, and the consilium will go on.": "Виберіть іншу, і консиліум продовжиться.",
   "Check the files, and the consilium will start.": "Перевірте файли, і консиліум почнеться.",
   "A new report in the series": "Новий звіт у серії",
   "Click to see what changed.": "Натисніть, щоб побачити, що змінилося.",
   "A recurring consilium could not start": "Консиліум за розкладом не запустився",
+  "Time to check a decision": "Час перевірити рішення",
+  "Decisions to check: {n}": "Рішень до перевірки: {n}",
+  "Click to write down how it turned out.": "Натисніть, щоб записати, чим усе закінчилося.",
+  "A planned consilium could not start": "Запланований консиліум не запустився",
   File: "Файл",
   "New question": "Нове питання",
   "Show the sessions folder in Finder": "Показати теку сесій у Finder",
@@ -238,12 +245,14 @@ async function startServer() {
   const token = randomBytes(24).toString("base64url");
   // Outside agents (`consilium mcp`) get their own token: it opens only /api/agent/*.
   const agentToken = randomBytes(24).toString("base64url");
-  const { server: http, sessions, evals, series } = createConsiliumServer({
+  const { server: http, sessions, evals, series, decisions, planned } = createConsiliumServer({
     agentToken,
     onAgentStart: notifyAgentStart,
     onAgentChange: () => win?.webContents.send("consilium:sessions-changed"),
     sessionsDir: await initialSessionsDir(),
     seriesFile: path.join(CONFIG_DIR, "schedules.json"),
+    decisionsFile: path.join(CONFIG_DIR, "decisions.json"),
+    plannedDir: path.join(CONFIG_DIR, "planned"),
     createAgent,
     webDir: defaultWebDir(),
     token,
@@ -264,15 +273,28 @@ async function startServer() {
   sessions.onFinished(notifyFinished);
   evals.onStopped(notifyEvalStopped);
   sessions.onContextReady(notifyContextReady);
+  sessions.onModelNeeded(notifyModelNeeded);
   series.onStarted(() => win?.webContents.send("consilium:sessions-changed"));
   series.onRetry(() => win?.webContents.send("consilium:sessions-changed"));
   series.onFailed(notifySeriesFailed);
   series.start();
+  decisions.onDue(notifyDecisionsDue);
+  decisions.start();
+  planned?.onStarted(() => win?.webContents.send("consilium:sessions-changed"));
+  planned?.onFailed((p) => notify({ title: tr("A planned consilium could not start"), subtitle: clip(p.question), body: p.error.slice(0, 200) }, "/"));
+  planned?.start();
   const close = () => {
     http.close();
     void series.stop();
+    void decisions.stop();
+    planned?.stop();
   };
-  return { url: `${origin}/?token=${token}`, origin, close, running, scheduled: () => series.hasActive(), sessionsDir: () => sessions.sessionsDir };
+  return { url: `${origin}/?token=${token}`, origin, close, running, scheduled: async () => (await series.hasActive()) || ((await planned?.hasActive()) ?? false), sessionsDir: () => sessions.sessionsDir };
+}
+
+function windowGround() {
+  const theme = viewSettingsStore().all()["consilium-theme"] ?? (nativeTheme.shouldUseDarkColors ? "dark" : "light");
+  return theme === "dark" ? BACKGROUND.dark : BACKGROUND.light;
 }
 
 function createWindow(pathname = "/") {
@@ -283,7 +305,7 @@ function createWindow(pathname = "/") {
     minHeight: 600,
     show: false,
     title: APP_NAME,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? BACKGROUND.dark : BACKGROUND.light,
+    backgroundColor: windowGround(),
     titleBarStyle: "hiddenInset",
     trafficLightPosition: { x: 14, y: 13 },
     webPreferences: {
@@ -378,7 +400,7 @@ function openDossierWindow(id, name) {
     minHeight: 480,
     show: false,
     title: APP_NAME,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? BACKGROUND.dark : BACKGROUND.light,
+    backgroundColor: windowGround(),
     titleBarStyle: "hiddenInset",
     trafficLightPosition: { x: 14, y: 13 },
     webPreferences: {
@@ -430,103 +452,94 @@ function removeAgentApi() {
 // Keep a reference: a garbage-collected Notification loses its click handler.
 const shownNotifications = new Set();
 
-/** A system notification when a consilium ends; clicking it opens that session's report. */
-function notifyFinished(summary) {
-  // Nobody answered in a planned run: it is tried again, and notifySeriesFailed reports the last try.
-  if (summary.unanswered && summary.series?.due) return;
+/** Shows a system notification; clicking it opens `to` in the app. */
+function notify(options, to) {
   if (!Notification.isSupported()) return;
-  const ok = summary.status === "done";
-  const series = summary.series && ok;
-  const question = summary.question.length > 140 ? `${summary.question.slice(0, 139)}…` : summary.question;
-  const n = new Notification({
-    title: series ? tr("A new report in the series") : ok ? tr("Consilium finished") : tr("Consilium stopped without a summary"),
-    subtitle: summary.panelName,
-    body: ok ? `${question}\n${series ? tr("Click to see what changed.") : tr("Click to open the report.")}` : question,
-  });
+  const n = new Notification(options);
   shownNotifications.add(n);
   const forget = () => shownNotifications.delete(n);
   n.on("click", () => {
     forget();
-    goTo(series ? `/series/${encodeURIComponent(summary.series.id)}` : `/s/${encodeURIComponent(summary.id)}/report`);
+    goTo(to);
   });
   n.on("close", forget);
   n.show();
+}
+
+const clip = (text) => (text.length > 140 ? `${text.slice(0, 139)}…` : text);
+
+/** A system notification when a consilium ends; clicking it opens that session's report. */
+function notifyFinished(summary) {
+  // Nobody answered in a planned run: it is tried again, and notifySeriesFailed reports the last try.
+  if (summary.unanswered && summary.series?.due) return;
+  const ok = summary.status === "done";
+  const series = summary.series && ok;
+  const question = clip(summary.question);
+  const options = {
+    title: series ? tr("A new report in the series") : ok ? tr("Consilium finished") : tr("Consilium stopped without a summary"),
+    subtitle: summary.panelName,
+    body: ok ? `${question}\n${series ? tr("Click to see what changed.") : tr("Click to open the report.")}` : question,
+  };
+  notify(options, series ? `/series/${encodeURIComponent(summary.series.id)}` : `/s/${encodeURIComponent(summary.id)}/report`);
 }
 
 /** A planned run was given up after several tries. */
 function notifySeriesFailed(series, error) {
   win?.webContents.send("consilium:sessions-changed");
-  if (!Notification.isSupported()) return;
-  const question = series.question.length > 140 ? `${series.question.slice(0, 139)}…` : series.question;
-  const n = new Notification({ title: tr("A recurring consilium could not start"), subtitle: question, body: error.slice(0, 200) });
-  shownNotifications.add(n);
-  const forget = () => shownNotifications.delete(n);
-  n.on("click", () => {
-    forget();
-    goTo(`/series/${encodeURIComponent(series.id)}`);
-  });
-  n.on("close", forget);
-  n.show();
+  notify({ title: tr("A recurring consilium could not start"), subtitle: clip(series.question), body: error.slice(0, 200) }, `/series/${encodeURIComponent(series.id)}`);
+}
+
+/** Review days that came, or passed while the app was closed: one notification for all of them. */
+function notifyDecisionsDue(due) {
+  win?.webContents.send("consilium:sessions-changed");
+  const one = due.length === 1;
+  notify(
+    {
+      title: one ? tr("Time to check a decision") : tr("Decisions to check: {n}", { n: due.length }),
+      body: `${clip(due.map((d) => d.title).join(" · "))}\n${tr("Click to write down how it turned out.")}`,
+    },
+    "/decisions",
+  );
 }
 
 /** An evaluation ended, or paused by itself (a limit ran out, several answers in a row failed). */
 function notifyEvalStopped(run) {
-  if (!Notification.isSupported()) return;
-  const n = new Notification({ title: run.status === "done" ? tr("Evaluation finished") : tr("Evaluation paused"), body: `${run.set.name}\n${tr("Click to open the results.")}` });
-  shownNotifications.add(n);
-  const forget = () => shownNotifications.delete(n);
-  n.on("click", () => {
-    forget();
-    goTo(`/eval/${encodeURIComponent(run.id)}`);
-  });
-  n.on("close", forget);
-  n.show();
+  notify({ title: run.status === "done" ? tr("Evaluation finished") : tr("Evaluation paused"), body: `${run.set.name}\n${tr("Click to open the results.")}` }, `/eval/${encodeURIComponent(run.id)}`);
 }
 
 /** An outside agent started a consilium: say so, and let a click open the chat. */
 function notifyAgentStart({ id, question, requestedBy }) {
   win?.webContents.send("consilium:sessions-changed");
-  if (!Notification.isSupported()) return;
-  const q = question.length > 140 ? `${question.slice(0, 139)}…` : question;
-  const n = new Notification({ title: tr("{who} started a consilium", { who: requestedBy === "agent" ? tr("agent") : requestedBy }), body: q });
-  shownNotifications.add(n);
-  const forget = () => shownNotifications.delete(n);
-  n.on("click", () => {
-    forget();
-    goTo(`/s/${encodeURIComponent(id)}`);
-  });
-  n.on("close", forget);
-  n.show();
+  notify({ title: tr("{who} started a consilium", { who: requestedBy === "agent" ? tr("agent") : requestedBy }), body: clip(question) }, `/s/${encodeURIComponent(id)}`);
 }
 
-/**
- * The librarians are done and the context waits for approval. If the person is looking at that
- * chat, the review is already in front of them; otherwise a notification takes them there.
- */
-function notifyContextReady(summary, spaceNames) {
-  if (!Notification.isSupported()) return;
-  const chat = `/s/${encodeURIComponent(summary.id)}`;
-  if (win && win.isFocused() && !win.isMinimized()) {
-    try {
-      if (new URL(win.webContents.getURL()).pathname.replace(/\/(report|map)$/, "") === chat) return;
-    } catch {
-      // Unknown address: notify.
-    }
+/** The person is looking at this chat, so what it asks is already in front of them. */
+function watching(chat) {
+  if (!win || !win.isFocused() || win.isMinimized()) return false;
+  try {
+    return new URL(win.webContents.getURL()).pathname.replace(/\/(report|map)$/, "") === chat;
+  } catch {
+    return false;
   }
-  const question = summary.question.length > 140 ? `${summary.question.slice(0, 139)}…` : summary.question;
+}
+
+function notifyModelNeeded(summary) {
+  const chat = `/s/${encodeURIComponent(summary.id)}`;
+  if (watching(chat)) return;
+  notify({ title: tr("A model is unavailable"), body: `${clip(summary.question)}\n${tr("Choose another one, and the consilium will go on.")}` }, chat);
+}
+
+/** The librarians are done and the context waits for approval. */
+function notifyContextReady(summary, spaceNames) {
+  const chat = `/s/${encodeURIComponent(summary.id)}`;
+  if (watching(chat)) return;
+  const question = clip(summary.question);
   const names = spaceNames.join(", ");
-  const n = new Notification({
+  const options = {
     title: spaceNames.length > 1 ? tr("Context of projects {names} is ready", { names }) : tr("Context of project {names} is ready", { names }),
     body: `${question}\n${tr("Check the files, and the consilium will start.")}`,
-  });
-  shownNotifications.add(n);
-  const forget = () => shownNotifications.delete(n);
-  n.on("click", () => {
-    forget();
-    goTo(chat);
-  });
-  n.on("close", forget);
-  n.show();
+  };
+  notify(options, chat);
 }
 
 /**
@@ -623,6 +636,21 @@ ipcMain.on("consilium:lang", (event, lang) => {
     // Not saved: the page reports it again on the next start.
   }
   buildMenu();
+});
+
+/** @type {ReturnType<typeof createViewSettings> | null} */
+let viewSettings = null;
+// Versions without this file left the last language only in ui-language.
+const viewSettingsStore = () => (viewSettings ??= createViewSettings(path.join(app.getPath("userData"), "view-settings.json"), { "consilium-lang": uiLang }));
+// Synchronous: the page needs its theme and language before the first paint.
+ipcMain.on("consilium:view-settings", (event) => {
+  event.returnValue = server && event.senderFrame?.url.startsWith(server.origin) ? viewSettingsStore().all() : {};
+});
+ipcMain.on("consilium:save-view-setting", (event, key, value) => {
+  if (!server || !event.senderFrame?.url.startsWith(server.origin)) return;
+  viewSettingsStore().set(key, value);
+  const now = viewSettingsStore().all()[key] ?? null;
+  for (const w of BrowserWindow.getAllWindows()) if (w.webContents !== event.sender) w.webContents.send("consilium:view-setting", key, now);
 });
 
 /** true, false, "blocked" when System Settings does not allow it, or null: an unpacked `electron .` would register Electron itself. */

@@ -7,7 +7,7 @@
 ## Що потрібно
 
 - Node.js 22+
-- Хоча б один агент: Claude Code, Antigravity CLI `agy` чи Codex CLI з входом у підписку, або API-ключ.
+- Хоча б два агенти: Claude Code, Antigravity CLI `agy` чи Codex CLI з входом у підписку, або API-ключі.
 
 ## Вебінтерфейс
 

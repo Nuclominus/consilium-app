@@ -48,6 +48,9 @@ export function createProgressPrinter(write: (line: string) => void = (l) => con
       case "dropped":
         write(`${t()} ✗ ${who(e.seat)} вибуває: ${e.reason.slice(0, 160)}`);
         break;
+      case "model_replaced":
+        write(`${t()} ⇄ ${who(e.seat)}: далі ${NAMES[e.to.provider]}${e.to.model ? `/${e.to.model}` : ""}`);
+        break;
       case "moderator_check":
         write(`${t()} Модератор: ${e.continue ? "продовжуємо" : "зупиняємо дискусію"}. ${e.reason}`);
         break;

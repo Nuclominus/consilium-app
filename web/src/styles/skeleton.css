@@ -1,0 +1,20 @@
+/* Loading placeholders: a soft shimmer in the shape of what is coming, so nothing jumps when it arrives. */
+.skel { display: inline-block; vertical-align: middle; flex: none; border-radius: 6px; max-width: 100%;
+  background: linear-gradient(100deg, var(--line) 30%, color-mix(in srgb, var(--line) 35%, var(--card)) 50%, var(--line) 70%) 0 0 / 300% 100%;
+  animation: shimmer 1.6s linear infinite; }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+.skel-line { display: block; line-height: inherit; }
+.skel-stack { display: flex; flex-direction: column; gap: 10px; }
+.side-skel { display: flex; flex-direction: column; gap: 14px; padding: 6px 10px; }
+.side-skel .skel { height: 12px; }
+.tag.pending { color: var(--muted); background: linear-gradient(100deg, var(--chip) 30%, color-mix(in srgb, var(--chip) 30%, var(--card)) 50%, var(--chip) 70%) 0 0 / 300% 100%; animation: shimmer 1.6s linear infinite; }
+.home-skel .composer { pointer-events: none; }
+.home-skel .composer .skel-row { display: flex; align-items: center; gap: 8px; }
+.session-skel { flex: 1; padding: 28px clamp(20px, 5vw, 56px); display: flex; flex-direction: column; gap: 18px; max-width: 900px; width: 100%; margin: 0 auto; }
+.session-skel .bubble { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+@media (prefers-reduced-motion: reduce) { .skel, .tag.pending { animation: none !important; } }
+.limit-row .skel.meter { flex: 1; }
+.home-hero .hero-title-skel { margin: 16px 0 10px; }
+.home-hero .hero-sub-skel { margin: 0 0 33px; }
+.home-skel .q-input-skel { display: flex; align-items: flex-start; min-height: 64px; padding: 8px 6px; }
+.menu-item.col .skel + .skel { margin-top: 6px; }

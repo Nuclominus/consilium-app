@@ -37,6 +37,8 @@ export function useContextItems(): ContextState & {
   addText: (value: string) => string | null;
   addPaths: (paths: string[]) => void;
   remove: (key: string) => void;
+  /** After a launch: the uploaded files belong to that session now, so nothing is deleted. */
+  forget: () => void;
 } {
   const [items, setItems] = useState<ContextItem[]>([]);
   const upload = useRef<Promise<string> | null>(null);
@@ -124,6 +126,11 @@ export function useContextItems(): ContextState & {
       const item = latest.current.find((i) => i.key === key);
       setItems((list) => list.filter((i) => i.key !== key));
       if (item && (item.kind === "file" || item.kind === "folder") && uploadId.current) void api.removeUpload(uploadId.current, item.name);
+    },
+    forget: () => {
+      setItems([]);
+      upload.current = null;
+      uploadId.current = undefined;
     },
     request: () => {
       const ready = items.filter((i) => i.status === "ready");

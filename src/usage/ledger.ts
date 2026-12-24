@@ -1,6 +1,6 @@
 import { appendFile, mkdir, open, readFile } from "node:fs/promises";
 import path from "node:path";
-import type { ConsiliumResult } from "../orchestrator/orchestrator.js";
+import { turnProvider, type ConsiliumResult } from "../orchestrator/orchestrator.js";
 
 export interface LedgerEntry {
   at: string;
@@ -18,15 +18,15 @@ export interface LedgerEntry {
  * visible in each provider's account settings.
  */
 export async function appendLedger(file: string, session: string, result: ConsiliumResult): Promise<void> {
-  const providerOf = new Map(result.seats.map((s) => [s.id, s.provider as string]));
-  providerOf.set("moderator", result.moderator.provider);
   const agg = new Map<string, LedgerEntry>();
   for (const t of result.turns) {
-    const e = agg.get(t.seat) ?? { at: result.finishedAt, session, provider: providerOf.get(t.seat) ?? "?", seat: t.seat, turns: 0, failedTurns: 0, seconds: 0 };
+    const provider = turnProvider(result, t) ?? "?";
+    const key = `${provider}:${t.seat}`;
+    const e = agg.get(key) ?? { at: result.finishedAt, session, provider, seat: t.seat, turns: 0, failedTurns: 0, seconds: 0 };
     e.turns++;
     if (!t.ok) e.failedTurns++;
     e.seconds += Math.round(t.durationMs / 1000);
-    agg.set(t.seat, e);
+    agg.set(key, e);
   }
   await appendEntries(file, [...agg.values()]);
 }

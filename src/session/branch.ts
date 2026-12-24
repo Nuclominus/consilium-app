@@ -18,7 +18,8 @@ export interface BranchRequest {
 export function resultUpTo(r: ConsiliumResult, afterRound: number, now = new Date().toISOString()): ConsiliumResult {
   const rounds = r.rounds.filter((x) => x.round <= afterRound);
   const present = rounds.at(-1)?.positions ?? {};
-  const turns = r.turns.filter((t) => t.round <= afterRound && t.kind !== "title" && t.kind !== "synthesis" && !(t.kind === "moderator_check" && t.round === afterRound));
+  const kept = (t: ConsiliumResult["turns"][number]) => t.round <= afterRound && t.kind !== "title" && t.kind !== "synthesis" && !(t.kind === "moderator_check" && t.round === afterRound);
+  const turns = r.turns.filter(kept);
   return {
     seats: r.seats,
     moderator: r.moderator,
@@ -26,6 +27,7 @@ export function resultUpTo(r: ConsiliumResult, afterRound: number, now = new Dat
     ...(r.dossiers ? { dossiers: r.dossiers } : {}),
     turns,
     dropped: r.dropped.filter((d) => !present[d.seat]),
+    ...(r.replacements ? { replacements: r.replacements.map((x) => ({ ...x, turn: r.turns.slice(0, x.turn).filter(kept).length })) } : {}),
     stoppedEarly: null,
     userNotes: [...notesByRound(r)].filter(([round]) => round <= afterRound).map(([, text]) => text),
     ...(r.moderatorNotes ? { moderatorNotes: r.moderatorNotes } : {}),

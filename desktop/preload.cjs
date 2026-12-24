@@ -9,6 +9,15 @@ contextBridge.exposeInMainWorld("consiliumHost", {
   systemVersion: process.getSystemVersion(),
   /** The interface language, so the app's menu, dialogs and notifications follow the page. */
   setLanguage: (lang) => ipcRenderer.send("consilium:lang", lang),
+  /** The page's view settings (theme, language, sidebar) as they were when it loaded, and a way to save one. */
+  viewSettings: ipcRenderer.sendSync("consilium:view-settings"),
+  saveViewSetting: (key, value) => ipcRenderer.send("consilium:save-view-setting", key, value),
+  /** Another window (a dossier, the main one) saved a view setting. */
+  onViewSetting: (listener) => {
+    const handler = (_event, key, value) => listener(key, value);
+    ipcRenderer.on("consilium:view-setting", handler);
+    return () => ipcRenderer.removeListener("consilium:view-setting", handler);
+  },
   /** Native file/folder picker: absolute paths on this Mac. */
   pickPaths: (opts) => ipcRenderer.invoke("consilium:pick", opts),
   /** Saves the page as a PDF (the print stylesheet: the report alone) where the user chooses; resolves to the path or null. */

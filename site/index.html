@@ -6,6 +6,7 @@
   <title>Консиліум — круглий стіл для Claude, Gemini і GPT</title>
   <meta name="description" content="Consilium збирає Claude, Gemini і GPT за одним столом: агенти відповідають незалежно, критикують позиції одне одного, а модератор пише підсумковий звіт. Працює локально, на ваших підписках.">
   <!-- Link preview for messengers and social networks. Crawlers do not run JS, so the preview is always Ukrainian. -->
+  <link rel="canonical" href="https://nuclominus.github.io/consilium-app/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Консиліум">
   <meta property="og:locale" content="uk_UA">
@@ -51,7 +52,7 @@
         <svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="22" fill="none" stroke="currentColor" stroke-width="3.2"/><circle cx="32" cy="10" r="6.5" fill="var(--seat-1)"/><circle cx="51.05" cy="43" r="6.5" fill="var(--seat-2)"/><circle cx="12.95" cy="43" r="6.5" fill="var(--seat-3)"/><circle cx="32" cy="32" r="5" fill="var(--mod)"/></svg>
         <span data-i18n="brand">Консиліум</span>
       </a>
-      <a class="btn small" data-dl="dmg" href="#download" data-i18n="top-soon">Скоро</a>
+      <a class="btn small" data-dl="dmg" href="https://github.com/Nuclominus/consilium-app/releases/latest/download/Consilium-arm64.dmg" data-i18n="top-dl">Завантажити</a>
       <button class="icon-btn lang-btn" id="lang" type="button" aria-label="English version" data-i18n-aria-label="lang-switch">EN</button>
       <button class="icon-btn" id="theme" type="button" aria-label="Змінити тему" data-i18n-aria-label="theme">
         <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>
@@ -65,12 +66,17 @@
       <h1 data-i18n="hero-title">Хай ШІ&#8209;агенти посперечаються за&nbsp;вас</h1>
       <p class="lead" data-i18n="hero-lead">Claude, Gemini і GPT досліджують питання в різних ролях і критикують одне одного. Ви отримуєте підсумок.</p>
       <div class="cta">
-        <a class="btn" data-dl="dmg" href="#download" data-i18n="hero-soon">Скоро для macOS</a>
+        <a class="btn" data-dl="dmg" href="https://github.com/Nuclominus/consilium-app/releases/latest/download/Consilium-arm64.dmg" data-i18n="hero-dl">Завантажити для macOS</a>
         <span class="meta" data-release-meta data-i18n="hero-meta">Apple Silicon · ваші підписки або API-ключі</span>
       </div>
       <figure class="shot hero-shot">
         <div class="shot-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-        <img src="img/uk/home.webp" alt="Головний екран Консиліуму з питанням у полі введення" data-i18n-alt="alt-home" width="1600" height="1000">
+        <!-- The source is set here, so only the picture of the current theme and language loads. -->
+        <img id="hero-img" alt="Головний екран Консиліуму з питанням у полі введення" data-i18n-alt="alt-home" width="1600" height="1000">
+        <script>
+          (function (d) { document.getElementById('hero-img').src = 'img/' + d.lang + '/home' + (d.dataset.theme === 'dark' ? '-dark' : '') + '.webp'; })(document.documentElement);
+        </script>
+        <noscript><style>#hero-img { display: none; }</style><img src="img/uk/home.webp" alt="Головний екран Консиліуму з питанням у полі введення" width="1600" height="1000"></noscript>
       </figure>
     </section>
 
@@ -200,8 +206,8 @@
     <section class="wrap" id="download">
       <div class="band">
         <h2 data-i18n="band-title">Спробуйте на своєму питанні</h2>
-        <p data-release-version data-i18n="band-text">Перший публічний випуск готується.</p>
-        <a class="btn light" data-dl="dmg" data-soon href="https://github.com/Nuclominus/consilium-app" data-i18n="band-btn">Стежити на GitHub</a>
+        <p data-release-version data-i18n="band-text">Остання версія для Mac з Apple Silicon. Далі Consilium оновлюється сам.</p>
+        <a class="btn light" data-dl="dmg" href="https://github.com/Nuclominus/consilium-app/releases/latest/download/Consilium-arm64.dmg" data-i18n="band-btn">Завантажити .dmg</a>
       </div>
     </section>
   </main>

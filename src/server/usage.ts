@@ -1,5 +1,5 @@
 import { addTokens, type TurnTokens } from "../agents/acp-agent.js";
-import type { ConsiliumResult } from "../orchestrator/orchestrator.js";
+import { turnProvider, type ConsiliumResult } from "../orchestrator/orchestrator.js";
 
 export interface RateLimitWindow {
   /** 0..100 */
@@ -22,10 +22,8 @@ export interface ProviderRateLimits {
 export function latestRateLimits(results: ConsiliumResult[]): ProviderRateLimits[] {
   const found = new Map<string, ProviderRateLimits>();
   for (const r of results) {
-    const providerOf = new Map(r.seats.map((s) => [s.id, s.provider as string]));
-    providerOf.set("moderator", r.moderator.provider);
     for (const t of [...r.turns].reverse()) {
-      const provider = providerOf.get(t.seat) ?? (t.seat.startsWith("moderator") ? r.moderator.provider : undefined);
+      const provider = turnProvider(r, t);
       if (!provider || found.has(provider)) continue;
       for (const e of [...t.events].reverse()) {
         if (e.type !== "other" || e.update !== "usage_update") continue;
@@ -45,10 +43,9 @@ export function latestRateLimits(results: ConsiliumResult[]): ProviderRateLimits
  * start when that one is stale (Claude reports limits only while it works).
  */
 export function earliestRateLimits(result: ConsiliumResult): ProviderRateLimits[] {
-  const providerOf = new Map(result.seats.map((s) => [s.id, s.provider as string]));
   const found = new Map<string, ProviderRateLimits>();
   for (const t of result.turns) {
-    const provider = providerOf.get(t.seat) ?? (t.seat.startsWith("moderator") ? result.moderator.provider : undefined);
+    const provider = turnProvider(result, t);
     if (!provider || found.has(provider)) continue;
     for (const e of t.events) {
       if (e.type !== "other" || e.update !== "usage_update") continue;
@@ -150,11 +147,10 @@ export interface ProviderTokens extends TurnTokens {
 
 /** Tokens per provider across the session's turns; providers that reported none are left out. */
 export function tokensUsed(result: ConsiliumResult): ProviderTokens[] {
-  const providerOf = new Map(result.seats.map((s) => [s.id, s.provider as string]));
   const byProvider = new Map<string, TurnTokens[]>();
   for (const t of result.turns) {
     if (!t.tokens) continue;
-    const provider = providerOf.get(t.seat) ?? (t.seat.startsWith("moderator") ? result.moderator.provider : undefined);
+    const provider = turnProvider(result, t);
     if (!provider) continue;
     byProvider.set(provider, [...(byProvider.get(provider) ?? []), t.tokens]);
   }
@@ -174,7 +170,7 @@ export function turnCosts(result: ConsiliumResult, spent: LimitSpend[]): Record<
   for (const s of seats) {
     const window = spent.find((l) => l.provider === s.provider)?.fiveHour;
     if (!window || window.reset) continue;
-    const ofProvider = result.turns.filter((t) => t.ok && seats.find((x) => x.id === t.seat)?.provider === s.provider);
+    const ofProvider = result.turns.filter((t) => t.ok && turnProvider(result, t) === s.provider);
     const own = ofProvider.filter((t) => t.seat === s.id && t.kind !== "title" && t.kind !== "research");
     if (!own.length) continue;
     const total = ofProvider.reduce((n, t) => n + (t.tokens ? weight(t.tokens) : 0), 0);
