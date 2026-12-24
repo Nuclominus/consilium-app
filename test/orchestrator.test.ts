@@ -276,6 +276,27 @@ describe("runConsilium", () => {
     expect(f.agents.get("moderator")!.prompts.filter((p) => !p.includes('{"title"'))).toEqual([]);
   });
 
+  it.each(["summarize", "cancel"] as const)("does not wait out a rate-limit pause after a stop (%s)", async (mode) => {
+    const stop = new StopControl();
+    let tries = 0;
+    const f = fakeFactory({ c: () => (tries++, { error: { kind: "rate_limit", message: "429" } }) });
+    const started = Date.now();
+    const r = await runConsilium({
+      ...base,
+      retryDelaysMs: [3000],
+      panel: panel({ rounds: { critique: 1, early_stop: false } }),
+      createAgent: f.factory,
+      stop,
+      onProgress: (e) => {
+        if (e.type === "retry") setTimeout(() => stop[mode](), 20);
+      },
+    });
+    expect(Date.now() - started).toBeLessThan(1500);
+    expect(tries).toBe(1);
+    expect(r.stoppedByUser).toEqual({ round: 0, summarized: mode === "summarize" });
+    expect(r.dropped).toEqual([]);
+  });
+
   it("asks the moderator for a short chat title during the first round", async () => {
     const f = fakeFactory();
     const events: ProgressEvent[] = [];

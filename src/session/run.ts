@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import type { AgentFactory } from "../agents/factory.js";
 import { checkScenario, ConfigError, loadPanel, loadRole, loadScenario, USER_DIR, type ConfigDirs } from "../config/load.js";
@@ -10,8 +10,10 @@ import { buildPack, type ProjectPack } from "../project/pack.js";
 import type { Selection } from "../project/selection.js";
 import { appendLedger } from "../usage/ledger.js";
 import { renderReport } from "./report.js";
+import { writeFileAtomic } from "../storage/json-file.js";
 import type { SeriesRun } from "./series.js";
-import { createSessionDir, saveSession, writeDossierFiles } from "./store.js";
+import { claimSession, type Claim } from "./owner.js";
+import { createSessionDir, saveSession, writeDossierFiles, type SessionRecord } from "./store.js";
 
 export const LEDGER = path.join(USER_DIR, "ledger.jsonl");
 
@@ -181,6 +183,8 @@ export interface RunHooks {
   ledger?: string | null;
   /** Continue an interrupted run from its checkpoint (see `readCheckpoint`). */
   resume?: ConsiliumResult;
+  /** The session is already marked as run by this process (`claimSession`); released when the run ends. */
+  claim?: Claim;
 }
 
 /** checkpoint.json: everything needed to continue a run that did not finish. */
@@ -203,8 +207,50 @@ export async function readCheckpoint(dir: string): Promise<{ prepared: PreparedS
   }
 }
 
+const recordOf = (s: PreparedSession, result: ConsiliumResult): SessionRecord => ({ question: s.question, panel: s.panel, materials: s.materials, result, scenario: s.scenario?.id, ...(s.packs.length ? { packs: s.packs } : {}), ...(s.space ? { space: s.space } : {}), ...(s.requestedBy ? { requestedBy: s.requestedBy } : {}), ...(s.evalRun ? { evalRun: s.evalRun } : {}), ...(s.demo ? { demo: true } : {}), ...(s.series ? { series: s.series } : {}), ...(s.parent ? { parent: s.parent } : {}) });
+
+/** Saves a session that ended before the discussion began, so it stays in the list with its reason. */
+export async function saveUnstarted(s: PreparedSession, failure: string, known: { startedAt: string; stopped?: boolean; seats?: ConsiliumResult["seats"]; dropped?: ConsiliumResult["dropped"] }): Promise<void> {
+  const { provider, model } = s.panel.moderator;
+  const result: ConsiliumResult = {
+    seats: known.seats ?? [],
+    moderator: { provider, model, usedFallback: false },
+    rounds: [],
+    turns: [],
+    dropped: known.dropped ?? [],
+    stoppedEarly: null,
+    ...(known.stopped ? { stoppedByUser: { round: 0, summarized: false } } : {}),
+    userNotes: [],
+    report: null,
+    startedAt: known.startedAt,
+    finishedAt: new Date().toISOString(),
+  };
+  await writeFileAtomic(path.join(s.dir, "transcript.json"), JSON.stringify({ ...recordOf(s, result), failure } satisfies SessionRecord, null, 2));
+}
+
 /** Runs the consilium and saves transcript.json, report.md and the usage ledger line. */
 export async function runSession(s: PreparedSession, hooks: RunHooks): Promise<{ result: ConsiliumResult; transcript: string; report: string }> {
+  const claim = hooks.claim ?? (await claimSession(s.dir));
+  if (!claim) throw new Error("another Consilium process runs this session");
+  const startedAt = new Date().toISOString();
+  let seats: ConsiliumResult["seats"] = [];
+  const dropped: ConsiliumResult["dropped"] = [];
+  const onProgress = (e: ProgressEvent) => {
+    if (e.type === "starting") seats = e.seats;
+    if (e.type === "dropped") dropped.push({ seat: e.seat, reason: e.reason });
+    hooks.onProgress?.(e);
+  };
+  try {
+    return await runClaimed(s, { ...hooks, onProgress });
+  } catch (e) {
+    if (!(await readCheckpoint(s.dir))) await saveUnstarted(s, e instanceof Error ? e.message : String(e), { startedAt, seats, dropped }).catch(() => {});
+    throw e;
+  } finally {
+    await claim.release();
+  }
+}
+
+async function runClaimed(s: PreparedSession, hooks: RunHooks): Promise<{ result: ConsiliumResult; transcript: string; report: string }> {
   let writes: Promise<void> = Promise.resolve();
   const result = await runConsilium({
     question: s.question,
@@ -224,11 +270,10 @@ export async function runSession(s: PreparedSession, hooks: RunHooks): Promise<{
     // Checkpoints are written one after another, so a slow write never lands after a newer one.
     onCheckpoint: (partial) => {
       const c: Checkpoint = { version: 1, prepared: { ...s, roles: [...s.roles] }, result: partial };
-      writes = writes.then(() => writeFile(path.join(s.dir, CHECKPOINT_FILE), JSON.stringify(c))).catch(() => {});
+      writes = writes.then(() => writeFileAtomic(path.join(s.dir, CHECKPOINT_FILE), JSON.stringify(c))).catch(() => {});
     },
-  });
-  await writes;
-  const record = { question: s.question, panel: s.panel, materials: s.materials, result, scenario: s.scenario?.id, ...(s.packs.length ? { packs: s.packs } : {}), ...(s.space ? { space: s.space } : {}), ...(s.requestedBy ? { requestedBy: s.requestedBy } : {}), ...(s.evalRun ? { evalRun: s.evalRun } : {}), ...(s.demo ? { demo: true } : {}), ...(s.series ? { series: s.series } : {}), ...(s.parent ? { parent: s.parent } : {}) };
+  }).finally(() => writes);
+  const record = recordOf(s, result);
   // Dossier files first, so the report can point to them.
   await writeDossierFiles(s.dir, record);
   const report = renderReport({ question: s.question, panel: s.panel, materials: s.materials, result, scenario: s.scenario, packs: s.packs, parent: s.parent });

@@ -6,6 +6,7 @@ import { host } from "../host";
 import { withTransition } from "../motion";
 import { chatTitle, initials, PROVIDER_NAMES, providerLine, seatColor } from "../model";
 import { href, navigate } from "../router";
+import { UnreadableConnections } from "./Onboarding";
 import { budgetLabel, SpaceBadge, spaceColor } from "../spaces";
 import type { Depth, Meta, MetaPanel, MetaRole, SessionSummary, Space, Usage } from "../types";
 import { hotLimits, type HotLimit } from "../limits";
@@ -287,6 +288,7 @@ export function HomePage({
         <p>{space ? <span class="mono">{space.path}</span> : t("Claude, Gemini and GPT will look at the question from different roles, and a moderator will draw the conclusion.")}</p>
       </div>
       )}
+      {meta.unreadableConnections && <UnreadableConnections file={meta.unreadableConnections} link />}
 
       <form class="composer-wrap" ref={menus.root as RefObject<HTMLFormElement>} onSubmit={(e) => void start(e)}>
         <div class="composer-anchor">

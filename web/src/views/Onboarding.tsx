@@ -92,10 +92,11 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
             {t("Step {n} of {total}", { n: step + 1, total: STEPS.length })}
           </div>
           {error && <div class="error enter">{error}</div>}
+          {setup?.unreadableConnections && <UnreadableConnections file={setup.unreadableConnections} />}
           {step === 0 && <Welcome />}
           {step === 1 && <Check agents={agents} checking={checking} ready={ready} onRecheck={() => void check()} />}
           {step === 2 && <Install agents={agents} node={setup?.node ?? null} checking={checking} onRecheck={() => void check()} />}
-          {step === 3 && <Login agents={agents} onCheck={(p) => check([p])} onStatus={merge} onAgent={(a) => merge({ ...setup!, agents: [a] })} />}
+          {step === 3 && <Login agents={agents} onCheck={(p) => check([p])} onStatus={merge} onAgent={(a) => merge({ ...setup!, agents: [a], unreadableConnections: undefined })} />}
           {step === 4 && setup && <Folder setup={setup} onChange={merge} />}
           {step === 5 && <Permissions />}
           {step === 6 && setup && <AgentAccess setup={setup} onChange={merge} />}
@@ -130,6 +131,16 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
           )}
         </footer>
       </div>
+    </div>
+  );
+}
+
+/** Saved connections (modes and keys) that could not be read; nothing is lost, but every agent works through its subscription. */
+export function UnreadableConnections({ file, link = false }: { file: string; link?: boolean }) {
+  return (
+    <div class="error enter connections-note" role="alert">
+      {t("The saved connections could not be read: {file}. Until you set them again, all agents work through their subscriptions. When you save a connection, a damaged file is kept next to it as a copy.", { file })}{" "}
+      {link && <a href={href({ page: "welcome" })}>{t("Open agent settings")}</a>}
     </div>
   );
 }

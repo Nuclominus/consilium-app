@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { AcpAgent, type ModelChoice } from "../agents/acp-agent.js";
@@ -9,6 +9,7 @@ import { classifyApiError } from "../agents/api/driver.js";
 import { connections, KEY_ENV, KEY_PAGES, type ConnectionMode, type ConnectionStore } from "../agents/connections.js";
 import { USER_DIR } from "../config/load.js";
 import { runProcess } from "../process/runner.js";
+import { readJsonFile, updateJsonFile } from "../storage/json-file.js";
 
 /**
  * Commands the onboarding shows (and the desktop app may open in Terminal). Consilium never runs
@@ -260,16 +261,13 @@ export interface AppSettings {
 export const SETTINGS_FILE = path.join(USER_DIR, "settings.json");
 
 export async function readSettings(file = SETTINGS_FILE): Promise<AppSettings> {
-  try {
-    return JSON.parse(await readFile(file, "utf8")) as AppSettings;
-  } catch {
-    return {};
-  }
+  const r = await readJsonFile(file);
+  return r.state === "ok" ? (r.data as AppSettings) : {};
 }
 
-export async function writeSettings(patch: AppSettings, file = SETTINGS_FILE): Promise<AppSettings> {
-  const next = { ...(await readSettings(file)), ...patch };
-  await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, JSON.stringify(next, null, 2) + "\n");
-  return next;
+export function writeSettings(patch: AppSettings, file = SETTINGS_FILE): Promise<AppSettings> {
+  return updateJsonFile(file, (now) => {
+    const next: AppSettings = { ...now, ...patch };
+    return { data: next, result: next };
+  });
 }

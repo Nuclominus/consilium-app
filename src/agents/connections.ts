@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { USER_DIR } from "../config/load.js";
+import { readJsonFile, updateJsonFile } from "../storage/json-file.js";
 import type { ProviderId } from "./providers.js";
 
 /**
@@ -117,17 +117,26 @@ export class ConnectionStore {
   }
 
   private async read(): Promise<ConnectionsFile> {
-    try {
-      return JSON.parse(await readFile(this.file, "utf8")) as ConnectionsFile;
-    } catch {
-      return {};
-    }
+    const r = await readJsonFile(this.file);
+    return r.state === "ok" ? (r.data as ConnectionsFile) : {};
   }
 
-  private async write(data: ConnectionsFile): Promise<void> {
-    await mkdir(path.dirname(this.file), { recursive: true });
-    await writeFile(this.file, JSON.stringify(data, null, 2) + "\n", { mode: 0o600 });
-    await chmod(this.file, 0o600).catch(() => {});
+  private change(edit: (data: ConnectionsFile) => void): Promise<void> {
+    return updateJsonFile(
+      this.file,
+      (raw) => {
+        const data = raw as ConnectionsFile;
+        edit(data);
+        return { data, result: undefined };
+      },
+      0o600,
+    );
+  }
+
+  /** The connections file when it exists but cannot be read: every agent then falls back to its defaults. */
+  async unreadable(): Promise<string | null> {
+    const { state } = await readJsonFile(this.file);
+    return state === "damaged" || state === "failed" ? this.file : null;
   }
 
   async mode(provider: ProviderId): Promise<ConnectionMode> {
@@ -135,9 +144,7 @@ export class ConnectionStore {
   }
 
   async setMode(provider: ProviderId, mode: ConnectionMode): Promise<void> {
-    const data = await this.read();
-    data.modes = { ...data.modes, [provider]: mode };
-    await this.write(data);
+    await this.change((data) => void (data.modes = { ...data.modes, [provider]: mode }));
   }
 
   /**
@@ -164,16 +171,13 @@ export class ConnectionStore {
   async saveKey(provider: ProviderId, key: string): Promise<void> {
     const clean = key.trim();
     if (!clean) throw new Error("empty key");
-    const data = await this.read();
-    data.keys = { ...data.keys, [provider]: { codec: this.codec.name, value: this.codec.encrypt(clean), tail: clean.slice(-4), savedAt: new Date().toISOString() } };
-    await this.write(data);
+    const sealed: StoredKey = { codec: this.codec.name, value: this.codec.encrypt(clean), tail: clean.slice(-4), savedAt: new Date().toISOString() };
+    await this.change((data) => void (data.keys = { ...data.keys, [provider]: sealed }));
   }
 
   async removeKey(provider: ProviderId): Promise<void> {
-    const data = await this.read();
-    if (!data.keys?.[provider]) return;
-    delete data.keys[provider];
-    await this.write(data);
+    if (!(await this.read()).keys?.[provider]) return;
+    await this.change((data) => void delete data.keys?.[provider]);
   }
 
   async status(provider: ProviderId): Promise<ConnectionStatus> {

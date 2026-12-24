@@ -146,7 +146,12 @@ export function App() {
   if (route.page === "welcome")
     return (
       <div onClick={onLinkClick}>
-        <Onboarding onDone={refresh} />
+        <Onboarding
+          onDone={() => {
+            refresh();
+            void api.meta().then(setMeta, () => {});
+          }}
+        />
       </div>
     );
 

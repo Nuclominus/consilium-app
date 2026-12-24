@@ -1,3 +1,4 @@
+import http from "node:http";
 import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
@@ -708,5 +709,26 @@ describe("spaces and context in the chat", () => {
     expect((await app.post(`/api/sessions/${encodeURIComponent(b)}/stop`, { mode: "summarize" })).status).toBe(202);
     expect((await getJson<{ status: string }>(`${app.base}/api/sessions/${encodeURIComponent(b)}`)).status).toBe("stopped");
     expect((await app.post(`/api/sessions/${encodeURIComponent(b)}/context`, { skip: true })).status).toBe(409);
+  });
+});
+
+describe("malformed addresses", () => {
+  it("answers 400 to a broken percent-encoding, in the API, the pages and the agent API", async () => {
+    const { base } = await setup({ web: true });
+    for (const p of ["/api/sessions/%E0%A4%A", "/api/%", "/s/%zz"]) {
+      const res = await fetch(base + p, { headers: { "x-consilium": "1" } });
+      expect([p, res.status]).toEqual([p, 400]);
+      expect(((await res.json()) as { error: string }).error).toMatch(/malformed/);
+    }
+    expect((await fetch(`${base}/s/%D1%82%D0%B5%D1%81%D1%82`)).status).toBe(200);
+  });
+
+  it("answers 400 to a request target that is no address", async () => {
+    const { base } = await setup();
+    const { port } = new URL(base);
+    const status = await new Promise<number>((resolve, reject) => {
+      http.get({ host: "127.0.0.1", port, path: "//" }, (r) => (r.resume(), resolve(r.statusCode!))).on("error", reject);
+    });
+    expect(status).toBe(400);
   });
 });

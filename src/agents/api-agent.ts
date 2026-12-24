@@ -41,6 +41,7 @@ export function createDriver(provider: ProviderId, apiKey: string, model?: strin
  */
 export class ApiAgent implements ConsiliumAgent {
   readonly transport = "api" as const;
+  private readonly closed = new AbortController();
   /** Tokens spent across all turns, for the report and the usage page. */
   readonly usage: TokenUsage = { inputTokens: 0, outputTokens: 0 };
 
@@ -71,11 +72,13 @@ export class ApiAgent implements ConsiliumAgent {
       timedOut = true;
       abort.abort();
     }, timeoutMs);
+    const signal = AbortSignal.any([abort.signal, this.closed.signal]);
     const before = this.driver.historyLength;
     let tool = 0;
     try {
+      signal.throwIfAborted();
       const { text, usage } = await this.driver.turn(prompt, {
-        signal: abort.signal,
+        signal,
         emit,
         runTool: async (name, input) => {
           const id = `${this.name}-file-${tool++}`;
@@ -90,12 +93,15 @@ export class ApiAgent implements ConsiliumAgent {
       return { ok: true, text, stopReason: "end_turn", events, durationMs: Date.now() - started };
     } catch (err) {
       this.driver.rollback(before);
-      const error = timedOut ? { kind: "timeout" as const, message: `no response within ${timeoutMs} ms` } : classifyApiError(err);
+      const error = this.closed.signal.aborted ? { kind: "cancelled" as const, message: "the agent was closed" } : timedOut ? { kind: "timeout" as const, message: `no response within ${timeoutMs} ms` } : classifyApiError(err);
       return { ok: false, text: "", events, durationMs: Date.now() - started, error };
     } finally {
       clearTimeout(timer);
     }
   }
 
-  async close(): Promise<void> {}
+  /** Ends the request in flight: the person pays for every token it would still write. */
+  async close(): Promise<void> {
+    this.closed.abort();
+  }
 }

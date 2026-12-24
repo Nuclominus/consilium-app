@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { demoFactory } from "../agents/demo-agent.js";
 import { indexProject, isAgentPath } from "../project/indexer.js";
@@ -23,7 +23,7 @@ const TICK_MS = 30_000;
 const LATE_MS = 10 * 60_000;
 /** The limit's reset time is unknown: look again after this long. */
 const UNKNOWN_RESET_MS = 60 * 60_000;
-/** A run that could not start (no network right after waking up) is tried again. */
+/** A run that could not start, or in which nobody answered, is tried again. */
 const RETRY_MS = 10 * 60_000;
 const MAX_TRIES = 3;
 /** The process that runs the schedules refreshes its lock on every tick; an older one was left by a crash. */
@@ -101,7 +101,10 @@ export class SeriesManager {
   private timer: NodeJS.Timeout | null = null;
   private ticking: Promise<void> | null = null;
   private readonly launching = new Set<string>();
+  private tidied = false;
+  private readonly watched = new Set<Promise<void>>();
   private readonly startedListeners = new Set<(sessionId: string, s: Series) => void>();
+  private readonly retryListeners = new Set<(s: Series) => void>();
   private readonly failedListeners = new Set<(s: Series, error: string) => void>();
 
   constructor(private readonly opts: SeriesOptions) {
@@ -126,6 +129,11 @@ export class SeriesManager {
     this.startedListeners.add(listener);
   }
 
+  /** Called when a planned run that nobody answered will be tried again. */
+  onRetry(listener: (s: Series) => void): void {
+    this.retryListeners.add(listener);
+  }
+
   /** Called when a planned run is given up because it could not start. */
   onFailed(listener: (s: Series, error: string) => void): void {
     this.failedListeners.add(listener);
@@ -144,6 +152,11 @@ export class SeriesManager {
     this.timer = null;
     await this.ticking;
     if ((await readFile(this.lockFile, "utf8").catch(() => "")) === this.lockId) await rm(this.lockFile, { force: true });
+  }
+
+  /** Resolves when the outcome of every planned run started so far is dealt with. */
+  async idle(): Promise<void> {
+    await Promise.all(this.watched);
   }
 
   /** At least one series waits for its next run. */
@@ -195,6 +208,8 @@ export class SeriesManager {
     };
     if (!joined) await this.opts.sessions.joinSeries(sessionId, s.id);
     await this.store.add(s);
+    // The session holds the files until the next run, which copies them if this fails.
+    await this.keepUploads(s, []).catch((e: unknown) => console.error("consilium schedules:", e));
     return summaryOf(s, runsOf(await this.opts.sessions.list(), s.id));
   }
 
@@ -227,6 +242,58 @@ export class SeriesManager {
     }
   }
 
+  /**
+   * Copies a series' uploaded files next to the schedules, so that it does not depend on the
+   * session they came with. A copy that is gone is looked for in the other runs.
+   */
+  private async keepUploads(s: Series, runs: SessionSummary[]): Promise<Series> {
+    const dir = this.filesDir(s.id);
+    const kept = await Promise.all(s.uploaded.map(async (u) => path.dirname(path.dirname(u.path)) === dir && !!(await firstExisting([u.path]))));
+    if (kept.every(Boolean)) return s;
+    const copies = new Map<string, string[]>();
+    const add = (list: Series["uploaded"]) => list.forEach((u) => copies.set(u.label, [...(copies.get(u.label) ?? []), u.path]));
+    add(s.uploaded);
+    let searched = false;
+    const uploaded: Series["uploaded"] = [];
+    for (const [i, u] of s.uploaded.entries()) {
+      if (kept[i]) {
+        uploaded.push(u);
+        continue;
+      }
+      let from = await firstExisting([u.path]);
+      if (!from) {
+        if (!searched) for (const r of runs) add((await this.opts.sessions.seriesSource(r.id))?.uploaded ?? []);
+        searched = true;
+        from = await firstExisting(copies.get(u.label) ?? []);
+      }
+      if (!from) {
+        uploaded.push(u);
+        continue;
+      }
+      const slot = path.join(dir, String(i));
+      const tmp = `${slot}.${randomUUID()}.tmp`;
+      await cp(from, path.join(tmp, path.basename(from)), { recursive: true });
+      await rm(slot, { recursive: true, force: true });
+      await rename(tmp, slot);
+      uploaded.push({ path: path.join(slot, path.basename(from)), label: u.label });
+    }
+    return (await this.store.update(s.id, (x) => ({ ...x, uploaded }))) ?? { ...s, uploaded };
+  }
+
+  /** Once per start: series made by earlier versions get their own copies, and ended ones without runs drop theirs. */
+  private async tidyUploads(): Promise<void> {
+    const [all, sessions] = await Promise.all([this.store.list(), this.opts.sessions.list()]);
+    for (const s of all) {
+      const runs = runsOf(sessions, s.id);
+      if (s.state === "stopped" && !runs.length) await rm(this.filesDir(s.id), { recursive: true, force: true });
+      else await this.keepUploads(s, runs).catch((e: unknown) => console.error("consilium schedules:", e));
+    }
+  }
+
+  private filesDir(id: string): string {
+    return path.join(`${this.opts.file}.files`, id);
+  }
+
   /** One look at the schedules; calls while one is in progress share it. */
   tick(): Promise<void> {
     this.ticking ??= this.check()
@@ -238,6 +305,10 @@ export class SeriesManager {
   private async check(): Promise<void> {
     // Only the dev build runs the 10-minute series, so it does so even while the release build holds the lock.
     const holder = await this.holdLock();
+    if (holder && !this.tidied) {
+      this.tidied = true;
+      await this.tidyUploads();
+    }
     const due = (await this.store.list()).filter((s) => s.state === "active" && (s.schedule.every === "10min" ? this.canRun(s.schedule) : holder) && dueAt(s) <= this.now());
     if (!due.length) return;
     const sessions = await this.opts.sessions.list();
@@ -270,28 +341,47 @@ export class SeriesManager {
     }
     const late = s.waiting?.reason === "limit" ? "limit" : !s.waiting && now.getTime() - Math.max(Date.parse(due), Date.parse(lastFinished ?? due)) > LATE_MS ? "closed" : undefined;
     // Before the launch, so that a crash right after it cannot start the same run again and again.
-    await this.useUp(s.id);
+    const used = await this.useUp(s.id);
+    const tries = (s.waiting?.tries ?? 0) + 1;
     try {
       const session = await this.launch(s, { due, ...(late ? { late } : {}) });
+      const watch = this.watch(s, session, due, tries, used?.nextAfter)
+        .catch((e: unknown) => console.error("consilium schedules:", e))
+        .finally(() => this.watched.delete(watch));
+      this.watched.add(watch);
       for (const l of this.startedListeners) l(session, s);
       return true;
     } catch (e) {
-      const error = e instanceof Error ? e.message : String(e);
-      const tries = (s.waiting?.tries ?? 0) + 1;
-      if (tries < MAX_TRIES) {
-        await this.store.update(s.id, (x) => ({ ...x, waiting: { due, until: new Date(now.getTime() + RETRY_MS).toISOString(), reason: "retry", tries } }));
-        return false;
-      }
-      await this.useUp(s.id, { due, reason: "error", error });
-      for (const l of this.failedListeners) l(s, error);
+      await this.failedTry(s, due, tries, e instanceof Error ? e.message : String(e));
       return false;
     }
   }
 
+  /** A run in which nobody answered (no network right after waking up) counts as one that could not start. */
+  private async watch(s: Series, session: string, due: string, tries: number, nextAfter?: string): Promise<void> {
+    const end = await this.opts.sessions.outcome(session);
+    if (!end?.summary.unanswered) return;
+    // The person paused the series, changed its schedule or ran it by hand meanwhile.
+    const now = await this.store.get(s.id);
+    if (now?.state !== "active" || now.nextAfter !== nextAfter) return;
+    await this.failedTry(s, due, tries, end.error ?? "no participant answered");
+  }
+
+  private async failedTry(s: Series, due: string, tries: number, error: string): Promise<void> {
+    if (tries < MAX_TRIES) {
+      const until = new Date(this.now().getTime() + RETRY_MS).toISOString();
+      await this.store.update(s.id, (x) => ({ ...x, waiting: { due, until, reason: "retry", tries } }));
+      for (const l of this.retryListeners) l(s);
+      return;
+    }
+    await this.useUp(s.id, { due, reason: "error", error });
+    for (const l of this.failedListeners) l(s, error);
+  }
+
   /** The planned moment is used up: the next one counts from now. */
-  private async useUp(id: string, missed?: Series["missed"]): Promise<void> {
+  private async useUp(id: string, missed?: Series["missed"]): Promise<Series | null> {
     const now = this.now();
-    await this.store.update(id, (s) => {
+    return this.store.update(id, (s) => {
       const next: Series = { ...s, nextAfter: missed ? now.toISOString() : gapAfter(s.schedule, now, now) };
       delete next.waiting;
       delete next.missed;
@@ -313,6 +403,7 @@ export class SeriesManager {
     const { sessions } = this.opts;
     const all = await sessions.list();
     const runs = runsOf(all, s.id);
+    const { uploaded } = await this.keepUploads(s, runs);
     const last = runs.findLast((r) => r.hasReport);
     const lastRecord = last ? await sessions.record(last.id) : null;
     const withReport = new Set(all.filter((x) => x.hasReport).map((x) => x.id));
@@ -330,7 +421,7 @@ export class SeriesManager {
         ...(s.scenario ? { scenario: s.scenario } : {}),
         files: s.files,
         urls: s.urls,
-        uploaded: s.uploaded,
+        uploaded,
         previous,
         packs,
         ...(s.space && known.some((x) => x.id === s.space) ? { space: s.space } : {}),
@@ -430,6 +521,11 @@ function runView(r: SessionSummary, rec: SessionRecord | null): SeriesRunView {
     base.diff = diffPoints(reportParts(previous.report, true).points, now.points);
   }
   return base;
+}
+
+async function firstExisting(files: string[]): Promise<string | undefined> {
+  for (const f of files) if (await stat(f).then(() => true, () => false)) return f;
+  return undefined;
 }
 
 async function firstRecord(sessions: SessionManager, runs: SessionSummary[]): Promise<SessionRecord | null> {

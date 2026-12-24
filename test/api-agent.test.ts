@@ -239,3 +239,24 @@ describe("provider drivers", () => {
     expect(events.some((e) => e.type === "tool_call" && e.title === "Web search: pnpm")).toBe(true);
   });
 });
+
+describe("closing an API agent", () => {
+  it("aborts the request in flight and takes no more turns", async () => {
+    let turns = 0;
+    const driver: ApiDriver = {
+      model: "m",
+      historyLength: 0,
+      rollback: () => {},
+      turn: (_prompt, ctx) => {
+        turns++;
+        return new Promise((_, reject) => ctx.signal.addEventListener("abort", () => reject(new Error("aborted"))));
+      },
+    };
+    const agent = new ApiAgent("a", driver, os.tmpdir());
+    const turn = agent.send("q", { timeoutMs: 1000 });
+    await agent.close();
+    expect(await turn).toMatchObject({ ok: false, error: { kind: "cancelled" } });
+    expect(await agent.send("q")).toMatchObject({ ok: false, error: { kind: "cancelled" } });
+    expect(turns).toBe(1);
+  });
+});

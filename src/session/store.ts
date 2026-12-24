@@ -3,6 +3,7 @@ import path from "node:path";
 import { slug } from "../materials/materials.js";
 import type { Material } from "../materials/materials.js";
 import type { SeriesRun } from "./series.js";
+import { writeFileAtomic } from "../storage/json-file.js";
 import type { ProjectPack } from "../project/pack.js";
 import type { BranchOrigin, ConsiliumResult } from "../orchestrator/orchestrator.js";
 import type { Panel } from "../config/schema.js";
@@ -51,14 +52,16 @@ export interface SessionRecord {
   series?: SeriesRun;
   /** Set for a "what if" branch of another session. */
   parent?: BranchOrigin;
+  /** Why the consilium never got to the discussion: the result is empty then. */
+  failure?: string;
 }
 
 export async function saveSession(dir: string, rec: SessionRecord, report: string): Promise<{ transcript: string; report: string }> {
   await writeDossierFiles(dir, rec);
   const transcript = path.join(dir, "transcript.json");
   const reportFile = path.join(dir, "report.md");
-  await writeFile(transcript, JSON.stringify(rec, null, 2));
-  await writeFile(reportFile, report);
+  await writeFileAtomic(transcript, JSON.stringify(rec, null, 2));
+  await writeFileAtomic(reportFile, report);
   return { transcript, report: reportFile };
 }
 

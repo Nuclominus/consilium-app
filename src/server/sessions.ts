@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { copyFile, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, readdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { demoFactory } from "../agents/demo-agent.js";
 import type { AgentFactory } from "../agents/factory.js";
@@ -16,11 +16,13 @@ import type { Space } from "../project/spaces.js";
 import { readFollowUps, withFollowUps, writeFollowUps } from "../session/followups.js";
 import { prepareBranch, type BranchRequest } from "../session/branch.js";
 import { materialInputs, type Series, type SeriesRun } from "../session/series.js";
-import { attachPacks, LEDGER, prepareSession, readCheckpoint, runSession, type PackRequest, type PreparedSession, type SessionRequest } from "../session/run.js";
+import { claimSession, isOwned, type Claim } from "../session/owner.js";
+import { attachPacks, LEDGER, prepareSession, readCheckpoint, runSession, saveUnstarted, type PackRequest, type PreparedSession, type SessionRequest } from "../session/run.js";
 import { renderReport } from "../session/report.js";
 import { dossierParts, researchOverview, saveSession, type ResearchOverview, type SessionRecord } from "../session/store.js";
 import { withoutChartTables } from "../report/chart.js";
 import { checkLinks, extractUrls, type LinksReport } from "../report/links.js";
+import { oneAtATime, writeFileAtomic } from "../storage/json-file.js";
 import { appendTurn } from "../usage/ledger.js";
 import { folderEntries, type ZipEntry } from "./zip.js";
 import { earliestRateLimits, expireWindows, latestRateLimits, limitsSpent, tokensUsed, turnCosts, type ProviderTokens, type LimitSpend, type ProviderRateLimits } from "./usage.js";
@@ -83,9 +85,13 @@ export interface SessionSummary {
   panelName: string;
   scenario?: string;
   status: SessionStatus;
+  /** Another Consilium process runs it: this one can only show what is saved. */
+  elsewhere?: true;
   startedAt: string;
   finishedAt?: string;
   hasReport: boolean;
+  /** The run failed before any participant answered (no network, nobody signed in); known until the app closes. */
+  unanswered?: boolean;
   /** Space the chat belongs to. */
   space?: string;
   /** An outside agent that started it over MCP, e.g. "Claude Code". */
@@ -211,6 +217,9 @@ class LiveSession {
   readonly drafts = new Map<string, { space: Space; draft?: ContextDraft }>();
   /** Settles when the run ends; null after a failure. */
   finished: Promise<ConsiliumResult | null> = Promise.resolve(null);
+  /** Settles once the session is over, whatever the outcome; the error is that of a failed run. */
+  readonly over: Promise<{ summary: SessionSummary; error?: string }>;
+  private settle!: (error?: string) => void;
   /** The prepared session waiting for context approval. */
   pending?: { prepared: PreparedSession; override?: { createAgent: AgentFactory; ledger: string | null } };
   constructor(
@@ -226,7 +235,16 @@ class LiveSession {
     readonly parent?: BranchOrigin,
     readonly series?: SeriesRun,
     readonly demo = false,
-  ) {}
+  ) {
+    this.over = new Promise((resolve) => (this.settle = (error) => resolve({ summary: this.summary(), ...(error ? { error } : {}) })));
+  }
+
+  end(status: SessionStatus, finishedAt = new Date().toISOString(), error?: string): void {
+    this.status = status;
+    this.finishedAt = finishedAt;
+    this.push(error === undefined ? { type: "saved" } : { type: "failed", error });
+    this.settle(error);
+  }
 
   push(event: StreamEvent): void {
     const e: LoggedEvent = { seq: this.events.length + 1, at: new Date().toISOString(), event };
@@ -247,6 +265,7 @@ class LiveSession {
       startedAt: this.startedAt,
       finishedAt: this.finishedAt,
       hasReport: this.report !== null,
+      ...(this.status === "failed" && !this.events.some((e) => e.event.type === "answered") ? { unanswered: true } : {}),
       ...(this.space ? { space: this.space } : {}),
       ...(this.requestedBy ? { requestedBy: this.requestedBy } : {}),
       ...(this.evalRun ? { evalRun: this.evalRun } : {}),
@@ -273,6 +292,8 @@ class AskLog {
   }
 }
 
+const ELSEWHERE = "the session is still running in another Consilium process";
+
 const ID_RE = /^[\p{L}\p{N}_.-]+$/u;
 
 /** Runs sessions in the background and reads finished ones from disk. */
@@ -280,6 +301,8 @@ export class SessionManager {
   private readonly live = new Map<string, LiveSession>();
   /** Saved sessions whose report the moderator is writing again, and the last failure of each. */
   private readonly regenerating = new Set<string>();
+  /** Sessions whose checkpoint is being read to go on. */
+  private readonly resuming = new Set<string>();
   private readonly regenerateErrors = new Map<string, string>();
   /** The last question asked in each session since the app started, answered or not. */
   private readonly asks = new Map<string, AskLog>();
@@ -398,9 +421,9 @@ export class SessionManager {
     try {
       await attachPacks(prepared, packs);
     } catch (e) {
-      s.status = "failed";
-      s.finishedAt = new Date().toISOString();
-      s.push({ type: "failed", error: `could not build the context pack: ${e instanceof Error ? e.message : String(e)}` });
+      const error = `could not build the context pack: ${e instanceof Error ? e.message : String(e)}`;
+      await saveUnstarted(prepared, error, { startedAt: s.startedAt }).catch(() => {});
+      s.end("failed", undefined, error);
       this.emitFinished(s);
       return "started";
     }
@@ -422,7 +445,7 @@ export class SessionManager {
     return () => this.contextListeners.delete(listener);
   }
 
-  private run(s: LiveSession, prepared: PreparedSession, override?: { createAgent: AgentFactory; ledger: string | null }, resume?: ConsiliumResult): void {
+  private run(s: LiveSession, prepared: PreparedSession, override?: { createAgent: AgentFactory; ledger: string | null }, resume?: ConsiliumResult, claim?: Claim): void {
     s.status = "running";
     // Demo runs (an override) use no subscription.
     const before = !override && this.opts.limits ? this.opts.limits().then((l) => l.map((x) => expireWindows(x)), () => []) : null;
@@ -431,6 +454,7 @@ export class SessionManager {
       ledger: override ? override.ledger : this.opts.ledger,
       stop: s.stop,
       ...(resume ? { resume } : {}),
+      ...(claim ? { claim } : {}),
       onProgress: (e) => s.push(e),
       askUser: async () => {
         const notes = s.notes.splice(0);
@@ -444,16 +468,12 @@ export class SessionManager {
     }).then(
       async ({ result }) => {
         if (before) await this.saveLimits(s.id, ownTurns(result, prepared.parent), await before).catch(() => {});
-        s.status = statusOf(result);
-        s.finishedAt = result.finishedAt;
-        s.push({ type: "saved" });
+        s.end(statusOf(result), result.finishedAt);
         this.emitFinished(s);
         return result;
       },
       (err: unknown) => {
-        s.status = "failed";
-        s.finishedAt = new Date().toISOString();
-        s.push({ type: "failed", error: err instanceof Error ? err.message : String(err) });
+        s.end("failed", undefined, err instanceof Error ? err.message : String(err));
         this.emitFinished(s);
         return null;
       },
@@ -464,6 +484,11 @@ export class SessionManager {
   onFinished(listener: (s: SessionSummary) => void): () => void {
     this.finishedListeners.add(listener);
     return () => this.finishedListeners.delete(listener);
+  }
+
+  /** How a session this manager runs ends; null if it does not run it. */
+  async outcome(id: string): Promise<{ summary: SessionSummary; error?: string } | null> {
+    return (await this.live.get(id)?.over) ?? null;
   }
 
   private emitFinished(s: LiveSession): void {
@@ -488,11 +513,11 @@ export class SessionManager {
     if (!s || !isLive(s.status)) return false;
     if (s.status !== "running") {
       // Before the consilium began there is nothing to sum up: drop the waiting context.
+      const error = "Cancelled before the consilium started";
+      if (s.pending) void saveUnstarted(s.pending.prepared, error, { startedAt: s.startedAt, stopped: true }).catch(() => {});
       s.pending = undefined;
       s.drafts.clear();
-      s.status = "stopped";
-      s.finishedAt = new Date().toISOString();
-      s.push({ type: "failed", error: "Cancelled before the consilium started" });
+      s.end("stopped", undefined, error);
       return true;
     }
     if (mode === "cancel") s.stop.cancel();
@@ -550,10 +575,7 @@ export class SessionManager {
   /** Makes a finished session the first run of a series. */
   async joinSeries(id: string, series: string): Promise<void> {
     if (this.isRunning(id) || this.regenerating.has(id)) throw new SessionBusyError("the session is still running");
-    const rec = await this.readRecord(id);
-    if (!rec) throw new Error("no such session");
-    rec.series = { id: series };
-    await writeFile(path.join(this.opts.sessionsDir, id, "transcript.json"), JSON.stringify(rec, null, 2));
+    if (!(await this.changeRecord(id, (rec) => void (rec.series = { id: series })))) throw new Error("no such session");
   }
 
   /** How far a session is, while its participants work. */
@@ -580,7 +602,12 @@ export class SessionManager {
 
   isRunning(id: string): boolean {
     const s = this.live.get(id);
-    return !!s && isLive(s.status);
+    return this.resuming.has(id) || (!!s && isLive(s.status));
+  }
+
+  /** Another Consilium process runs this session now. */
+  private async runsElsewhere(id: string, wait = false): Promise<boolean> {
+    return !this.isRunning(id) && (await isOwned(path.join(this.opts.sessionsDir, id), wait));
   }
 
   /** A participant or the moderator is answering a question about this finished session. */
@@ -672,7 +699,7 @@ export class SessionManager {
           if (rec) out.set(e.name, summaryOf(e.name, rec, await this.hasFile(e.name, "report.md")));
           else if (!this.live.has(e.name)) {
             const c = await readCheckpoint(path.join(this.opts.sessionsDir, e.name));
-            if (c) out.set(e.name, interruptedSummary(e.name, c.prepared, c.result));
+            if (c) out.set(e.name, unfinishedSummary(e.name, c.prepared, c.result, await this.runsElsewhere(e.name)));
           }
         }),
     );
@@ -698,11 +725,12 @@ export class SessionManager {
     const rec = await this.readRecord(id);
     if (!rec) {
       const c = await readCheckpoint(path.join(this.opts.sessionsDir, id));
-      if (s) return { ...s.summary(), panel: s.panel, materials: s.materials, events: [...s.events], report: s.report, reportMd: false, dropped: [], analysis: analysisOf(s.events), ...(c ? { resumable: true } : {}) };
+      const elsewhere = !!c && (await this.runsElsewhere(id));
+      if (s && !elsewhere) return { ...s.summary(), panel: s.panel, materials: s.materials, events: [...s.events], report: s.report, reportMd: false, dropped: [], analysis: analysisOf(s.events), ...(c ? { resumable: true } : {}) };
       if (!c) return null;
       const events = eventsFromResult(c.result, c.prepared.parent).filter((e) => e.event.type !== "done");
       return {
-        ...interruptedSummary(id, c.prepared, c.result),
+        ...unfinishedSummary(id, c.prepared, c.result, elsewhere),
         panel: c.prepared.panel,
         materials: c.prepared.materials.map((m) => ({ name: m.path, source: m.source })),
         events,
@@ -710,7 +738,7 @@ export class SessionManager {
         report: null,
         reportMd: false,
         dropped: c.result.dropped,
-        resumable: true,
+        ...(elsewhere ? {} : { resumable: true }),
       };
     }
     const reportMd = await this.hasFile(id, "report.md");
@@ -765,7 +793,7 @@ export class SessionManager {
       ...(rec.result.dossiers ?? []).flatMap((d) => d.sources),
     ];
     const report = await checkLinks(extractUrls(sources), opts);
-    await writeFile(path.join(this.opts.sessionsDir, id, "links.json"), JSON.stringify(report, null, 2));
+    await writeFileAtomic(path.join(this.opts.sessionsDir, id, "links.json"), JSON.stringify(report, null, 2));
     return report;
   }
 
@@ -781,11 +809,24 @@ export class SessionManager {
   async resume(id: string, override?: { createAgent: AgentFactory; ledger: string | null }): Promise<"started" | "busy" | "missing"> {
     if (!this.validId(id)) return "missing";
     if (this.isRunning(id) || this.regenerating.has(id)) return "busy";
-    if (await this.readRecord(id)) return "missing";
-    const c = await readCheckpoint(path.join(this.opts.sessionsDir, id));
-    if (!c) return "missing";
-    this.continueFrom(c.prepared, c.result, override);
-    return "started";
+    this.resuming.add(id);
+    try {
+      const dir = path.join(this.opts.sessionsDir, id);
+      const unfinished = async () => ((await this.readRecord(id)) ? null : readCheckpoint(dir));
+      if (!(await unfinished())) return "missing";
+      const claim = await claimSession(dir);
+      if (!claim) return "busy";
+      // Read again: the process that ran it may have gone on or finished before the claim.
+      const c = await unfinished();
+      if (!c) {
+        await claim.release();
+        return "missing";
+      }
+      this.continueFrom(c.prepared, c.result, override, claim);
+      return "started";
+    } finally {
+      this.resuming.delete(id);
+    }
   }
 
   /**
@@ -807,12 +848,12 @@ export class SessionManager {
   }
 
   /** A new live session whose chat opens with what `result` already holds; then the run goes on. */
-  private continueFrom(p: PreparedSession, result: ConsiliumResult, override?: { createAgent: AgentFactory; ledger: string | null }): void {
+  private continueFrom(p: PreparedSession, result: ConsiliumResult, override?: { createAgent: AgentFactory; ledger: string | null }, claim?: Claim): void {
     const s = new LiveSession(p.id, p.question, p.panel, p.scenario?.id, p.materials.map((m) => ({ name: m.path, source: m.source })), result.startedAt, p.space, p.requestedBy, p.evalRun, p.parent, p.series, !!p.demo);
     for (const e of eventsFromResult(result, p.parent)) if (e.event.type !== "done") s.push(e.event);
     this.live.set(p.id, s);
     // A demo session never goes on with real agents.
-    this.run(s, p, override ?? (p.demo ? { createAgent: demoFactory(1500), ledger: null } : undefined), result);
+    this.run(s, p, override ?? (p.demo ? { createAgent: demoFactory(1500), ledger: null } : undefined), result, claim);
   }
 
   async regenerateReport(id: string, override?: { createAgent: AgentFactory }): Promise<"started" | "busy" | "missing"> {
@@ -836,24 +877,26 @@ export class SessionManager {
         workdir: dir,
       });
       if (!out.report) throw new Error(out.error ?? "the moderator wrote nothing");
-      // Read again: the session may have been renamed or moved meanwhile.
-      const fresh = (await this.readRecord(id)) ?? rec;
-      const stamp = new Date().toISOString();
-      await copyFile(path.join(dir, "report.md"), path.join(dir, `report.previous-${stamp.replace(/[:.]/g, "-")}.md`)).catch(() => {});
-      fresh.result = {
-        ...fresh.result,
-        report: out.report,
-        reportError: undefined,
-        moderator: out.moderator,
-        turns: [...fresh.result.turns, out.turn],
-        reportRegenerated: [...(fresh.result.reportRegenerated ?? []), stamp],
-      };
-      const sessions = { ...fresh.result.sessions };
-      delete sessions[MODERATOR];
-      if (out.sessionId) sessions[MODERATOR] = out.sessionId;
-      fresh.result.sessions = sessions;
-      const packs = fresh.packs ?? (fresh.pack ? [fresh.pack] : []);
-      await saveSession(dir, fresh, renderReport({ question: fresh.question, panel: fresh.panel, materials: fresh.materials, result: fresh.result, scenario, packs, parent: fresh.parent }));
+      await oneAtATime(path.join(dir, "transcript.json"), async () => {
+        // Read again: the session may have been renamed or moved meanwhile.
+        const fresh = (await this.readRecord(id)) ?? rec;
+        const stamp = new Date().toISOString();
+        await copyFile(path.join(dir, "report.md"), path.join(dir, `report.previous-${stamp.replace(/[:.]/g, "-")}.md`)).catch(() => {});
+        fresh.result = {
+          ...fresh.result,
+          report: out.report,
+          reportError: undefined,
+          moderator: out.moderator,
+          turns: [...fresh.result.turns, out.turn],
+          reportRegenerated: [...(fresh.result.reportRegenerated ?? []), stamp],
+        };
+        const sessions = { ...fresh.result.sessions };
+        delete sessions[MODERATOR];
+        if (out.sessionId) sessions[MODERATOR] = out.sessionId;
+        fresh.result.sessions = sessions;
+        const packs = fresh.packs ?? (fresh.pack ? [fresh.pack] : []);
+        await saveSession(dir, fresh, renderReport({ question: fresh.question, panel: fresh.panel, materials: fresh.materials, result: fresh.result, scenario, packs, parent: fresh.parent }));
+      });
     })()
       .catch((e: unknown) => this.regenerateErrors.set(id, e instanceof Error ? e.message : String(e)))
       .finally(() => this.regenerating.delete(id));
@@ -902,6 +945,7 @@ export class SessionManager {
   async archiveEntries(id: string): Promise<ZipEntry[] | null> {
     if (!this.validId(id)) return null;
     if (this.isRunning(id)) throw new SessionBusyError("the session is still running; wait for it to finish");
+    if (await this.runsElsewhere(id, true)) throw new SessionBusyError(ELSEWHERE);
     const dir = path.join(this.opts.sessionsDir, id);
     const found = await stat(dir).then(
       (s) => s.isDirectory(),
@@ -929,19 +973,30 @@ export class SessionManager {
   async update(id: string, patch: SessionPatch): Promise<SessionSummary | null> {
     if (!this.validId(id)) return null;
     if (this.isRunning(id)) throw new SessionBusyError("the session is still running");
-    const rec = await this.readRecord(id);
-    if (!rec) return null;
-    if (patch.title !== undefined) rec.result.title = patch.title;
-    if (patch.space !== undefined) {
-      if (patch.space === null) delete rec.space;
-      else rec.space = patch.space;
-    }
-    if (patch.pinned !== undefined) {
-      if (patch.pinned) rec.pinned = true;
-      else delete rec.pinned;
-    }
-    await writeFile(path.join(this.opts.sessionsDir, id, "transcript.json"), JSON.stringify(rec, null, 2));
-    return summaryOf(id, rec, await this.hasFile(id, "report.md"));
+    const rec = await this.changeRecord(id, (r) => {
+      if (patch.title !== undefined) r.result.title = patch.title;
+      if (patch.space !== undefined) {
+        if (patch.space === null) delete r.space;
+        else r.space = patch.space;
+      }
+      if (patch.pinned !== undefined) {
+        if (patch.pinned) r.pinned = true;
+        else delete r.pinned;
+      }
+    });
+    return rec && summaryOf(id, rec, await this.hasFile(id, "report.md"));
+  }
+
+  /** Changes a saved session's transcript.json, read again right before the write; null if there is none. */
+  private changeRecord(id: string, edit: (rec: SessionRecord) => void): Promise<SessionRecord | null> {
+    const file = path.join(this.opts.sessionsDir, id, "transcript.json");
+    return oneAtATime(file, async () => {
+      const rec = await this.readRecord(id);
+      if (!rec) return null;
+      edit(rec);
+      await writeFileAtomic(file, JSON.stringify(rec, null, 2));
+      return rec;
+    });
   }
 
   /**
@@ -952,6 +1007,7 @@ export class SessionManager {
     if (!this.validId(id)) return false;
     if (this.isRunning(id)) throw new SessionBusyError("the session is still running; stop it first");
     if (this.isAsking(id)) throw new SessionBusyError("a participant is still answering a question in this session; wait for the answer");
+    if (await this.runsElsewhere(id, true)) throw new SessionBusyError(ELSEWHERE);
     const dir = path.join(this.opts.sessionsDir, id);
     const found = await stat(dir).then(
       (s) => s.isDirectory(),
@@ -1047,7 +1103,7 @@ export class SessionManager {
     });
     const providers = [...result.seats.map((x) => x.provider as string), result.moderator.provider];
     const spent = limitsSpent(baseline, after, providers, result.startedAt);
-    await writeFile(path.join(this.opts.sessionsDir, id, "limits.json"), JSON.stringify({ before: baseline, after, spent }, null, 2));
+    await writeFileAtomic(path.join(this.opts.sessionsDir, id, "limits.json"), JSON.stringify({ before: baseline, after, spent }, null, 2));
   }
 
   private async readLimits(id: string): Promise<LimitSpend[] | undefined> {
@@ -1100,16 +1156,16 @@ function summaryOf(id: string, rec: SessionRecord, hasReportFile: boolean): Sess
   };
 }
 
-function interruptedSummary(id: string, p: PreparedSession, r: ConsiliumResult): SessionSummary {
+/** A session known only by its checkpoint: another process runs it, or its run was interrupted. */
+function unfinishedSummary(id: string, p: PreparedSession, r: ConsiliumResult, elsewhere: boolean): SessionSummary {
   return {
     id,
     question: p.question,
     ...(r.title ? { title: r.title } : {}),
     panelName: p.panel.name,
     scenario: p.scenario?.id ?? p.panel.scenario,
-    status: "interrupted",
+    ...(elsewhere ? { status: "running", elsewhere } : { status: "interrupted", finishedAt: r.finishedAt }),
     startedAt: r.startedAt,
-    finishedAt: r.finishedAt,
     hasReport: false,
     ...(p.space ? { space: p.space } : {}),
     ...(p.requestedBy ? { requestedBy: p.requestedBy } : {}),
@@ -1196,8 +1252,9 @@ const followUpResult = (f: FollowUp): FollowUpEvent =>
     : { type: "followup_failed", id: f.id, seat: f.seat, error: f.error ?? "Interrupted before the answer came" };
 
 /** A saved session's events with the questions asked after the report at the end. */
-function savedEvents({ result, parent }: SessionRecord, followUps: FollowUp[]): LoggedEvent[] {
+function savedEvents({ result, parent, failure }: SessionRecord, followUps: FollowUp[]): LoggedEvent[] {
   const events = eventsFromResult(result, parent);
+  if (failure) events[events.length - 1]!.event = { type: "failed", error: failure };
   for (const f of followUps)
     for (const event of [{ type: "followup_asked", id: f.id, seat: f.seat, question: f.question }, followUpResult(f)] satisfies FollowUpEvent[]) events.push({ seq: events.length + 1, at: f.askedAt, event });
   return events;

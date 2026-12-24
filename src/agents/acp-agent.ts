@@ -19,6 +19,7 @@ import {
 import { attachmentBlocks, type Attachment } from "../materials/attachments.js";
 import type { ConsiliumAgent, SendOptions } from "./agent.js";
 import { decidePermission, isInsideAny } from "./permission-policy.js";
+import { appVersion } from "../version.js";
 
 export interface AcpLaunch {
   command: string;
@@ -151,9 +152,16 @@ export interface AcpAgentOptions {
   systemPrompt?: string;
   /** Continue this ACP session (from an earlier process) with `session/resume`, when the agent supports it. */
   resumeSessionId?: string;
+  /** How long a cancelled turn may take to end before it is given up; shorter in tests. */
+  cancelGraceMs?: number;
   /** Alternative to `launch`, used by tests: connect the client app to an in-process agent. */
   connect?: (app: ClientApp) => ClientConnection;
 }
+
+type SessionMessage = { kind: "msg"; m: Awaited<ReturnType<ActiveSession["nextUpdate"]>> } | { kind: "failed"; err: unknown };
+
+/** An agent that ignored the cancellation gets this long to end the old turn before a retry fails. */
+const UNFINISHED_WAIT_MS = 60_000;
 
 /**
  * One ACP agent process with one session, kept alive for the whole consilium.
@@ -170,6 +178,10 @@ export class AcpAgent implements ConsiliumAgent {
   private session?: ActiveSession;
   private stderrTail = "";
   private childClosed = false;
+  /** The read of the session's next message; one that outlives its turn is picked up by the next. */
+  private reading: Promise<SessionMessage> | null = null;
+  /** A turn was given up before the agent ended it: its late messages are still to come. */
+  private unfinished = false;
   private currentEvents: AgentEvent[] | null = null;
   private currentOnEvent: ((e: AgentEvent) => void) | null = null;
   initializeResponse?: InitializeResponse;
@@ -220,7 +232,7 @@ export class AcpAgent implements ConsiliumAgent {
       this.connection.agent.request(methods.agent.initialize, {
         protocolVersion: PROTOCOL_VERSION,
         clientCapabilities: { fs: { readTextFile: true, writeTextFile: false }, terminal: false },
-        clientInfo: { name: "consilium", version: "0.0.1" },
+        clientInfo: { name: "consilium", version: appVersion() },
       }),
       timeoutMs,
       `${this.opts.name}: initialize timed out`,
@@ -320,6 +332,36 @@ export class AcpAgent implements ConsiliumAgent {
     );
   }
 
+  /** The session's next message, or the error that ended its turn, in the order they came; null when `deadline` comes first. */
+  private async nextMessage(session: ActiveSession, deadline: Promise<null>): Promise<SessionMessage | null> {
+    this.reading ??= session.nextUpdate().then(
+      (m) => ({ kind: "msg" as const, m }),
+      (err: unknown) => ({ kind: "failed" as const, err }),
+    );
+    const next = await Promise.race([this.reading, deadline]);
+    if (next) this.reading = null;
+    return next;
+  }
+
+  /**
+   * ACP updates do not say which prompt they answer, so a given-up turn has to end before the
+   * next prompt goes out. Drops its late messages; false if it is still running after the wait.
+   */
+  private async endUnfinished(session: ActiveSession, waitMs: number): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined;
+    const deadline = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), waitMs)));
+    try {
+      while (this.unfinished) {
+        const next = await this.nextMessage(session, deadline);
+        if (!next) return false;
+        if (next.kind === "failed" || next.m.kind === "stop") this.unfinished = false;
+      }
+      return true;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** Sends one prompt turn and collects the streamed answer. */
   async send(prompt: string, opts: SendOptions = {}): Promise<AgentTurnResult> {
     const session = this.session;
@@ -328,40 +370,37 @@ export class AcpAgent implements ConsiliumAgent {
 
     const started = Date.now();
     const events: AgentEvent[] = [];
+    const timeoutMs = opts.timeoutMs ?? 300_000;
+    if (this.unfinished && !(await this.endUnfinished(session, Math.min(timeoutMs, UNFINISHED_WAIT_MS)))) {
+      return this.finish(false, "", events, started, undefined, { kind: "timeout", message: "the agent is still busy with the turn that timed out" });
+    }
     this.currentEvents = events;
     this.currentOnEvent = opts.onEvent ?? null;
     let text = "";
     let timedOut = false;
 
-    const timeoutMs = opts.timeoutMs ?? 300_000;
     const cancelTimer = setTimeout(() => {
       timedOut = true;
       void connection.agent.notify(methods.agent.session.cancel, { sessionId: session.sessionId }).catch(() => {});
     }, timeoutMs);
 
     const { blocks, attached } = await this.attachments(opts.attachments);
-    const promptPromise = session.prompt(blocks.length ? [{ type: "text", text: prompt }, ...blocks] : prompt);
-    const promptFailed = promptPromise.then(
-      () => new Promise<never>(() => {}),
-      (err: unknown) => ({ kind: "failed" as const, err }),
-    );
-    const hardDeadline = new Promise<{ kind: "deadline" }>((resolve) => {
-      const t = setTimeout(() => resolve({ kind: "deadline" }), timeoutMs + 15_000);
+    // The outcome, an error included, also comes as the session's last message of the turn.
+    session.prompt(blocks.length ? [{ type: "text", text: prompt }, ...blocks] : prompt).catch(() => {});
+    const hardDeadline = new Promise<null>((resolve) => {
+      const t = setTimeout(() => resolve(null), timeoutMs + (this.opts.cancelGraceMs ?? 15_000));
       t.unref?.();
     });
 
     try {
       for (;;) {
-        const next = await Promise.race([
-          session.nextUpdate().then((m) => ({ kind: "msg" as const, m })),
-          promptFailed,
-          hardDeadline,
-        ]);
+        const next = await this.nextMessage(session, hardDeadline);
+        if (!next) {
+          this.unfinished = true;
+          return this.finish(false, text, events, started, undefined, { kind: "timeout", message: `no response within ${timeoutMs} ms` });
+        }
         if (next.kind === "failed") {
           return this.finish(false, text, events, started, undefined, classifyError(next.err, this.stderrTail));
-        }
-        if (next.kind === "deadline") {
-          return this.finish(false, text, events, started, undefined, { kind: "timeout", message: `no response within ${timeoutMs} ms` });
         }
         const msg = next.m;
         if (msg.kind === "stop") {

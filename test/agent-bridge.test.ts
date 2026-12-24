@@ -10,6 +10,8 @@ import { BUILTIN_DIR } from "../src/config/load.js";
 import { createConsiliumServer } from "../src/server/server.js";
 import { runBridge } from "../src/mcp/bridge.js";
 import { readAgentApi, removeAgentApi, writeAgentApi } from "../src/mcp/discovery.js";
+import { runConsilium, type ConsiliumResult } from "../src/orchestrator/orchestrator.js";
+import { CHECKPOINT_FILE, prepareSession } from "../src/session/run.js";
 import { ConnectionStore } from "../src/agents/connections.js";
 import { fakeFactory } from "./fakes/fake-agent.js";
 
@@ -163,6 +165,23 @@ describe("consilium mcp", () => {
     // The app's sidebar marks it as the agent's.
     const list = (await (await call("/api/sessions", UI)).json()) as { id: string; requestedBy?: string }[];
     expect(list.find((s) => s.id === id)?.requestedBy).toBe("Claude Code");
+  });
+
+  it("reports an interrupted consilium with what to do, instead of an empty status", async () => {
+    const { root, origin, call } = await setup();
+    await call("/api/setup", UI, { allowAgents: true });
+    const dirs = { builtin: BUILTIN_DIR, user: path.join(root, "user") };
+    const p = await prepareSession({ question: "q?", panel: "smoke", requestedBy: "Claude Code" }, path.join(root, "sessions"), dirs);
+    const saved: ConsiliumResult[] = [];
+    await runConsilium({ question: p.question, panel: p.panel, roles: p.roles, scenario: p.scenario, materials: p.materials, workdir: p.dir, createAgent: fakeFactory().factory, onCheckpoint: (c) => saved.push(c), retryDelaysMs: [0] });
+    await writeFile(path.join(p.dir, CHECKPOINT_FILE), JSON.stringify({ version: 1, prepared: { ...p, roles: [...p.roles] }, result: { ...saved[1], title: undefined } }));
+    const c = client(origin);
+    await c.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "claude-code" } });
+    const r = await c.tool("consilium_wait", { id: p.id, timeout_seconds: 5 });
+    expect(r.structuredContent).toMatchObject({ status: "interrupted" });
+    expect(r.content[0]!.text).toMatch(/^Consilium: interrupted before the report/);
+    expect(r.content[0]!.text).toMatch(/press Continue/);
+    expect(r.content[0]!.text).not.toContain("undefined");
   });
 
   it("waits for the person's approval when the agent names a space by its folder", async () => {

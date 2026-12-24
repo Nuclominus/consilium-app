@@ -453,6 +453,9 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
     turnTimeoutMs = timeoutMs,
   ): Promise<TurnRecord> => {
     let attempt = 0;
+    const stoppedTurn = (durationMs: number): AgentTurnResult => ({ ok: false, text: "", events: [], durationMs, error: { kind: "cancelled", message: "stopped by the person" } });
+    // Participants stop at "summarize"; the moderator's report only at "cancel".
+    const untilStop = () => stop?.until(kind === "synthesis" ? "cancel" : "summarize");
     for (;;) {
       attempt++;
       const attach = attachments.length > 0 && kind !== "synthesis" && kind !== "moderator_check" && kind !== "title" && !attachedTo.has(agent) && !agent.resumed;
@@ -463,15 +466,14 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
           if (e.type === "tool_call" && e.title && e.status !== "completed") emit({ type: "tool", seat, title: e.title, kind: e.kind });
         },
       });
-      // Participants stop at "summarize"; the moderator's report only at "cancel".
-      const waitStop = stop?.until(kind === "synthesis" ? "cancel" : "summarize");
+      const waitStop = untilStop();
       const startedAt = Date.now();
       const r = await (waitStop
         ? Promise.race([
             sent,
             waitStop.promise.then((): AgentTurnResult => {
               sent.catch(() => {});
-              return { ok: false, text: "", events: [], durationMs: Date.now() - startedAt, error: { kind: "cancelled", message: "stopped by the person" } };
+              return stoppedTurn(Date.now() - startedAt);
             }),
           ]).finally(waitStop.dispose)
         : sent);
@@ -498,7 +500,7 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
       const delayMs = kindErr === "rate_limit" ? (delays[attempt - 1] ?? 0) : 0;
       emit({ type: "retry", seat, attempt, reason: `${kindErr}: ${r.error?.message ?? ""}`, delayMs });
       turns.push(rec);
-      if (delayMs > 0) await new Promise((res) => setTimeout(res, delayMs));
+      if (delayMs > 0 && (await pause(delayMs, untilStop()))) return { round, seat, kind, prompt, ...stoppedTurn(0), attempts: attempt };
     }
   };
 
@@ -882,6 +884,16 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
     startedAt,
     finishedAt: new Date().toISOString(),
   };
+}
+
+/** Waits `ms`, or less if the person stops the consilium; true when they did. */
+async function pause(ms: number, stop?: { promise: Promise<void>; dispose: () => void }): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const waited = new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), ms)));
+  return Promise.race([waited, ...(stop ? [stop.promise.then(() => true)] : [])]).finally(() => {
+    clearTimeout(timer);
+    stop?.dispose();
+  });
 }
 
 class StoppedBeforeStart extends Error {}

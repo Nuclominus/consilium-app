@@ -260,11 +260,12 @@ async function startServer() {
   const origin = `http://127.0.0.1:${http.address().port}`;
   writeAgentApi({ origin, token: agentToken, pid: process.pid, kind: "app" });
   // An evaluation counts as one, whichever of its answers is in progress.
-  const running = async () => (await sessions.list()).filter((x) => !x.evalRun && ["preparing", "review", "running"].includes(x.status)).length + (evals.activeId ? 1 : 0) + sessions.asking();
+  const running = async () => (await sessions.list()).filter((x) => !x.evalRun && !x.elsewhere && ["preparing", "review", "running"].includes(x.status)).length + (evals.activeId ? 1 : 0) + sessions.asking();
   sessions.onFinished(notifyFinished);
   evals.onStopped(notifyEvalStopped);
   sessions.onContextReady(notifyContextReady);
   series.onStarted(() => win?.webContents.send("consilium:sessions-changed"));
+  series.onRetry(() => win?.webContents.send("consilium:sessions-changed"));
   series.onFailed(notifySeriesFailed);
   series.start();
   const close = () => {
@@ -431,6 +432,8 @@ const shownNotifications = new Set();
 
 /** A system notification when a consilium ends; clicking it opens that session's report. */
 function notifyFinished(summary) {
+  // Nobody answered in a planned run: it is tried again, and notifySeriesFailed reports the last try.
+  if (summary.unanswered && summary.series?.due) return;
   if (!Notification.isSupported()) return;
   const ok = summary.status === "done";
   const series = summary.series && ok;

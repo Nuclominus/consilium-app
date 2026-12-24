@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { appendFile, mkdir, open, readFile } from "node:fs/promises";
 import path from "node:path";
 import type { ConsiliumResult } from "../orchestrator/orchestrator.js";
 
@@ -33,23 +33,43 @@ export async function appendLedger(file: string, session: string, result: Consil
 
 export async function appendEntries(file: string, entries: LedgerEntry[]): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true });
-  await appendFile(file, entries.map((e) => JSON.stringify(e)).join("\n") + "\n");
+  await appendFile(file, `${(await endsMidLine(file)) ? "\n" : ""}${entries.map((e) => JSON.stringify(e)).join("\n")}\n`);
+}
+
+/** A crash or a full disk can cut the last line; an entry added right after it would be lost with it. */
+async function endsMidLine(file: string): Promise<boolean> {
+  const f = await open(file, "r").catch(() => null);
+  if (!f) return false;
+  try {
+    const { size } = await f.stat();
+    return size > 0 && (await f.read(Buffer.alloc(1), 0, 1, size - 1)).buffer.toString() !== "\n";
+  } finally {
+    await f.close();
+  }
+}
+
+/** One line of the ledger; null when it is damaged. */
+function parseEntry(line: string): LedgerEntry | null {
+  try {
+    const e = JSON.parse(line) as LedgerEntry | null;
+    return e && typeof e.at === "string" && typeof e.provider === "string" && [e.turns, e.failedTurns, e.seconds].every(Number.isFinite) ? e : null;
+  } catch {
+    return null;
+  }
 }
 
 /** One question asked after the report: a single turn of one agent. */
 export async function appendTurn(file: string, e: Omit<LedgerEntry, "turns" | "failedTurns"> & { ok: boolean }): Promise<void> {
   const { ok, ...rest } = e;
-  await mkdir(path.dirname(file), { recursive: true });
-  await appendFile(file, JSON.stringify({ ...rest, turns: 1, failedTurns: ok ? 0 : 1 } satisfies LedgerEntry) + "\n");
+  await appendEntries(file, [{ ...rest, turns: 1, failedTurns: ok ? 0 : 1 }]);
 }
 
 export async function summarizeLedger(file: string, month: string): Promise<{ provider: string; sessions: number; turns: number; failedTurns: number; minutes: number }[]> {
   const raw = await readFile(file, "utf8").catch(() => "");
   const byProvider = new Map<string, { sessions: Set<string>; turns: number; failedTurns: number; seconds: number }>();
   for (const line of raw.split("\n")) {
-    if (!line.trim()) continue;
-    const e = JSON.parse(line) as LedgerEntry;
-    if (!e.at.startsWith(month)) continue;
+    const e = parseEntry(line);
+    if (!e?.at.startsWith(month)) continue;
     const a = byProvider.get(e.provider) ?? { sessions: new Set(), turns: 0, failedTurns: 0, seconds: 0 };
     a.sessions.add(e.session);
     a.turns += e.turns;

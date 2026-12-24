@@ -16,13 +16,14 @@ import { AGENT_API_FILE, readAgentApi, type AgentApiInfo } from "./discovery.js"
  */
 
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "consilium", title: "Consilium", version: "0.7.0" };
+const SERVER_INFO = { name: "consilium", title: "Consilium", version: "0.7.1" };
 
 const INSTRUCTIONS = `Consilium runs a role-play discussion of one question between several AI agents (Claude, Gemini, GPT) on this computer (in the Consilium app if it is open, otherwise in a background server with no window): independent answers, cross-critique, then a moderator's report.
 Use it when the person asks for a consilium, a second opinion from several models, or a structured debate.
 If you work in a project, pass \`context\` to consilium_start: you pick the files the participants read.
-Flow: consilium_options (scenarios, panels, spaces) -> consilium_start -> consilium_wait, repeated until status is done, stopped or failed. A consilium takes minutes (fast) to half an hour (deep).
+Flow: consilium_options (scenarios, panels, spaces) -> consilium_start -> consilium_wait, repeated until status is done, stopped, failed or interrupted. A consilium takes minutes (fast) to half an hour (deep).
 While it runs you can steer it with consilium_note: to "all" reaches the participants before the next critique round; to "moderator" reaches only the moderator, for how to judge the answers in the report. To brief the moderator from the start, pass moderatorBrief to consilium_start.
+If status is "interrupted", the app closed or the run failed midway: the answers so far are saved, and the person can press Continue in the app. Tell them; do not start the same consilium again without asking.
 If status is "review", the person must approve the project context in the app first: tell them, then keep waiting.
 After the report you can ask one participant or the moderator a follow-up question with consilium_ask: they remember the discussion, it takes one turn, and the report does not change.
 Give the person the report link (consilium://...) from the result: it opens the report in the app.`;
@@ -143,7 +144,7 @@ interface Rpc {
 
 export interface AgentStatus {
   id: string;
-  status: "preparing" | "review" | "running" | "done" | "failed" | "stopped";
+  status: "preparing" | "review" | "running" | "done" | "failed" | "stopped" | "interrupted";
   title?: string;
   question: string;
   scenario?: string;
@@ -404,6 +405,7 @@ function describe(s: AgentStatus): Json {
   const lines = [statusLine(s), `Session id: ${s.id}`, `Report link (opens in the Consilium app): ${s.link}`];
   if (s.reportFile) lines.push(`Report file: ${s.reportFile}`);
   if (LIVE.has(s.status)) lines.push("Still going: call consilium_wait again.");
+  if (s.status === "interrupted") lines.push("Nothing is running now. The finished rounds are saved: ask the person to open the link and press Continue in the Consilium app, then call consilium_wait with this id again. A new consilium would spend the limits a second time.");
   if (s.participants?.length) lines.push(`You can ask with consilium_ask: ${s.participants.map((p) => (p.seat === p.role ? p.seat : `${p.seat} (${p.role})`)).join(", ")}`);
   if (s.report) lines.push("", "--- Report ---", s.report);
   if (s.followUps?.length)
@@ -424,6 +426,8 @@ function statusLine(s: AgentStatus): string {
       return `${what}: done.`;
     case "stopped":
       return `${what}: stopped${s.report ? ", with a report from what was there" : ", no report"}.`;
+    case "interrupted":
+      return `${what}: interrupted before the report${s.error ? `: ${s.error}` : ""}.`;
     case "failed":
       return `${what}: failed${s.error ? `: ${s.error}` : ""}.`;
   }

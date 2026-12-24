@@ -9,6 +9,8 @@ export interface FakeScript {
   readPath?: string;
   /** Never finish the turn (to test timeouts). */
   hang?: boolean;
+  /** Ignore the cancellation and answer only this long after the prompt. */
+  answerAfterMs?: number;
   /** Throw from session/prompt. */
   fail?: string;
   /** ACP `usage` returned with the prompt response. */
@@ -21,6 +23,8 @@ export interface FakeLog {
   prompts: string[];
   cancelled: number;
   sessionMeta?: unknown;
+  /** The client's name and version from initialize. */
+  clientInfo?: unknown;
   /** The `systemPrompt` of session/new, if any. */
   systemPrompt?: unknown;
   /** session/resume calls: the session ids asked for. */
@@ -40,15 +44,18 @@ export function fakeAcpAgent(scripts: FakeScript[], opts: { modeId?: string; mod
   let cancel: (() => void) | null = null;
 
   const app = agent({ name: "fake" })
-    .onRequest(methods.agent.initialize, () => ({
-      protocolVersion: PROTOCOL_VERSION,
-      agentCapabilities: {
-        sessionCapabilities: { ...(opts.systemPrompt ? { systemPrompt: {} } : {}), ...(opts.resume ? { resume: {} } : {}) },
-        ...(opts.promptCapabilities ? { promptCapabilities: opts.promptCapabilities } : {}),
-      },
-      agentInfo: { name: "fake-agent", version: "1.0.0" },
-      authMethods: [],
-    }))
+    .onRequest(methods.agent.initialize, ({ params }) => {
+      log.clientInfo = params.clientInfo;
+      return {
+        protocolVersion: PROTOCOL_VERSION,
+        agentCapabilities: {
+          sessionCapabilities: { ...(opts.systemPrompt ? { systemPrompt: {} } : {}), ...(opts.resume ? { resume: {} } : {}) },
+          ...(opts.promptCapabilities ? { promptCapabilities: opts.promptCapabilities } : {}),
+        },
+        agentInfo: { name: "fake-agent", version: "1.0.0" },
+        authMethods: [],
+      };
+    })
     .onRequest(methods.agent.session.resume, ({ params }) => {
       log.resumed.push(params.sessionId);
       if (opts.resume === "fail") throw new Error("no such session");
@@ -124,6 +131,8 @@ export function fakeAcpAgent(scripts: FakeScript[], opts: { modeId?: string; mod
         await new Promise<void>((resolve) => (cancel = resolve));
         return { stopReason: "cancelled" as const };
       }
+
+      if (script.answerAfterMs) await new Promise((resolve) => setTimeout(resolve, script.answerAfterMs));
 
       for (const text of script.chunks) {
         await client.notify(methods.client.session.update, {

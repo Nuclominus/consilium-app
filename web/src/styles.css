@@ -361,6 +361,7 @@ html.side-resizing .sidebar { transition: none; }
 .starters button { height: 34px; border-radius: 17px; border: 1px solid var(--line-2); background: transparent; padding: 0 14px; font-size: 13px; color: var(--ink-2); }
 .starters button:hover { background: var(--card); color: var(--ink); }
 .form-error { margin-top: 12px; }
+.connections-note { margin: 0 4px 16px; }
 
 /* Menus that open from the composer */
 .menu { position: absolute; z-index: 30; background: var(--card); border: 1px solid var(--line-2); border-radius: 16px; box-shadow: var(--shadow-pop); padding: 6px; display: flex; flex-direction: column; animation: menu-in var(--fast) var(--ease) both; max-height: min(70vh, 560px); overflow-y: auto; }

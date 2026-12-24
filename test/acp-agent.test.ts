@@ -5,10 +5,10 @@ import { describe, expect, it } from "vitest";
 import { AcpAgent, type AgentEvent } from "../src/agents/acp-agent.js";
 import { fakeAcpAgent, type FakeScript } from "./fakes/fake-acp-agent.js";
 
-async function setup(scripts: FakeScript[]) {
+async function setup(scripts: FakeScript[], cancelGraceMs?: number) {
   const workdir = await mkdtemp(path.join(os.tmpdir(), "consilium-test-"));
   const fake = fakeAcpAgent(scripts);
-  const agent = new AcpAgent({ name: "fake", workdir, connect: (app) => app.connect(fake.app) });
+  const agent = new AcpAgent({ name: "fake", workdir, cancelGraceMs, connect: (app) => app.connect(fake.app) });
   await agent.start();
   return { agent, workdir, log: fake.log };
 }
@@ -116,6 +116,34 @@ describe("AcpAgent", () => {
     expect(r.ok).toBe(false);
     expect(r.error?.kind).toBe("timeout");
     expect(log.cancelled).toBe(1);
+    await agent.close();
+  });
+
+  it("never takes the late answer of a turn that ignored the cancellation for the next one", async () => {
+    const { agent, log } = await setup([{ chunks: ["OLD1 ", "OLD2 "], answerAfterMs: 400 }, { chunks: ["new"] }, { chunks: ["third"] }], 100);
+    const first = await agent.send("one", { timeoutMs: 100 });
+    expect(first).toMatchObject({ ok: false, text: "", error: { kind: "timeout" } });
+    const events: AgentEvent[] = [];
+    expect(await agent.send("two", { timeoutMs: 5000, onEvent: (e) => events.push(e) })).toMatchObject({ ok: true, text: "new" });
+    expect(events).toEqual([{ type: "text", text: "new" }]);
+    expect(await agent.send("three")).toMatchObject({ ok: true, text: "third" });
+    expect(log.prompts).toEqual(["one", "two", "three"]);
+    await agent.close();
+  });
+
+  it("notices a given-up turn that ended between two prompts", async () => {
+    const { agent } = await setup([{ chunks: [], answerAfterMs: 150 }, { chunks: ["new"] }], 50);
+    await agent.send("one", { timeoutMs: 50 });
+    await new Promise((r) => setTimeout(r, 150));
+    expect(await agent.send("two", { timeoutMs: 500 })).toMatchObject({ ok: true, text: "new" });
+    await agent.close();
+  });
+
+  it("does not prompt an agent again while its cancelled turn still runs", async () => {
+    const { agent, log } = await setup([{ chunks: ["OLD"], answerAfterMs: 1000 }, { chunks: ["new"] }], 50);
+    await agent.send("one", { timeoutMs: 50 });
+    expect(await agent.send("two", { timeoutMs: 100 })).toMatchObject({ ok: false, text: "", error: { kind: "timeout" } });
+    expect(log.prompts).toEqual(["one"]);
     await agent.close();
   });
 

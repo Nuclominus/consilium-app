@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import path from "node:path";
 import { USER_DIR } from "../config/load.js";
 import { slug } from "../materials/materials.js";
+import { readJsonFile, updateJsonFile } from "../storage/json-file.js";
 import { DEFAULT_BUDGET_KB } from "./pack.js";
 
 /**
@@ -43,19 +44,13 @@ export class SpaceError extends Error {
   }
 }
 
-/** Spaces in one JSON file; writes go through a temp file so a crash cannot leave half a file. */
+/** Spaces in one JSON file. */
 export class SpaceStore {
-  private queue: Promise<unknown> = Promise.resolve();
-
   constructor(private readonly file = SPACES_FILE) {}
 
   async list(): Promise<Space[]> {
-    try {
-      const v = JSON.parse(await readFile(this.file, "utf8")) as { spaces?: unknown };
-      return Array.isArray(v.spaces) ? (v.spaces as Space[]).filter((s) => s && typeof s.id === "string" && typeof s.path === "string") : [];
-    } catch {
-      return [];
-    }
+    const r = await readJsonFile(this.file);
+    return r.state === "ok" ? spacesIn(r.data) : [];
   }
 
   async get(id: string): Promise<Space | null> {
@@ -102,15 +97,11 @@ export class SpaceStore {
   }
 
   private change<T>(fn: (spaces: Space[]) => Promise<{ spaces: Space[]; result: T }>): Promise<T> {
-    const run = this.queue.then(async () => {
-      const { spaces, result } = await fn(await this.list());
-      await mkdir(path.dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.${process.pid}.tmp`;
-      await writeFile(tmp, JSON.stringify({ spaces }, null, 2));
-      await rename(tmp, this.file);
-      return result;
+    return updateJsonFile(this.file, async (now) => {
+      const { spaces, result } = await fn(spacesIn(now));
+      return { data: { spaces }, result };
     });
-    this.queue = run.catch(() => {});
-    return run;
   }
 }
+
+const spacesIn = (v: { spaces?: unknown }): Space[] => (Array.isArray(v.spaces) ? (v.spaces as Space[]).filter((s) => s && typeof s.id === "string" && typeof s.path === "string") : []);

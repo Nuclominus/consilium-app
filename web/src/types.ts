@@ -83,6 +83,8 @@ export interface SessionSummary {
   panelName: string;
   scenario?: string;
   status: SessionStatus;
+  /** Another Consilium process runs it: this one can only show what is saved. */
+  elsewhere?: true;
   startedAt: string;
   finishedAt?: string;
   hasReport: boolean;
@@ -281,6 +283,8 @@ export interface Meta {
   roles: MetaRole[];
   /** Developer tools are on (the "Consilium Dev" build). */
   devTools?: boolean;
+  /** The file with connection modes and keys, when it exists but could not be read. */
+  unreadableConnections?: string;
 }
 
 export interface Usage {
@@ -327,6 +331,8 @@ export interface SetupStatus {
   allowAgents: boolean;
   /** The bridge script MCP clients run; null when this server has no agent access. */
   agentBridge: { command: string } | null;
+  /** The file with connection modes and keys, when it exists but could not be read. */
+  unreadableConnections?: string;
 }
 
 export interface ProviderModels {

@@ -20,13 +20,14 @@ import { kb } from "../project/indexer.js";
 import { StopControl } from "../orchestrator/orchestrator.js";
 import { LEDGER, prepareSession, runSession, type SessionRequest } from "../session/run.js";
 import { summarizeLedger } from "../usage/ledger.js";
+import { appVersion } from "../version.js";
 import { createProgressPrinter } from "./progress.js";
 
 const collect = (v: string, prev: string[]) => [...prev, v];
 
 const program = new Command();
 
-program.name("consilium").description("Рольовий консіліум агентів на підписках").version("0.0.1");
+program.name("consilium").description("Рольовий консіліум агентів на підписках").version(appVersion());
 
 program
   .command("doctor")
@@ -265,7 +266,7 @@ program
       server.on("request", () => (last = Date.now()));
       setInterval(() => {
         void sessions.list().then((all) => {
-          if (evals.activeId || sessions.asking() || all.some((x) => ["preparing", "review", "running"].includes(x.status))) last = Date.now();
+          if (evals.activeId || sessions.asking() || all.some((x) => !x.elsewhere && ["preparing", "review", "running"].includes(x.status))) last = Date.now();
           else if (Date.now() - last > idleMs) forget();
         });
       }, Math.min(30_000, idleMs)).unref();

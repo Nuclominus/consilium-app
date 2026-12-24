@@ -11,7 +11,8 @@ import { diffPoints, reportParts } from "../src/session/diff.js";
 import { nextAfterRun, nextRun, type Schedule } from "../src/session/schedule.js";
 import { materialInputs } from "../src/session/series.js";
 import type { SessionRecord } from "../src/session/store.js";
-import { fakeFactory } from "./fakes/fake-agent.js";
+import type { AgentFactory } from "../src/agents/factory.js";
+import { FakeAgent, fakeFactory } from "./fakes/fake-agent.js";
 
 const daily: Schedule = { every: "day", time: "09:00", deferOnLimit: true };
 const monday: Schedule = { every: "week", weekday: 1, time: "09:00", deferOnLimit: true };
@@ -141,8 +142,8 @@ describe("SeriesManager", () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "consilium-series-"));
     const sessionsDir = path.join(root, "s");
     const file = path.join(root, "schedules.json");
-    const f = fakeFactory();
-    const sessions = new SessionManager({ sessionsDir, createAgent: f.factory, ledger: null, configDirs: { builtin: BUILTIN_DIR, user: path.join(root, "u") } });
+    const agents = { create: fakeFactory().factory };
+    const sessions = new SessionManager({ sessionsDir, createAgent: (req) => agents.create(req), ledger: null, configDirs: { builtin: BUILTIN_DIR, user: path.join(root, "u") } });
     const clock = { now: new Date() };
     const limits: { value: ProviderRateLimits[] } = { value: [] };
     const spaces: { value: Space[] } = { value: [] };
@@ -166,7 +167,7 @@ describe("SeriesManager", () => {
     };
     const last = async (id: string) => (await series.get(id)).history.at(-1)!;
     const record = async (id: string) => JSON.parse(await readFile(path.join(sessionsDir, id, "transcript.json"), "utf8")) as SessionRecord;
-    return { root, file, sessionsDir, sessions, series, open, clock, limits, spaces, settle, note, first, toNextRun, last, record, f };
+    return { root, file, sessionsDir, sessions, series, open, clock, limits, spaces, settle, note, first, toNextRun, last, record, agents };
   }
 
   it("repeats a finished session: fresh files, the previous report, a report that says what changed", async () => {
@@ -253,6 +254,156 @@ describe("SeriesManager", () => {
     expect(d.waiting).toBeUndefined();
     expect(failed).toHaveLength(1);
     expect((await readdir(sessionsDir)).length).toBe(folders);
+  });
+
+  describe("a planned run in which nobody answered", () => {
+    const offline = (agents: { create: AgentFactory }, how: "start" | "answer") => {
+      const online = agents.create;
+      agents.create = async (req) => new FakeAgent(req.name, () => ({ error: { kind: "auth", message: "offline" } }), how === "start");
+      return { end: () => (agents.create = online) };
+    };
+
+    it.each(["start", "answer"] as const)("is tried three times, then given up until the next time (%s)", async (how) => {
+      const { series, first, toNextRun, clock, settle, agents } = await setup();
+      const s = await series.create(first, daily);
+      const failed: string[] = [];
+      series.onFailed((_s, e) => failed.push(e));
+      offline(agents, how);
+      await toNextRun(s.id);
+      const due = (await series.get(s.id)).nextRunAt!;
+      for (let i = 1; i <= 3; i++) {
+        await series.tick();
+        await settle();
+        await series.idle();
+        const d = await series.get(s.id);
+        expect(d.runs).toBe(1 + i);
+        expect(d.history.at(-1)).toMatchObject({ status: "failed" });
+        if (i < 3) {
+          expect(d.waiting).toMatchObject({ due, reason: "retry", tries: i, until: new Date(clock.now.getTime() + 10 * 60_000).toISOString() });
+          expect(failed).toEqual([]);
+          await series.tick();
+          expect((await series.get(s.id)).runs).toBe(1 + i);
+        }
+        clock.now = new Date(clock.now.getTime() + 11 * 60_000);
+      }
+      const d = await series.get(s.id);
+      expect(d.waiting).toBeUndefined();
+      expect(d.missed).toMatchObject({ due, reason: "error" });
+      expect(Date.parse(d.nextRunAt!)).toBeGreaterThan(clock.now.getTime());
+      expect(failed).toHaveLength(1);
+    });
+
+    it("goes on as planned when the next try works", async () => {
+      const { series, first, toNextRun, clock, settle, agents, last } = await setup();
+      const s = await series.create(first, daily);
+      const net = offline(agents, "start");
+      await toNextRun(s.id);
+      const due = (await series.get(s.id)).nextRunAt!;
+      await series.tick();
+      await settle();
+      await series.idle();
+      net.end();
+      clock.now = new Date(clock.now.getTime() + 11 * 60_000);
+      await series.tick();
+      await settle();
+      await series.idle();
+      const d = await series.get(s.id);
+      expect(d.waiting).toBeUndefined();
+      expect(d.missed).toBeUndefined();
+      expect(await last(s.id)).toMatchObject({ status: "done", due });
+    });
+
+    it("is not tried again once the person pauses the series", async () => {
+      const { series, first, toNextRun, clock, settle, agents } = await setup();
+      const s = await series.create(first, daily);
+      offline(agents, "start");
+      await toNextRun(s.id);
+      await series.tick();
+      await series.update(s.id, { state: "paused" });
+      await settle();
+      await series.idle();
+      clock.now = new Date(clock.now.getTime() + 11 * 60_000);
+      await series.tick();
+      expect(await series.get(s.id)).toMatchObject({ state: "paused", runs: 2 });
+    });
+  });
+
+  describe("uploaded files", () => {
+    async function withUpload() {
+      const env = await setup();
+      const up = path.join(env.root, "up");
+      await mkdir(path.join(up, "docs"), { recursive: true });
+      await writeFile(path.join(up, "plan.md"), "the plan");
+      await writeFile(path.join(up, "docs", "a.md"), "in a folder");
+      const id = await env.sessions.start({ question: "With files?", panel: "smoke", uploaded: [{ path: path.join(up, "plan.md"), label: "plan.md" }, { path: path.join(up, "docs"), label: "docs" }] });
+      await env.settle();
+      await rm(up, { recursive: true });
+      const runAgain = async (sid: string) => {
+        const before = (await env.series.get(sid)).runs;
+        await env.toNextRun(sid);
+        await env.series.tick();
+        await env.settle();
+        await env.series.idle();
+        expect((await env.series.get(sid)).runs).toBe(before + 1);
+        const run = await env.last(sid);
+        expect(run.status).toBe("done");
+        const dir = path.join(env.sessionsDir, run.id, "materials");
+        expect([await readFile(path.join(dir, "plan.md"), "utf8"), await readFile(path.join(dir, "docs", "a.md"), "utf8")]).toEqual(["the plan", "in a folder"]);
+        expect((await env.record(run.id)).materials.map((m) => m.source).sort()).toContain("plan.md");
+        return run.id;
+      };
+      /** A series as versions before this one stored it: the files stay in the first session. */
+      const asBefore = async () => {
+        const all = JSON.parse(await readFile(env.file, "utf8")) as { series: { uploaded: { path: string; label: string }[] }[] };
+        for (const s of all.series) s.uploaded = ["plan.md", "docs"].map((n) => ({ path: path.join(env.sessionsDir, id, "materials", n), label: n }));
+        await writeFile(env.file, JSON.stringify(all));
+        await rm(`${env.file}.files`, { recursive: true, force: true });
+      };
+      return { ...env, id, runAgain, asBefore };
+    }
+
+    it("outlive the first session", async () => {
+      const { series, sessions, id, runAgain } = await withUpload();
+      const s = await series.create(id, daily);
+      await sessions.remove(id);
+      const second = await runAgain(s.id);
+      await sessions.remove(second);
+      await runAgain(s.id);
+    });
+
+    it("of a series made earlier are copied while its first session is still there", async () => {
+      const { series, open, sessions, id, runAgain, asBefore } = await withUpload();
+      const s = await series.create(id, daily);
+      await asBefore();
+      await series.stop();
+      const next = open();
+      await next.tick();
+      await next.stop();
+      await sessions.remove(id);
+      await runAgain(s.id);
+    });
+
+    it("are dropped once a series has ended and its runs are deleted", async () => {
+      const { series, open, sessions, file, id } = await withUpload();
+      const s = await series.create(id, daily);
+      expect(await readdir(`${file}.files`)).toEqual([s.id]);
+      await series.update(s.id, { state: "stopped" });
+      await sessions.remove(id);
+      await series.stop();
+      const next = open();
+      await next.tick();
+      await next.stop();
+      expect(await readdir(`${file}.files`)).toEqual([]);
+    });
+
+    it("of a series whose first session is already gone come from a later run", async () => {
+      const { series, sessions, id, runAgain, asBefore } = await withUpload();
+      const s = await series.create(id, daily);
+      await runAgain(s.id);
+      await asBefore();
+      await sessions.remove(id);
+      await runAgain(s.id);
+    });
   });
 
   it("pauses, resumes without catching up, changes and stops; the reports stay", async () => {

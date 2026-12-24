@@ -16,7 +16,7 @@ The box at the bottom of the chat takes notes. A note goes to all participants b
 
 ## Stopping
 
-The ■ button stops the consilium, and the moderator sums up the answers that are already in. Pressing it again while the moderator writes the summary cancels the summary too. The answers that have arrived stay.
+The ■ button stops the consilium, and the moderator sums up the answers that are already in. Pressing it again while the moderator writes the summary cancels the summary too. The answers that have arrived stay. The button also works while a participant is on a pause because of a rate limit, and a request through an API key is cut off at once.
 
 ## If a participant drops out
 
@@ -28,7 +28,11 @@ If the app closed, the Mac went to sleep or the run failed with an error, the wo
 
 The run continues from the next round. Each participant returns to its own agent session and remembers the whole discussion, including the files it read and what it found in search. If an agent cannot restore its session, the participant works in a new one and gets back its latest position, the question and the materials. Finished rounds, Deep Research dossiers and the chat's title are kept, so no limits are spent on them again. If the discussion was already over, the moderator writes the report straight away.
 
-> **Under the hood.** Sessions are restored with ACP `session/resume` using the saved session id. This works for Claude, Gemini (agy) and GPT (codex-acp). GPT's restricted mode is checked again after the restore.
+If the consilium still runs in another Consilium process (for example, an agent started it in the background, or you started it in a terminal), the chat says so and shows new answers after each round. It can be continued here only when that process has really ended. Right after the Mac wakes up, this check can take up to 15 seconds.
+
+If a consilium ended before the discussion began (the agents could not start, or you cancelled it while the context was being prepared), its chat stays in the list with the reason. There is nothing to continue in it.
+
+> **Under the hood.** Sessions are restored with ACP `session/resume` using the saved session id. This works for Claude, Gemini (agy) and GPT (codex-acp). GPT's restricted mode is checked again after the restore. The process that runs a consilium keeps an `owner.json` file in the session folder and refreshes it every few seconds.
 
 ## While you are in another chat
 

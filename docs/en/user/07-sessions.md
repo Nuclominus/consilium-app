@@ -58,7 +58,7 @@ You can ask one question regularly: daily, weekly or monthly. Each run is a new 
 
 When a new report is ready, a notification arrives and opens the series page.
 
-> **Under the hood.** Each run is a separate session. Files are read again from their original places, links are downloaded again, and the participants get the previous report as context. From a space come the same files you approved the first time, as they are now. If you remove the space, its files are no longer read. Consilium works out the list of changes itself by comparing the titles of the points in the two reports, so this uses no limits. If a run cannot start, Consilium tries three times, 10 minutes apart.
+> **Under the hood.** Each run is a separate session. Files are read again from their original places, links are downloaded again, and the participants get the previous report as context. From a space come the same files you approved the first time, as they are now. If you remove the space, its files are no longer read. Consilium works out the list of changes itself by comparing the titles of the points in the two reports, so this uses no limits. If a run cannot start or no participant answers (for example, there is no network right after the computer wakes up), Consilium tries three times, 10 minutes apart. Each try stays in the series as a run without a summary, and after the third one a notification arrives. Files uploaded with the question of a series are also copied next to the schedules, in `~/.config/consilium/schedules.json.files`, so you can delete any run of the series without breaking the next ones.
 
 ## Where sessions are stored
 

@@ -87,7 +87,7 @@ export function SessionPage({ id, tab, meta, spaces, sessions, onChanged }: { id
     let stop: (() => void) | undefined;
     let cancelled = false;
     void load().then((d) => {
-      if (cancelled || !d || !(isLive(d.status) || d.asking)) return;
+      if (cancelled || !d || d.elsewhere || !(isLive(d.status) || d.asking)) return;
       stop = api.stream(
         id,
         lastSeq.current,
@@ -110,6 +110,13 @@ export function SessionPage({ id, tab, meta, spaces, sessions, onChanged }: { id
       stop?.();
     };
   }, [id, generation]);
+
+  // Another process runs it, so no events come from here: read what it has saved.
+  useEffect(() => {
+    if (!detail?.elsewhere) return;
+    const timer = setInterval(() => void load(), 5000);
+    return () => clearInterval(timer);
+  }, [detail?.elsewhere]);
 
   // Dev builds: while the moderator writes the report again, check for it every few seconds.
   useEffect(() => {
@@ -283,9 +290,15 @@ export function SessionPage({ id, tab, meta, spaces, sessions, onChanged }: { id
         <StreamView id={id} tab={tab} detail={detail} view={view} running={running} compact={split} stanceTitles={stanceTitles} before={before} waiting={!!phase} onResume={resume} resuming={resuming} resumeError={resumeError} onAskAgain={canAsk && !detail.asking ? (f) => void ask(f.seat, f.question).catch(() => setGeneration((g) => g + 1)) : undefined} onBranch={canAsk ? branchFrom : undefined} branchFrom={canAsk && composer.mode === "branch" ? branchRound : undefined} />
         <div class="chat-foot">
           <div>
-            {running && <ProgressRow view={view} startedAt={detail.startedAt} stanceTitles={stanceTitles} />}
+            {running && !detail.elsewhere && <ProgressRow view={view} startedAt={detail.startedAt} stanceTitles={stanceTitles} />}
             {phase ? (
               <WaitingFoot id={id} phase={phase} />
+            ) : running && detail.elsewhere ? (
+              <div class="composer compact waiting-foot">
+                <span class="composer-hint" role="status">
+                  {t("Another Consilium process runs this consilium. New answers appear here after each round; it can be stopped only there.")}
+                </span>
+              </div>
             ) : running ? (
               <NoteComposer id={id} view={view} participants={view.seats.length || detail.panel.participants.length} line={`${pt(scenario?.title) ?? detail.panel.scenario} · ${detail.panel.depth && detail.panel.depth !== "standard" && !detail.panel.participants.some((p) => p.deep_research) ? `${depthLabel(detail.panel.depth).toLowerCase()} · ` : ""}${detail.panel.participants.some((p) => p.deep_research) ? `${t("Deep Research")} · ` : ""}${roundsLabel(detail.panel.rounds.critique)}`} />
             ) : (

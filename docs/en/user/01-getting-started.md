@@ -59,6 +59,8 @@ You can skip the install and connection steps and come back to them later.
 
 The key is checked right away (by asking for the model list, which spends no tokens). In the macOS app it is stored encrypted in the Keychain. Instead of saving the key you can set an environment variable or a Keychain item named `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or `OPENAI_API_KEY`.
 
+If the file with the saved connections is damaged or cannot be opened, Consilium says so on the home screen and in the agent settings. Until you set the connections again, all agents work through their subscriptions. When you save a connection, a copy of the damaged file stays next to it, with `.unreadable-` and the time in its name.
+
 > **Under the hood.** In subscription mode Consilium starts the providers' official CLIs over the Agent Client Protocol (ACP) and deliberately removes API keys from their environment, so usage comes from the subscription. In key mode Consilium calls the API itself, and that agent's CLI is not needed.
 
 ## Language and theme

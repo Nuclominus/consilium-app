@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, stat } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
@@ -11,6 +11,7 @@ import { BUILTIN_DIR, ConfigError, deleteUserRole, listPresets, loadPanel, loadR
 import { DepthSchema, ParticipantSchema } from "../config/schema.js";
 import { LEDGER, type SessionRequest } from "../session/run.js";
 import { summarizeLedger } from "../usage/ledger.js";
+import { appVersion } from "../version.js";
 import { EvalError, EvalManager } from "../eval/runner.js";
 import { ColumnChoiceSchema } from "../eval/types.js";
 import { newSeriesId } from "../session/series.js";
@@ -243,8 +244,8 @@ const BranchSchema = z.object({
 });
 
 /** Turns a refused note into the HTTP answer. */
-function noteRefused(r: "not_running" | "too_late"): HttpError {
-  return new HttpError(409, r === "too_late" ? "the moderator is already writing the report; the note would not be read" : "session is not running");
+function noteRefused(): HttpError {
+  return new HttpError(409, "the moderator is already writing the report; the note would not be read");
 }
 
 const EvalPlanSchema = z.object({ set: z.string().min(1).max(64), columns: z.array(ColumnChoiceSchema).min(1).max(12) });
@@ -296,12 +297,6 @@ export function mcpBridgePath(): string {
   return file.replace(`${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`);
 }
 
-/** The app's version: package.json sits two levels up both in the repo and in the app bundle. */
-export function appVersion(): string {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  return (JSON.parse(readFileSync(path.resolve(here, "../../package.json"), "utf8")) as { version: string }).version;
-}
-
 class HttpError extends Error {
   constructor(
     readonly status: number,
@@ -311,9 +306,29 @@ class HttpError extends Error {
   }
 }
 
+function decodePath(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    throw new HttpError(400, "malformed address");
+  }
+}
+
+function parseUrl(target: string): URL {
+  try {
+    return new URL(target, "http://localhost");
+  } catch {
+    throw new HttpError(400, "malformed address");
+  }
+}
+
 export function createConsiliumServer(opts: ServerOptions): { server: http.Server; sessions: SessionManager; evals: EvalManager; series: SeriesManager } {
   const sessions = new SessionManager({ sessionsDir: opts.sessionsDir, createAgent: opts.createAgent, ledger: opts.ledger, configDirs: opts.configDirs, limits: () => currentLimits(true) });
   const store = opts.connections ?? defaultConnections;
+  const unreadableConnections = async () => {
+    const file = await store.unreadable();
+    return file ? { unreadableConnections: file } : {};
+  };
   const webDir = opts.webDir ?? defaultWebDir();
   const ledger = opts.ledger === undefined ? LEDGER : opts.ledger;
   const evals = new EvalManager({ sessions, createAgent: opts.createAgent, configDirs: opts.configDirs, ledger });
@@ -371,7 +386,7 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
 
   async function handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     checkHost(req, server);
-    const url = new URL(req.url ?? "/", "http://localhost");
+    const url = parseUrl(req.url ?? "/");
     if (opts.agentToken && hasBearer(req, opts.agentToken)) {
       res.setHeader("X-Content-Type-Options", "nosniff");
       return handleAgent(req, res, url);
@@ -397,7 +412,7 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
         throw new HttpError(401, "missing or wrong token");
       }
     }
-    const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+    const parts = url.pathname.split("/").filter(Boolean).map(decodePath);
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
 
@@ -406,7 +421,7 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
     if (req.method !== "GET" && req.method !== "HEAD") checkWriteRequest(req, isFileBody ? "application/octet-stream" : "application/json");
 
     // GET /api/meta
-    if (req.method === "GET" && parts.length === 2 && parts[1] === "meta") return sendJson(res, 200, { ...(await meta(opts.configDirs)), version: appVersion(), devTools: !!opts.devTools });
+    if (req.method === "GET" && parts.length === 2 && parts[1] === "meta") return sendJson(res, 200, { ...(await meta(opts.configDirs)), version: appVersion(), devTools: !!opts.devTools, ...(await unreadableConnections()) });
 
     // GET /api/usage
     if (req.method === "GET" && parts.length === 2 && parts[1] === "usage") {
@@ -478,6 +493,7 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
           allowAgents: settings.allowAgents === true,
           agentBridge: opts.agentToken !== undefined ? { command: mcpBridgePath() } : null,
           sessionsDirChangeable: opts.sessionsDirChangeable === true,
+          ...(await unreadableConnections()),
         });
       }
       if (req.method === "POST") {
@@ -688,7 +704,7 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
       const body = NoteSchema.safeParse(await readJson(req));
       if (!body.success) throw new HttpError(400, z.prettifyError(body.error));
       const r = sessions.addNote(id, body.data.text, body.data.to);
-      if (r !== "queued") throw noteRefused(r);
+      if (r !== "queued") throw r === "too_late" ? noteRefused() : await notRunning(id);
       return sendJson(res, 202, { queued: true });
     }
 
@@ -699,7 +715,7 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
     if (parts.length === 4 && parts[3] === "stop" && req.method === "POST") {
       const body = StopSchema.safeParse(await readJson(req));
       if (!body.success) throw new HttpError(400, z.prettifyError(body.error));
-      if (!sessions.stop(id, body.data.mode)) throw new HttpError(409, "session is not running");
+      if (!sessions.stop(id, body.data.mode)) throw await notRunning(id);
       return sendJson(res, 202, { stopping: body.data.mode });
     }
 
@@ -841,7 +857,7 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
    * report of sessions that agents started, and stop them; nothing else in the app.
    */
   async function handleAgent(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
-    const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+    const parts = url.pathname.split("/").filter(Boolean).map(decodePath);
     if (parts[0] !== "api" || parts[1] !== "agent") throw new HttpError(404, "not found");
     if ((await readSettings(settingsFile)).allowAgents !== true)
       throw new HttpError(403, "Consilium does not accept agents yet: ask the person to turn on “Allow agents to start a consilium” («Дозволити запуск агентами» in the Ukrainian interface) in the app's settings");
@@ -923,7 +939,7 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
       if (parts.length === 5 && parts[4] === "stop" && req.method === "POST") {
         const body = StopSchema.safeParse(await readJson(req));
         if (!body.success) throw new HttpError(400, z.prettifyError(body.error));
-        if (!sessions.stop(id, body.data.mode)) throw new HttpError(409, "session is not running");
+        if (!sessions.stop(id, body.data.mode)) throw await notRunning(id);
         return sendJson(res, 202, { stopping: body.data.mode });
       }
       // POST /api/agent/sessions/:id/ask {seat, question}
@@ -934,7 +950,7 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
         if (!body.success) throw new HttpError(400, z.prettifyError(body.error));
         const to = body.data.to ?? "all";
         const r = sessions.addNote(id, body.data.text, to);
-        if (r !== "queued") throw noteRefused(r);
+        if (r !== "queued") throw r === "too_late" ? noteRefused() : await notRunning(id);
         return sendJson(res, 202, { queued: true, to });
       }
     }
@@ -1014,6 +1030,11 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
     return r;
   }
 
+  async function notRunning(id: string): Promise<HttpError> {
+    const elsewhere = sessions.validId(id) && (await sessions.get(id))?.elsewhere;
+    return new HttpError(409, elsewhere ? "another Consilium process runs this session; it cannot be controlled from here" : "session is not running");
+  }
+
   /** Status of a session an agent started; other chats stay private to the person. */
   async function agentStatus(id: string) {
     const s = await sessions.get(id);
@@ -1033,7 +1054,7 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
     const failed = [...s.events].reverse().find((e) => e.event.type === "failed");
     return {
       id,
-      status: s.status,
+      status: s.resumable ? "interrupted" : s.status,
       ...(s.title ? { title: s.title } : {}),
       question: s.question,
       scenario: s.scenario,
@@ -1117,7 +1138,7 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown): void
 }
 
 async function serveStatic(webDir: string, pathname: string, res: http.ServerResponse): Promise<void> {
-  const rel = decodeURIComponent(pathname).replace(/^\/+/, "");
+  const rel = decodePath(pathname).replace(/^\/+/, "");
   let file = path.resolve(webDir, rel || "index.html");
   if (!file.startsWith(path.resolve(webDir) + path.sep) && file !== path.resolve(webDir)) throw new HttpError(403, "forbidden");
   const st = await stat(file).catch(() => null);
