@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { createPortal } from "preact/compat";
 import { Icon } from "./icons";
@@ -6,6 +7,7 @@ export interface DropdownOption {
   value: string;
   label: string;
   title?: string;
+  icon?: ComponentChildren;
 }
 
 export interface DropdownGroup {
@@ -207,6 +209,7 @@ export function Dropdown({
                       onPointerEnter={() => setActive(idx)}
                       onClick={() => pick(o.value)}
                     >
+                      {o.icon && <span class="dropdown-icon">{o.icon}</span>}
                       {o.label}
                     </div>
                   );

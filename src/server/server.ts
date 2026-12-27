@@ -27,7 +27,7 @@ import { startSession } from "./start-session.js";
 import { serveStatic } from "./static.js";
 import { UploadError, UploadStore } from "./uploads.js";
 import { LEDGER } from "../session/run.js";
-import { SETTINGS_FILE } from "../setup/setup.js";
+import { readSettings, SETTINGS_FILE } from "../setup/setup.js";
 import { appVersion } from "../version.js";
 
 export type { ServerOptions } from "./context.js";
@@ -111,7 +111,7 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
     if (req.method !== "GET" && req.method !== "HEAD") checkWriteRequest(req, isFileBody ? "application/octet-stream" : "application/json");
 
     // GET /api/meta
-    if (req.method === "GET" && parts.length === 2 && parts[1] === "meta") return sendJson(res, 200, { ...(await meta(opts.configDirs)), version: appVersion(), devTools: !!opts.devTools, ...(await unreadableConnections(store)) });
+    if (req.method === "GET" && parts.length === 2 && parts[1] === "meta") return sendJson(res, 200, { ...(await meta(opts.configDirs)), version: appVersion(), devTools: !!opts.devTools, ...(dev ? { forecast: (await readSettings(settingsFile)).forecast === true } : {}), ...(await unreadableConnections(store)) });
     if (req.method === "GET" && parts.length === 2 && parts[1] === "usage") return handleUsage(ctx, route);
     // GET /api/search?q=...: the query in the questions and reports of all sessions
     if (req.method === "GET" && parts.length === 2 && parts[1] === "search") return sendJson(res, 200, await sessions.search(url.searchParams.get("q") ?? ""));

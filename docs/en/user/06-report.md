@@ -4,22 +4,24 @@
 
 ## The report
 
-When the moderator finishes, the report opens across the whole window, and the chat becomes a slide-out panel. The report always has the same sections:
+When the moderator finishes, the report opens. The **Progress** button at the top shows the course of the rounds next to it, in short messages. The whole discussion and the box for questions are on the **Chat** tab. The report always has the same sections:
 
-<img src="img/report.webp" width="640" alt="The report: the short answer with the average confidence and the participants' position cards">
+<img src="img/report.webp" width="640" alt="The report: the short answer with the average confidence, and the participants' positions in the right panel">
 
 1. **Short answer** in 3–5 sentences and the participants' average final confidence.
-2. **Participants' positions:** a card for each.
+2. **Participants' positions:** a card for each in the panel on the right. In the exported files they stay a section of the report.
 3. **Where participants agree.**
 4. **Disagreements:** each side's arguments and the moderator's judgment.
 5. **Sources:** all that participants cited, without repeats.
 6. **Confidence and open questions.** The moderator merges the participants' questions into one list without repeats. Coloured dots after a question show which participants asked it. The separate "Participants' open questions" block under the report then does not appear; it shows only in older reports where the moderator did not mark the authors.
 
-The report can contain tables and charts. A chart's numbers open with "Data as a table" under it, so there is no separate table with the same numbers next to it. A participant's lines and bars have the same colour as their dot in the overview. On a wide screen an overview sits on the right: contents, confidence and the participants' state.
+The report can contain tables and charts. A chart's numbers open with "Data as a table" under it, so there is no separate table with the same numbers next to it. A participant's lines and bars have the same colour as their icon.
 
-<img src="img/report-rail.webp" width="300" alt="The report's right overview: contents, final confidence, how confidence changed">
+The panel on the right has two tabs. **Positions** shows each participant's position and confidence, with an **Ask** button. **About the report** has the contents, how confidence changed and the facts about the session. The button with a panel icon at the top hides the panel, and Consilium remembers that.
 
-**How much the consilium used.** The Usage card on the right shows how many tokens the agents processed over the whole consilium, for example "1.4M tokens in total". The ribbon under the number is split into three colours: fresh input, output (what the agents wrote) and cache. Cache is text the agent has already read, such as its own instructions or earlier rounds; it is processed far more cheaply. Below, each agent has the same thin ribbon, and hovering a segment shows the exact number. The line under the participants table repeats each agent's token total.
+<img src="img/report-panel.webp" width="300" alt="The right panel, About the report tab: contents, how confidence changed, the session's facts">
+
+**How much the consilium used.** The Usage card on the "About the report" tab shows how many tokens the agents processed over the whole consilium, for example "1.4M tokens in total". The ribbon under the number is split into three colours: fresh input, output (what the agents wrote) and cache. Cache is text the agent has already read, such as its own instructions or earlier rounds; it is processed far more cheaply. Below, each agent has the same thin ribbon, and hovering a segment shows the exact number. The line under the participants table repeats each agent's token total.
 
 
 > **Under the hood.** The agents report tokens themselves after every turn. For Claude this includes background calls and Deep Research helpers. Older sessions have no tokens, so they have no Usage card. Consilium still records the share of the subscription limit in limits.json in the session folder, but the report does not show it.
@@ -36,7 +38,7 @@ The position map shows how each participant's confidence changed from the openin
 
 <img src="img/map-agreement.webp" width="300" alt="The Who agrees with whom table">
 
-**Consensus by round** gives one number per critique round: the participants' average confidence, reduced by how far they moved. Each participant marks whether it changed its conclusion or only refined it. A changed conclusion lowers the score noticeably, a refinement that keeps the conclusion barely does. The number rises when participants are sure and stop changing their minds. Hover the percentage to see how many changed their conclusion and how many only refined it. The moderator sees this number when deciding whether another round is needed, but decides by the arguments, not by it.
+**Consensus by round** gives one number per critique round: the participants' average confidence, reduced by how far they moved. Each participant marks whether it changed its conclusion or only refined it. A changed conclusion lowers the score noticeably, a refinement that keeps the conclusion barely does. The number rises when participants are sure and stop changing their minds. Hover the column to see how many changed their conclusion and how many only refined it. The moderator sees this number when deciding whether another round is needed, but decides by the arguments, not by it.
 
 > **Under the hood.** A changed conclusion weighs 1, a refinement 0.2. In older sessions without that mark, movement is measured by the change in confidence between rounds: a move of 20 points or more counts as a full change.
 
@@ -46,7 +48,7 @@ After the report you can ask one participant or the moderator a follow-up questi
 
 <img src="img/ask.webp" width="640" alt="A clarification in the chat: a question to the economist, the answer and the box with the Ask a participant switch">
 
-1. In the box under the chat, switch **New consilium** to **Ask a participant** and pick who to ask. Or press **Ask** on a position card or in the participants table under the report: the chat opens with that person already picked.
+1. On the **Chat** tab, in the box under the messages, switch **New consilium** to **Ask a participant** and pick who to ask. Or press **Ask** on a position card or in the participants table under the report: the Chat tab opens with that person already picked. What you have typed stays when you switch the mode.
 2. Type the question and send it. The line under the box shows about how much of the limit one turn uses.
 3. The answer appears in the chat after the moderator's summary, under "Clarifications".
 
@@ -82,9 +84,8 @@ You can make several branches, and branch from a branch too. A branch keeps the 
 
 ## Export
 
-<img src="img/export.webp" width="320" alt="The export menu: .md, PDF and .zip">
+The export button is at the top of the report:
 
-- **Copy** the short answer;
 - **Export .md:** the report in Markdown, with the clarifications at the end;
 - **Export PDF:** the report with contents, the participants' positions and the clarifications;
 - **Export .zip:** the whole consilium folder, that is the transcript, materials and dossiers.

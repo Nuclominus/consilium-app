@@ -1,6 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { t } from "../i18n";
 import { nextAfterRun, weekdays, whenLabel, type Schedule } from "../schedule";
+import { Seg } from "./Seg";
 
 /** How often, when and what to do when the limit is short. Every change applies at once. */
 export function ScheduleForm({ value, onChange, last, note, devTools, children }: { value: Schedule; onChange: (s: Schedule) => void; /** Start of the run before the next one; now when absent. */ last?: Date; note: "send" | "report" | "change"; /** Dev builds also offer a run every 10 minutes. */ devTools?: boolean; children: ComponentChildren }) {
@@ -8,7 +9,7 @@ export function ScheduleForm({ value, onChange, last, note, devTools, children }
   const next = whenLabel(nextAfterRun(value, last ?? new Date(), new Date()));
   return (
     <div class="schedule-form">
-      <div class="seg wide" role="group" aria-label={t("How often")}>
+      <Seg class="wide" role="group" aria-label={t("How often")}>
         {devTools && (
           <button type="button" aria-pressed={value.every === "10min"} onClick={() => set({ every: "10min" })}>
             {t("10 min")}
@@ -23,7 +24,7 @@ export function ScheduleForm({ value, onChange, last, note, devTools, children }
         <button type="button" aria-pressed={value.every === "month"} onClick={() => set({ every: "month", monthday: value.monthday ?? 1 })}>
           {t("Monthly")}
         </button>
-      </div>
+      </Seg>
       <div class="schedule-when">
         {value.every === "week" && (
           <div class="schedule-days enter" role="group" aria-label={t("Day of the week")}>

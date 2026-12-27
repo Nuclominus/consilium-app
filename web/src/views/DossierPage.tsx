@@ -8,6 +8,7 @@ import { buildView, chatTitle, formatDate, providerLine, seatColor, seatTitle } 
 import { href } from "../router";
 import type { ResearchDossier, SessionDetail } from "../types";
 import { shortDuration } from "./Dossiers";
+import { Seg } from "./Seg";
 
 const SHOWN_SOURCES = 7;
 
@@ -127,8 +128,7 @@ export function DossierPage({ id, name: first }: { id: string; name: string }) {
   }, [id, name]);
 
   const view = useMemo(() => (detail ? buildView(detail.events) : null), [detail]);
-  const seatIndex = view && dossier ? view.seats.findIndex((s) => s.id === dossier.seat) : -1;
-  const seat = view && seatIndex >= 0 ? view.seats[seatIndex] : undefined;
+  const seat = dossier ? view?.seats.find((s) => s.id === dossier.seat) : undefined;
   const title = seat ? seatTitle(seat) : (dossier?.seat ?? "");
   const { html, toc } = useMemo(() => (dossier ? dossierHtml(dossier.markdown) : { html: "", toc: [] }), [dossier]);
   // Other dossiers of the same session, for the switch in the header, in seat order.
@@ -224,19 +224,19 @@ export function DossierPage({ id, name: first }: { id: string; name: string }) {
         ) : (
           <>
             <header class="dossier-head">
-              <i class="seat-dot dossier-dot" style={`background:${seatIndex >= 0 ? seatColor(seatIndex) : "var(--line-2)"}`} />
+              <i class="seat-dot dossier-dot" style={`background:${seat ? seatColor(seat.color) : "var(--line-2)"}`} />
               <div class="dossier-title">
                 <h1>{t("{name} · Deep Research dossier", { name: title })}</h1>
                 <div class="dossier-meta">{meta}</div>
               </div>
               {others.length > 1 && (
-                <div class="seg" role="group" aria-label={t("Dossiers")}>
+                <Seg role="group" aria-label={t("Dossiers")}>
                   {others.map((o) => (
                     <button type="button" key={o.name} aria-pressed={o.name === name} onClick={() => pick(o.name)}>
                       {o.title}
                     </button>
                   ))}
-                </div>
+                </Seg>
               )}
               {host.revealSession && (
                 <button type="button" class="pill" onClick={() => void host.revealSession!(id, `research/${name}`)}>

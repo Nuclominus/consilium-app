@@ -1,7 +1,7 @@
 import { Skel } from "./Skeleton";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { Fragment, type RefObject } from "preact";
-import { PROVIDER_NAMES, chatTitle } from "../model";
+import { chatTitle } from "../model";
 import { href } from "../router";
 import { SpaceBadge } from "../spaces";
 import { isLive, type SeriesSummary, type SessionSummary, type Space, type Usage } from "../types";
@@ -11,13 +11,14 @@ import { useMenus } from "./menu";
 import { SessionMenu, type SessionAction } from "./SessionMenu";
 import { api } from "../api";
 import { host } from "../host";
+import { nativeMenus, popup } from "../nativeMenu";
 import { readSetting, saveSetting } from "../viewSettings";
 import { SidebarResizer } from "./SidebarResize";
-import { locale, t, tn } from "../i18n";
-import { SidebarSettings, type Limit } from "./SidebarSettings";
+import { t, tn } from "../i18n";
+import { limitsOf } from "../limitRows";
+import { SidebarSettings } from "./SidebarSettings";
 import { UpdateCard } from "./UpdateCard";
 
-const PROVIDERS = ["claude", "gemini", "gpt"];
 
 /** Space groups the person folded and lists of branches they opened (those start folded); kept across launches. */
 const FOLDED_KEY = "consilium-sidebar-folded";
@@ -29,24 +30,6 @@ function loadFolded(): Set<string> {
   } catch {
     return new Set();
   }
-}
-
-function limitsOf(usage: Usage | null): Limit[] {
-  return PROVIDERS.map((p) => {
-    const l = usage?.rateLimits.find((r) => r.provider === p);
-    const lim = l?.fiveHour ?? l?.sevenDay;
-    const row = usage?.providers.find((r) => r.provider === p);
-    const resets = lim?.resetsAt ? new Date(lim.resetsAt).toLocaleString(locale(), { weekday: "short", hour: "2-digit", minute: "2-digit" }) : null;
-    const parts = [
-      lim ? (l?.fiveHour ? t("5-hour limit: {p}%", { p: lim.percent }) : t("weekly limit: {p}%", { p: lim.percent })) : t("remaining limit unknown"),
-      l?.fiveHour && l.sevenDay ? t("week {p}%", { p: l.sevenDay.percent }) : "",
-      resets ? t("resets {when}", { when: resets }) : "",
-      // Claude reports limits only during a consilium, so its figure can be old.
-      l && Date.now() - Date.parse(l.at) > 10 * 60_000 ? t("as of {when}", { when: new Date(l.at).toLocaleString(locale(), { weekday: "short", hour: "2-digit", minute: "2-digit" }) }) : "",
-      row ? t("this month {s} sess., {t} answers, ~{m} min", { s: row.sessions, t: row.turns, m: row.minutes }) : t("not used this month"),
-    ].filter(Boolean);
-    return { provider: p, percent: lim ? lim.percent : null, window: l?.fiveHour ? t("5 h") : t("week"), note: `${PROVIDER_NAMES[p]}: ${parts.join(" · ")}` };
-  });
 }
 
 /** A finished session (or one with a report) opens on its report; a live one on its chat. */
@@ -216,7 +199,6 @@ export function Sidebar({
   currentSeries,
   decisions,
   usage,
-  version,
   devTools,
   currentId,
   searching,
@@ -237,8 +219,6 @@ export function Sidebar({
   /** The decision journal: how many decisions wait for a check today, and whether its page is open. */
   decisions: { due: number; open: boolean };
   usage: Usage | null;
-  /** The app's version, once known. */
-  version?: string;
   devTools?: boolean;
   /** What has not loaded yet: those parts show placeholders of their own size. */
   loading?: { sessions: boolean; space: boolean; usage: boolean };
@@ -341,7 +321,7 @@ export function Sidebar({
         </button>
         <div class="rail-spacer" />
         <UpdateCard rail />
-        <SidebarSettings version={version} devTools={devTools} limits={limits} loading={!usage && loading.usage} rail onExpand={() => onCollapse(false)} />
+        <SidebarSettings limits={limits} loading={!usage && loading.usage} rail />
       </nav>
     );
 
@@ -392,6 +372,29 @@ export function Sidebar({
     const here = (g.space?.id ?? null) === (space?.id ?? null);
     const sp = g.space;
     const menuName = `space:${g.key}`;
+    const showAll = () => {
+      if (isFolded) toggleFold(g.key);
+      if (!all) toggleAll(g.key);
+    };
+    const openSpaceMenu = async (button: HTMLElement) => {
+      if (!sp) return;
+      if (!nativeMenus) return menus.toggle(menuName);
+      menus.set(menuName);
+      const picked = await popup(
+        [
+          { id: "new", label: t("New question in {name}", { name: sp.name }) },
+          ...(roots.length > SHOWN ? [{ id: "all", label: t("Show all chats · {n}", { n: roots.length }) }] : []),
+          { id: "settings", label: t("Space settings") },
+          ...(host.revealSpace ? [{ type: "separator" as const }, { id: "reveal", label: t("Show in Finder") }] : []),
+        ],
+        button,
+      );
+      menus.set(null);
+      if (picked === "new") onSpace(sp.id);
+      if (picked === "all") showAll();
+      if (picked === "settings") onSettings(sp);
+      if (picked === "reveal") void host.revealSpace!(sp.id);
+    };
     return (
       <div class="side-group" key={g.key || "recent"}>
         <div class={`group-head-row${here && spaces.length > 0 ? " here" : ""}`}>
@@ -431,11 +434,11 @@ export function Sidebar({
                 title={t("Space actions")}
                 aria-haspopup="menu"
                 aria-expanded={menus.open === menuName}
-                onClick={() => menus.toggle(menuName)}
+                onClick={(e) => void openSpaceMenu(e.currentTarget as HTMLElement)}
               >
                 <Icon name="more" size={16} stroke={3} />
               </button>
-              {menus.open === menuName && (
+              {menus.open === menuName && !nativeMenus && (
                 <div class="menu group-menu" role="menu" aria-label={sp.name}>
                   <button type="button" class="menu-item" role="menuitem" onClick={() => (menus.set(null), onSpace(sp.id))}>
                     <Icon name="plus" size={16} stroke={2} />
@@ -448,8 +451,7 @@ export function Sidebar({
                       role="menuitem"
                       onClick={() => {
                         menus.set(null);
-                        if (isFolded) toggleFold(g.key);
-                        if (!all) toggleAll(g.key);
+                        showAll();
                       }}
                     >
                       <Icon name="history" size={16} />
@@ -514,6 +516,7 @@ export function Sidebar({
         <a class="side-link new" href="/" aria-current={atHome ? "page" : undefined}>
           <Icon name="plus" />
           <span class="grow one-line">{space ? t("New question in space") : t("New question")}</span>
+          {host.platform === "darwin" && <kbd aria-hidden="true">⌘N</kbd>}
         </a>
         <a class="side-link" href="/search" aria-current={searching ? "page" : undefined}>
           <Icon name="search" />
@@ -594,7 +597,7 @@ export function Sidebar({
       )}
       <div class="side-foot">
         <UpdateCard rail={false} />
-        <SidebarSettings version={version} devTools={devTools} limits={limits} loading={!usage && loading.usage} rail={false} />
+        <SidebarSettings limits={limits} loading={!usage && loading.usage} rail={false} />
       </div>
       <SidebarResizer />
     </nav>

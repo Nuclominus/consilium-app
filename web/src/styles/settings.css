@@ -1,0 +1,35 @@
+/* The settings window: sections on the left, as in System Settings */
+.settings-page { height: 100vh; display: flex; }
+.settings-nav { flex: 0 0 228px; box-sizing: border-box; padding: calc(var(--tb) + 12px) 12px 12px; background: var(--side-bg); border-right: 1px solid var(--line-2); overflow-y: auto; }
+.settings-nav nav { display: flex; flex-direction: column; gap: 3px; }
+.settings-back { display: block; border: 0; background: none; padding: 4px 10px 14px; font-size: 13.5px; color: var(--ink-2); text-decoration: none; }
+.settings-back:hover { color: var(--green); }
+.settings-tab { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 0 9px 0 8px; border: 1px solid transparent; border-radius: 14px; background: none; color: var(--ink-2); font-size: 14.5px; font-weight: 500; text-align: left; transition: background-color var(--fast) var(--ease); }
+.settings-tab:hover { background: var(--ghost-hover); }
+.settings-tab[aria-current] { background: var(--row-active); border-color: var(--row-active-line, var(--focus-line)); color: var(--ink); font-weight: 600; }
+.settings-tile { flex: none; width: 28px; height: 28px; border-radius: 9px; display: flex; align-items: center; justify-content: center; background: var(--accent-soft); color: var(--green); }
+.settings-tab[aria-current] .settings-tile { background: var(--primary-bg); color: #fff; }
+.settings-main { flex: 1; min-width: 0; box-sizing: border-box; overflow-y: auto; padding: 18px 28px 28px; display: flex; flex-direction: column; gap: 15px; }
+.settings-main > * { flex: none; width: 100%; max-width: 720px; box-sizing: border-box; }
+.settings-main h1 { margin: 0; font-family: var(--display); font-size: 20px; font-weight: 600; }
+.settings-main h2 { margin: 0 0 -4px; font-family: var(--display); font-size: 14.5px; font-weight: 600; }
+.settings-main .hint { margin: 0; font-size: 13px; line-height: 1.4; color: var(--muted); }
+.set-card { padding: 0 18px; border-radius: 20px; border: 1px solid var(--card-line); background: var(--card-bg); box-shadow: var(--shadow); }
+.set-row { display: flex; align-items: center; gap: 14px; min-height: 54px; padding: 8px 0; box-sizing: border-box; font-size: 14.5px; font-weight: 500; }
+.set-card > :not(:last-child) { border-bottom: 1px solid var(--line-2); }
+.set-row > .col-text { flex: 1; min-width: 0; gap: 2px; }
+.set-row .hint { font-weight: 400; overflow-wrap: anywhere; }
+label.set-row { cursor: pointer; }
+.set-row .switch { flex: none; }
+.set-limit .meter { flex: 0 1 220px; height: 7px; border-radius: 4px; }
+.set-limit .val { width: 84px; text-align: right; font-weight: 400; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.set-limit .seat-dot { display: inline-block; margin-right: 5px; }
+.set-foot { display: flex; align-items: center; gap: 16px; }
+.set-foot .hint { flex: 1; }
+.set-foot .btn { flex: none; }
+/* The setup's own blocks as rows of one card */
+.settings-main .ob-login { background: none; box-shadow: none; border-width: 0 0 1px; border-radius: 0; padding: 12px 0; margin: 0; }
+.settings-main .ob-login:last-child { border-bottom: 0; }
+.settings-main .ob-stack { gap: 14px; }
+.settings-main .ob-text { font-size: 13.5px; line-height: 1.5; margin: 0; }
+.settings-main .set-card .btn, .settings-main .set-foot .btn { height: 36px; }

@@ -1,7 +1,7 @@
 import type { RefObject } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, type LaunchBody } from "../api";
-import { launchForecast, providerName, useForecastHistory } from "../forecast";
+import { type LaunchChoice, launchTime, providerName, useRunTimes } from "../forecast";
 import { t, tn } from "../i18n";
 import { pt } from "../i18n/presets";
 import { type HotLimit, hotLimits } from "../limits";
@@ -12,17 +12,22 @@ import { budgetLabel, SpaceBadge, spaceColor } from "../spaces";
 import { clearDraft, type HomeDraft, useDraft } from "../draft";
 import { DEFAULT_PANEL, lineupChanged, lineupOf, type LineupSeat, offeredPanels, sameLineup } from "../lineup";
 import { draftOf } from "../panels";
+import { PROVIDER_NAMES, seatTitle } from "../model";
+import { numbered } from "../seats";
+import { roleIcon } from "../roleIcons";
+import { seatColors } from "../../../src/session/seat-colors.js";
 import type { Meta, PanelDraft, Space, Usage } from "../types";
 import { AppLinks } from "./AppLinks";
 import { ContextChips, dropHandlers, type useContextItems } from "./ContextPicker";
 import { FoldBox } from "./FoldBox";
+import { GlideBox } from "./GlideBox";
 import { HeroSkeleton, HomeSkeleton } from "./HomeSkeleton";
-import { ForecastCard, ForecastSummary, PlannedLaunches } from "./LaunchForecast";
+import { ForecastPanel, PlannedLaunches } from "./LaunchForecast";
 import { LimitWarning } from "./LimitWarning";
-import { Logo } from "./Logo";
 import { MentionInput, type MentionInputHandle } from "./MentionInput";
 import { UnreadableConnections } from "./Onboarding";
 import { RoleEditor } from "./PanelEditor";
+import { RoundTable, type TableSeat } from "./RoundTable";
 import { SavePanelDialog } from "./PanelForm";
 import { PanelMenu } from "./PanelMenu";
 import { PlusMenu } from "./PlusMenu";
@@ -96,6 +101,7 @@ export function HomePage({
   const [lineup, setLineup] = useDraft(draft, "lineup");
   const [moderator, setModerator] = useDraft(draft, "moderator");
   const [models, setModels] = useDraft(draft, "models");
+  const [hotSeat, setHotSeat] = useState<string | null>(null);
   const [saving, setSaving] = useState<PanelDraft | null>(null);
   const [previous, setPrevious] = useDraft(draft, "previous");
   useEffect(() => {
@@ -118,7 +124,10 @@ export function HomePage({
   const [drag, setDrag] = useState(false);
   const menus = useMenus<MenuName>();
   const input = useRef<MentionInputHandle | null>(null);
-  const history = useForecastHistory(!!meta?.devTools && !!question.trim());
+  const runTimes = useRunTimes(!!meta?.devTools && !!question.trim());
+  /** Set by the forecast button; until then, as saved. */
+  const [forecastPick, setForecastPick] = useState<boolean | null>(null);
+  const forecastButton = useRef<HTMLButtonElement>(null);
   /** What "Replace" in the forecast changed, and the line-up to go back to. */
   const [swap, setSwap] = useState<{ before: LineupSeat[] | null; after: LineupSeat[]; text: string } | null>(null);
   /** Grows with every planned launch: a new input field starts empty. */
@@ -161,6 +170,13 @@ export function HomePage({
   const earlyStopForced = scenarioMeta?.earlyStop;
   const earlyStopNow = earlyStopForced ?? earlyStop ?? panel.rounds.early_stop;
   const seats = lineup ?? lineupOf(panel);
+  const colors = seatColors(seats);
+  const numbers = numbered(seats, (s) => `${s.role}|${s.stance ?? ""}`);
+  const tableSeats: TableSeat[] = seats.map((s, i) => {
+    const role = meta.roles.find((r) => r.id === s.role) ?? { id: s.role, title: s.role };
+    // A new role or model on the same place is the same bubble; a removed one takes its colour away.
+    return { id: `${panel.id}/${colors[i]}${colors.indexOf(colors[i]!) === i ? "" : `-${i}`}`, color: colors[i]!, icon: roleIcon(role), label: `${seatTitle({ role, number: numbers[i], stance: s.stance }, scenarioMeta?.stances)} · ${PROVIDER_NAMES[s.provider]}` };
+  });
   const customLineup = !sameLineup(seats, lineupOf(panel));
   const changed = lineupChanged(panel, { seats, moderator, models });
   const panelResearch = panel.participants.filter((p) => p.deep_research).map((p) => p.id);
@@ -210,7 +226,7 @@ export function HomePage({
     };
   };
   const useOnce = (d: PanelDraft) => {
-    setLineup(d.participants.map(({ id, provider, role, model, stance }) => ({ id, provider, role, ...(model ? { model } : {}), ...(stance ? { stance } : {}) })));
+    setLineup(lineupOf(d));
     setResearch(d.participants.filter((p) => p.deep_research).map((p) => p.id));
     setDepth(d.depth);
     setModels({});
@@ -253,7 +269,13 @@ export function HomePage({
     }
   };
 
-  const forecast = meta.devTools && question.trim() ? launchForecast(history, usage, { depth: depthNow, rounds: critique, earlyStop: earlyStopNow, seats, research: researchNow, moderator: panel.moderator.provider }) : null;
+  const choice: LaunchChoice = { depth: depthNow, rounds: critique, earlyStop: earlyStopNow, seats, research: researchNow, moderator: panel.moderator.provider };
+  const time = question.trim() ? launchTime(runTimes, choice) : null;
+  const forecastOn = !!meta.devTools && (forecastPick ?? meta.forecast ?? false);
+  const showForecast = (on: boolean) => {
+    setForecastPick(on);
+    api.saveSetup({ forecast: on }).then(onMetaChanged, () => {});
+  };
   const replace = (from: string, to: string) => {
     const name = (s: LineupSeat) => pt(meta.roles.find((r) => r.id === s.role)?.title) ?? s.role;
     const after = seats.map((s): LineupSeat => {
@@ -316,7 +338,28 @@ export function HomePage({
         <HeroSkeleton />
       ) : (
       <div class="home-hero" key={space?.id ?? "general"}>
-        {space ? <SpaceBadge space={space} spaces={spaces} size={40} /> : <Logo size={36} />}
+        <div class="home-table">
+          <svg class="orbits" viewBox="-520 -520 1040 1040" aria-hidden="true">
+            {[118, 190, 280, 390, 520].map((r) => (
+              <circle key={r} r={r - 1} />
+            ))}
+          </svg>
+          <RoundTable
+            panel={panel.id}
+            seats={tableSeats}
+            hot={hotSeat}
+            onHot={setHotSeat}
+            onSeat={(id) => {
+              menus.set("panel");
+              requestAnimationFrame(() => {
+                const row = document.querySelector<HTMLElement>(`[data-seat="${tableSeats.findIndex((s) => s.id === id)}"]`);
+                row?.scrollIntoView({ block: "nearest" });
+                row?.querySelector("button")?.focus({ preventScroll: true });
+              });
+            }}
+          />
+          {space && <SpaceBadge space={space} spaces={spaces} size={34} />}
+        </div>
         <h1>{space ? t("What are we exploring in {name}?", { name: space.name }) : t("What are we exploring today?")}</h1>
         <p>{space ? <span class="mono">{space.path}</span> : t("Claude, Gemini and GPT will look at the question from different roles, and a moderator will draw the conclusion.")}</p>
       </div>
@@ -393,12 +436,12 @@ export function HomePage({
               <Icon name="plus" stroke={2} />
             </button>
             <button type="button" class="panel-pill" aria-expanded={menus.open === "panel"} onClick={() => menus.toggle("panel")} title={changed ? t("{name}, custom lineup", { name: pt(panel.name) }) : pt(panel.name)}>
-              <SeatStack count={seats.length} />
+              <SeatStack seats={seats} />
               {tn(seats.length, "{n} participant", "{n} participants")}
               <Icon name="chevronDown" size={14} stroke={2} />
             </button>
             <span class="grow" />
-            <button type="button" class="scenario-pill" aria-expanded={menus.open === "scenario"} onClick={() => menus.toggle("scenario")} title={`${pt(scenarioMeta?.title) ?? scenario} · ${researchNow.length ? t("no word limit") : depthLabel(depthNow).toLowerCase()} · ${roundsLabel(critique)}${researchNow.length ? ` · ${t("Deep Research")} ${researchNow.length}/${seats.length}` : ""}`}>
+            <button type="button" class="scenario-pill" aria-expanded={menus.open === "scenario"} onClick={() => menus.toggle("scenario")} title={`${pt(scenarioMeta?.title) ?? scenario} · ${researchNow.length ? t("no word limit") : depthLabel(depthNow).toLowerCase()} · ${roundsLabel(critique)}${researchNow.length ? ` · ${t("Deep Research")} ${researchNow.length}/${seats.length}` : ""}${time ? ` · ${time.range} (${time.basis})` : ""}`}>
               <b>{pt(scenarioMeta?.title) ?? scenario}</b>
               <span>· {researchNow.length ? t("no word limit") : depthLabel(depthNow).toLowerCase()}</span>
               {researchNow.length > 0 && (
@@ -407,9 +450,14 @@ export function HomePage({
                   {researchNow.length}
                 </span>
               )}
+              {time && <span class="type-time">· {time.range}</span>}
               <Icon name="chevronDown" size={14} stroke={2} />
             </button>
-            {forecast && <ForecastSummary forecast={forecast} />}
+            {meta.devTools && (
+              <button type="button" class="icon-btn forecast-btn" ref={forecastButton} aria-pressed={forecastOn} aria-label={t("Launch forecast")} title={t("Launch forecast")} onClick={() => showForecast(!forecastOn)}>
+                <Icon name="gauge" stroke={2} />
+              </button>
+            )}
             <button type="submit" class="send-btn" aria-label={sendLabel} title={sendLabel} disabled={busy || ctx.busy || !question.trim()}>
               {busy ? <span class="dots" style="--c:currentColor"><i /><i /><i /></span> : <Icon name="send" stroke={2.2} />}
             </button>
@@ -461,6 +509,8 @@ export function HomePage({
             panel={panel}
             scenario={scenario}
             seats={seats}
+            hot={hotSeat === null ? null : tableSeats.findIndex((s) => s.id === hotSeat)}
+            onHot={(i) => setHotSeat(i === null ? null : (tableSeats[i]?.id ?? null))}
             changed={changed}
             space={space}
             onSave={() => (menus.set(null), setSaving(currentDraft()))}
@@ -514,10 +564,11 @@ export function HomePage({
 
         {meta.devTools && (
           <div class="forecast-fold">
-            <FoldBox open={!!forecast}>
-              {forecast && (
-                <ForecastCard
-                  forecast={forecast}
+            <GlideBox open={forecastOn && !!question.trim()} waitMs={forecastOn ? 180 : 0}>
+              {forecastOn && question.trim() && (
+                <ForecastPanel
+                  choice={choice}
+                  usage={usage}
                   depth={depthNow}
                   onDepth={setDepth}
                   onReplace={replace}
@@ -525,10 +576,11 @@ export function HomePage({
                   swapped={swap && lineup === swap.after ? swap.text : null}
                   onUndo={() => setLineup(swap!.before)}
                   onLineup={() => menus.set("panel")}
+                  onClose={() => (showForecast(false), forecastButton.current?.focus())}
                   busy={busy}
                 />
               )}
-            </FoldBox>
+            </GlideBox>
             <PlannedLaunches stamp={planned} onStarted={onStarted} onRemoved={() => input.current?.focus()} />
           </div>
         )}

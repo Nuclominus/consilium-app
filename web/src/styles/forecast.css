@@ -2,13 +2,26 @@
 :root { --fc-used: #8fa3b8; --fc-next: var(--chart-1); --fc-short: var(--chart-3); }
 @media screen { :root[data-theme="dark"] { --fc-used: #6b7f96; } }
 
-.forecast-sum { flex: none; max-width: 146px; font-size: 13px; line-height: 1.25; color: var(--ink-2); text-align: right; text-wrap: balance; }
-.forecast-sum.short { color: var(--warn-ink); font-weight: 600; }
+.scenario-pill .type-time { display: inline; flex: none; }
+/* The scenario name gives way first, then the depth; the time and the icons never do. */
+.scenario-pill:has(.type-time) b { flex-shrink: 1000; min-width: 60px; }
+.scenario-pill:has(.type-time) span:not(.type-time, .dr-mark) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.scenario-pill:has(.type-time) :is(svg, .dr-mark) { flex: none; }
+.forecast-btn { transition: background var(--fast), border-color var(--fast), color var(--fast); }
+.forecast-btn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--green); color: var(--green-dark); }
+.forecast-close { flex: none; align-self: center; width: 28px; height: 28px; margin: -4px -6px -4px 0; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; }
+.forecast-close:hover { background: var(--ground); color: var(--ink); }
+.forecast-failed { margin: 0; color: var(--ink-2); }
 
-.forecast-fold > .fold-box > span { padding: 0 3px; margin: 0 -3px; }
-.forecast, .planned { margin-top: 12px; padding: 16px 18px; background: var(--card); border: 1px solid var(--line-2); border-radius: 18px; display: flex; flex-direction: column; gap: 14px; font-size: 14px; }
+.glide-box { overflow: hidden; opacity: 0; margin: 0 -3px; transition: height 320ms var(--ease-in-out), opacity 320ms var(--ease-in-out); }
+.glide-box > div { display: flow-root; padding: 0 3px; transform: translateY(8px); transition: transform 320ms var(--ease-in-out); }
+.glide-box[data-open="true"] { opacity: 1; transition-duration: 450ms; }
+.glide-box[data-open="true"] > div { transform: none; transition-duration: 450ms; }
+.forecast, .planned { margin-top: 12px; padding: 16px 18px; background: var(--card-bg); box-shadow: var(--shadow); border: 1px solid var(--card-line); border-radius: 20px; display: flex; flex-direction: column; gap: 14px; font-size: 14px; }
 .forecast-fold .forecast { margin-bottom: 3px; }
-.forecast header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 16px; }
+.forecast header { display: flex; align-items: baseline; gap: 2px 12px; }
+.forecast header h2 { flex: 1 0 auto; }
+.forecast header .muted { text-align: right; }
 .forecast h2, .planned h2 { margin: 0; font-size: 15px; font-weight: 600; }
 .forecast header .muted, .planned .muted { font-size: 13px; }
 .forecast-rows, .planned ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
@@ -34,7 +47,8 @@
 .forecast-depths { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .forecast-depths button { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 14px; background: transparent; color: var(--ink); text-align: left; font-size: 13px; transition: background var(--fast), border-color var(--fast); }
 .forecast-depths button:hover { background: var(--ground); }
-.forecast-depths button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--green); box-shadow: inset 0 0 0 1px var(--green); }
+.forecast-depths button[aria-pressed="true"] { background: var(--primary-bg) border-box; border-color: transparent; color: #fff; box-shadow: var(--sel-shadow); }
+.forecast-depths button[aria-pressed="true"] * { color: inherit; }
 .forecast-depths b { font-size: 14px; font-weight: 600; }
 .forecast-depths span { color: var(--ink-2); }
 .forecast-depths .short { color: var(--warn-ink); font-weight: 600; }
@@ -46,7 +60,16 @@
 .planned .bad { color: var(--danger); font-size: 13px; }
 .planned p { margin: 0; }
 
-@media (max-width: 720px) {
-  .composer-bar .forecast-sum { order: -1; flex: 1 0 100%; max-width: none; text-align: left; padding: 0 6px; }
+@media (max-width: 560px) {
+  .composer-bar:has(.forecast-btn) > .grow { display: none; }
+  .composer-bar:has(.forecast-btn) .scenario-pill { flex: 1 1 158px; min-width: 158px; }
+  .composer-bar:has(.forecast-btn) .scenario-pill:has(.dr-mark) { min-width: 190px; }
+  .composer-bar .scenario-pill:has(.type-time) b { min-width: 40px; }
+  .scenario-pill:has(.type-time) .type-time { margin-left: auto; }
+  .forecast-btn { margin-left: auto; }
 }
-@media (max-width: 480px) { .forecast-depths { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 480px) {
+  .forecast-depths { grid-template-columns: minmax(0, 1fr); }
+  .forecast header { flex-wrap: wrap; }
+  .forecast header .muted { order: 1; flex: 1 0 100%; text-align: left; }
+}

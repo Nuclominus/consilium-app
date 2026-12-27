@@ -2,13 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { api } from "./api";
 import { newDraft, startWithPanel } from "./draft";
 import { host } from "./host";
-import { navigate, onLinkClick, useRoute } from "./router";
+import { canGoBack, navigate, onLinkClick, useRoute } from "./router";
 import { readSetting, saveSetting } from "./viewSettings";
 import { useCurrentSpace } from "./spaces";
 import { withTransition } from "./motion";
 import { dueFirst } from "./decisions";
 import { chatTitle } from "./model";
 import { isLive, type Decision, type Meta, type SeriesSummary, type SessionSummary, type Space, type SpacesInfo, type Usage } from "./types";
+import { Back } from "./views/Back";
 import { Sidebar } from "./views/Sidebar";
 import { DecisionsPage } from "./views/DecisionsPage";
 import { useContextItems } from "./views/ContextPicker";
@@ -19,6 +20,8 @@ import { SeriesPage } from "./views/SeriesPage";
 import { SessionPage } from "./views/SessionPage";
 import { DossierPage } from "./views/DossierPage";
 import { EvalPage } from "./views/EvalPage";
+import { forgetModels } from "./views/ModelSelect";
+import { SettingsPage } from "./views/SettingsPage";
 import { Onboarding } from "./views/Onboarding";
 import { SpaceSettings } from "./views/SpaceSettings";
 import { t, useLang } from "./i18n";
@@ -81,7 +84,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (route.page === "eval" && meta && !meta.devTools) navigate("/");
+    if (route.page === "eval" && meta && !meta.devTools) navigate("/", { replace: true });
   }, [route.page, meta]);
 
   useEffect(() => {
@@ -96,7 +99,7 @@ export function App() {
     if (askedSetup.current) return;
     askedSetup.current = true;
     void api.setup().then((s) => {
-      if (!s.onboarded && location.pathname === "/") navigate("/welcome");
+      if (!s.onboarded && location.pathname === "/") navigate("/welcome", { replace: true });
     }, () => {});
   }, []);
 
@@ -118,6 +121,16 @@ export function App() {
         void loadSpaces();
       }),
     [refresh, loadSpaces],
+  );
+
+  useEffect(
+    () =>
+      host.onSettingsChanged?.(() => {
+        forgetModels();
+        refresh();
+        void api.meta().then(setMeta, () => {});
+      }),
+    [refresh],
   );
 
   // Limits change while the app sits idle: re-read them every few minutes and on return to the window.
@@ -150,16 +163,30 @@ export function App() {
 
   useEffect(() => {
     const current = route.page === "session" ? sessions.find((s) => s.id === route.id) : undefined;
-    document.title = route.page === "welcome" ? `${t("Consilium")} · ${t("settings")}` : route.page === "eval" ? `${t("Evaluation")} · ${t("Consilium")}` : route.page === "new" ? t("Consilium") : route.page === "panels" ? `${t("Participant panels")} · ${t("Consilium")}` : route.page === "search" ? `${t("Search reports")} · ${t("Consilium")}` : route.page === "series" ? `${t("Series")} · ${t("Consilium")}` : route.page === "decisions" ? `${t("Decisions")} · ${t("Consilium")}` : `${current ? chatTitle(current, 60) : t("Session")} · ${t("Consilium")}`;
+    document.title = route.page === "welcome" || route.page === "settings" ? `${t("Consilium")} · ${t("settings")}` : route.page === "eval" ? `${t("Evaluation")} · ${t("Consilium")}` : route.page === "new" ? t("Consilium") : route.page === "panels" ? `${t("Participant panels")} · ${t("Consilium")}` : route.page === "search" ? `${t("Search reports")} · ${t("Consilium")}` : route.page === "series" ? `${t("Series")} · ${t("Consilium")}` : route.page === "decisions" ? `${t("Decisions")} · ${t("Consilium")}` : `${current ? chatTitle(current, 60) : t("Session")} · ${t("Consilium")}`;
   }, [route, sessions, lang]);
 
   // The dossier window (or tab) shows only the dossier: main.tsx renders it without the app around it.
   if (route.page === "dossier") return <DossierPage id={route.id} name={route.name} />;
 
+  if (route.page === "settings")
+    return (
+      <div onClick={onLinkClick}>
+        <SettingsPage
+          section={route.section}
+          onChanged={() => {
+            refresh();
+            void api.meta().then(setMeta, () => {});
+          }}
+        />
+      </div>
+    );
+
   if (route.page === "welcome")
     return (
       <div onClick={onLinkClick}>
         <Onboarding
+          sessions={sessions}
           onDone={() => {
             refresh();
             void api.meta().then(setMeta, () => {});
@@ -167,6 +194,18 @@ export function App() {
         />
       </div>
     );
+
+  const onSessionsChanged = (removed?: string) => {
+    refresh();
+    if (removed && route.page === "session" && route.id === removed) navigate("/", { replace: true });
+  };
+  const askAgain = (s: SessionSummary) => {
+    setFollowUp(s);
+    withTransition(() => {
+      setSpaceId(s.space && spaces.some((x) => x.id === s.space) ? s.space : null);
+      navigate("/");
+    }, "page");
+  };
 
   return (
     <div class="app" onClick={onLinkClick}>
@@ -177,7 +216,6 @@ export function App() {
         currentSeries={route.page === "series" ? route.id : null}
         decisions={{ due: decisions ? dueFirst(decisions).length : 0, open: route.page === "decisions" }}
         usage={usage}
-        version={meta?.version}
         devTools={meta?.devTools}
         loading={{ sessions: !sessionsReady || !spacesReady, space: !!spaceId && !spacesReady, usage: !usageReady }}
         searching={route.page === "search"}
@@ -194,19 +232,15 @@ export function App() {
           }, route.page === "new" ? "space" : "page");
         }}
         onSettings={setSettings}
-        onSessionsChanged={(removed) => {
-          refresh();
-          if (removed && route.page === "session" && route.id === removed) navigate("/");
-        }}
-        onSessionAction={(s) => {
-          setFollowUp(s);
-          withTransition(() => {
-            setSpaceId(s.space && spaces.some((x) => x.id === s.space) ? s.space : null);
-            navigate("/");
-          }, "page");
-        }}
+        onSessionsChanged={onSessionsChanged}
+        onSessionAction={askAgain}
       />
       <main class="main">
+        {route.page !== "session" && canGoBack() && (
+          <div class="page-back">
+            <Back sessions={sessions} named />
+          </div>
+        )}
         {route.page === "new" ? (
           <HomePage meta={meta} metaError={metaError} onStarted={refresh} onMetaChanged={() => api.meta().then(setMeta)} spaces={spaces} space={space} spacePending={!!spaceId && !spacesReady} onSettings={setSettings} followUp={followUp} onFollowUpTaken={() => setFollowUp(null)} draft={draft} ctx={context} usage={usage} />
         ) : route.page === "panels" ? (
@@ -220,7 +254,7 @@ export function App() {
         ) : route.page === "decisions" ? (
           <DecisionsPage decisions={decisions} error={decisionsError} sessions={sessions} meta={meta} onChanged={loadDecisions} />
         ) : (
-          <SessionPage key={route.id} id={route.id} tab={route.tab} find={route.find} meta={meta} spaces={spaces} sessions={sessions} decisions={decisions ?? []} onDecisionsChanged={loadDecisions} onChanged={refresh} />
+          <SessionPage key={route.id} id={route.id} tab={route.tab} find={route.find} meta={meta} spaces={spaces} sessions={sessions} decisions={decisions ?? []} onDecisionsChanged={loadDecisions} onChanged={refresh} onSessionsChanged={onSessionsChanged} onFollowUp={askAgain} />
         )}
       </main>
       {settings && (

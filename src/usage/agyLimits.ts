@@ -1,3 +1,4 @@
+import { environmentReady } from "../process/environment.js";
 import { runProcess } from "../process/runner.js";
 import { subscriptionEnv } from "../agents/providers.js";
 import type { ProviderRateLimits, RateLimitWindow } from "../server/usage.js";
@@ -15,6 +16,7 @@ interface AgyBucket {
  * tokens spent. Returns null when agy is missing, too old, signed in with an API key, or silent.
  */
 export async function readAgyLimits(timeoutMs = 15_000): Promise<ProviderRateLimits | null> {
+  await environmentReady();
   const run = await runProcess("agy", ["usage", "--json"], {
     timeoutMs,
     env: subscriptionEnv({ AGY_CLI_DISABLE_AUTO_UPDATE: "1" }),

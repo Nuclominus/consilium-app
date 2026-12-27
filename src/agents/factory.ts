@@ -3,6 +3,7 @@ import { ApiAgent, createDriver } from "./api-agent.js";
 import { connections, KEY_ENV } from "./connections.js";
 import type { ConsiliumAgent } from "./agent.js";
 import { HeadlessAgent } from "./headless-agent.js";
+import { environmentReady } from "../process/environment.js";
 import { PROVIDERS, type ProviderId } from "./providers.js";
 
 export interface AgentRequest {
@@ -26,6 +27,7 @@ export type AgentFactory = (req: AgentRequest) => Promise<ConsiliumAgent>;
  * transport; otherwise ACP by default, headless `-p` when asked.
  */
 export const createAgent: AgentFactory = async (req) => {
+  await environmentReady();
   const spec = PROVIDERS[req.provider];
   if ((await connections.mode(req.provider)) === "api") {
     const found = await connections.key(req.provider);

@@ -2,13 +2,18 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { t } from "../i18n";
 import { pt } from "../i18n/presets";
-import { initials, PROVIDER_NAMES, seatColor } from "../model";
+import { PROVIDER_NAMES, seatTitle } from "../model";
+import { numbered } from "../seats";
+import { seatColors } from "../../../src/session/seat-colors.js";
+import { withoutSeat, withSeat } from "../lineup";
 import { alsoKept, missingAgents, moderatorWith, nameProblem, useDisconnected } from "../panels";
 import type { Meta, PanelDraft, PanelParticipant, ProviderId, Space } from "../types";
 import { loadModels, plainModelName } from "./ModelSelect";
 import { MAX_SEATS, newSeat, RoleSelect, SeatModelSelect, uniqueId } from "./PanelEditor";
 import { DEPTH_HINTS, DEPTHS } from "./sessionOptions";
 import { Icon } from "./icons";
+import { SeatAvatar } from "./SeatAvatar";
+import { Seg } from "./Seg";
 
 /** "Claude · sonnet"; without a model of its own, the one the agent starts with. */
 function AgentName({ provider, model }: { provider: ProviderId; model?: string }) {
@@ -44,6 +49,8 @@ export function PanelSeats({ meta, value, onChange }: { meta: Meta; value: Panel
   /** Index of the seat being changed, or "moderator". */
   const [open, setOpen] = useState<number | "moderator" | null>(null);
   const seats = value.participants;
+  const colors = seatColors(seats);
+  const numbers = numbered(seats, (s) => `${s.role}|${s.stance ?? ""}`);
   const scenario = meta.scenarios.find((s) => s.id === value.scenario);
   const setSeats = (participants: PanelParticipant[]) => onChange?.({ ...value, participants });
   const change = (i: number, patch: Partial<PanelParticipant>) =>
@@ -65,17 +72,15 @@ export function PanelSeats({ meta, value, onChange }: { meta: Meta; value: Panel
     <div class="panel-seats">
       {seats.map((s, i) => {
         const role = meta.roles.find((r) => r.id === s.role);
-        const title = pt(role?.title) ?? s.role;
+        const title = seatTitle({ role: { title: role?.title ?? s.role }, number: numbers[i] });
         const needed = !!s.stance && !!scenario?.requiresStances.includes(s.stance) && seats.filter((x) => x.stance === s.stance).length < 2;
         return (
           <div class="seat-line" key={i}>
-            <span class="avatar" aria-hidden="true" style={`background:${seatColor(i)}`}>
-              {initials(title)}
-            </span>
+            <SeatAvatar role={role ?? { title: s.role }} color={colors[i]} size={36} />
             {open === i ? (
               <>
                 <div class="who enter">
-                  <RoleSelect value={s.role} roles={meta.roles} label={t("Participant {n} role", { n: i + 1 })} onChange={(r) => change(i, { role: r })} />
+                  <RoleSelect value={s.role} display={title} roles={meta.roles} label={t("Participant {n} role", { n: i + 1 })} onChange={(r) => change(i, { role: r })} />
                 </div>
                 <SeatModelSelect provider={s.provider} model={s.model} label={t("Model: {role}", { role: title })} onChange={(provider, model) => change(i, { provider, model })} />
                 <button
@@ -84,7 +89,7 @@ export function PanelSeats({ meta, value, onChange }: { meta: Meta; value: Panel
                   aria-label={t("Remove {role}", { role: title })}
                   title={seats.length <= 2 ? t("At least two participants are needed") : needed ? t("The scenario needs this side") : t("Remove participant")}
                   disabled={seats.length <= 2 || needed}
-                  onClick={() => (setOpen(null), setSeats(seats.filter((_, j) => j !== i)))}
+                  onClick={() => (setOpen(null), setSeats(withoutSeat(seats, i)))}
                 >
                   <Icon name="close" size={14} />
                 </button>
@@ -103,9 +108,7 @@ export function PanelSeats({ meta, value, onChange }: { meta: Meta; value: Panel
         );
       })}
       <div class="seat-line">
-        <span class="avatar mod" aria-hidden="true">
-          {t("M")}
-        </span>
+        <SeatAvatar role="moderator" size={36} />
         <div class="who">
           <b>{t("Moderator")}</b>
           {open === "moderator" ? <span>{t("does not vote, writes the report")}</span> : <AgentName provider={value.moderator.provider} model={value.moderator.model} />}
@@ -122,7 +125,7 @@ export function PanelSeats({ meta, value, onChange }: { meta: Meta; value: Panel
           disabled={seats.length >= MAX_SEATS}
           title={seats.length >= MAX_SEATS ? t("No more than {n} participants", { n: MAX_SEATS }) : undefined}
           onClick={() => {
-            setSeats([...seats, newSeat(seats, meta.roles)]);
+            setSeats(withSeat(seats, newSeat(seats, meta.roles)));
             setOpen(seats.length);
           }}
         >
@@ -212,13 +215,13 @@ export function PanelForm({
       </div>
       <div class="field">
         <span class="field-label">{t("Default depth")}</span>
-        <div class="seg wide" role="group" aria-label={t("Default depth")}>
+        <Seg class="wide" role="group" aria-label={t("Default depth")}>
           {DEPTHS.map((d) => (
             <button type="button" key={d.id} aria-pressed={d.id === draft.depth} onClick={() => update({ ...draft, depth: d.id })}>
               {t(d.label)}
             </button>
           ))}
-        </div>
+        </Seg>
         <span class="hint muted">{t(DEPTH_HINTS[draft.depth])}</span>
       </div>
       {space && (

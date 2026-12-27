@@ -1,4 +1,5 @@
 import type { ComponentChildren } from "preact";
+import { useKept } from "../kept";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { lang, t, tn } from "../i18n";
@@ -10,7 +11,7 @@ import type { EvalCell, EvalChoice, EvalForecast, EvalInfo, EvalQuestion, EvalRu
 import { Dropdown } from "./Dropdown";
 import { Icon } from "./icons";
 import { compact } from "./TokenUsage";
-import { LIMIT_COLORS } from "./SidebarSettings";
+import { LIMIT_COLORS } from "../limitRows";
 import { Skel } from "./Skeleton";
 
 const AGENTS: ProviderId[] = ["claude", "gemini", "gpt"];
@@ -75,8 +76,8 @@ function QuestionText({ q }: { q: EvalQuestion }) {
 
 function SetupView({ meta }: { meta: Meta | null }) {
   const [info, setInfo] = useState<EvalInfo | null>(null);
-  const [setId, setSetId] = useState<string | null>(null);
-  const [columns, setColumns] = useState<string[] | null>(null);
+  const [setId, setSetId] = useKept<string | null>("set", null);
+  const [columns, setColumns] = useKept<string[] | null>("columns", null);
   const [forecast, setForecast] = useState<EvalForecast | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -256,7 +257,7 @@ function SetupView({ meta }: { meta: Meta | null }) {
 function RunView({ id }: { id: string }) {
   const [run, setRun] = useState<EvalRun | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useKept<string | null>("question", null);
   const [busy, setBusy] = useState(false);
   const live = run?.status === "running" || run?.status === "pausing";
   /** An answer to a request sent before a button press must not undo what the press showed. */

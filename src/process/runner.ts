@@ -1,4 +1,5 @@
 import { execa } from "execa";
+import { environmentReady } from "./environment.js";
 
 export interface RunOptions {
   cwd?: string;
@@ -24,6 +25,7 @@ export interface RunResult {
  * hang or drop stdout when they inherit an open stdin pipe.
  */
 export async function runProcess(cmd: string, args: string[], opts: RunOptions = {}): Promise<RunResult> {
+  await environmentReady();
   const started = Date.now();
   const result = await execa(cmd, args, {
     cwd: opts.cwd,

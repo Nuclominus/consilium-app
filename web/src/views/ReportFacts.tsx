@@ -1,4 +1,5 @@
 import type { ComponentChildren } from "preact";
+import { useKept } from "../kept";
 import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
 import { t, tn } from "../i18n";
@@ -92,8 +93,8 @@ export function ReportFacts({ detail, view, stanceTitles, totalMs, questions: qL
         )}
       </td>
     );
-  const [allQuestions, setAllQuestions] = useState(false);
-  const [allSources, setAllSources] = useState(allSourcesOpen);
+  const [allQuestions, setAllQuestions] = useKept("questions", false);
+  const [allSources, setAllSources] = useKept("sources", allSourcesOpen);
   const [links, setLinks] = useState<LinksReport | undefined>(detail.links);
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
@@ -132,7 +133,7 @@ export function ReportFacts({ detail, view, stanceTitles, totalMs, questions: qL
                     <>
                       <span class="seat-dots">
                         {f.seats.map((i) => (
-                          <Dot key={i} color={seatColor(i)} />
+                          <Dot key={i} color={seatColor(view.seats[i]!.color)} />
                         ))}
                       </span>
                       <span class="src-badge">{t("cited · {n}", { n: f.count })}</span>
@@ -149,7 +150,7 @@ export function ReportFacts({ detail, view, stanceTitles, totalMs, questions: qL
                   <li key={c.text}>
                     <span class="seat-dots">
                       {c.seats.map((i) => (
-                        <Dot key={i} color={seatColor(i)} />
+                        <Dot key={i} color={seatColor(view.seats[i]!.color)} />
                       ))}
                     </span>
                     {url ? (
@@ -191,14 +192,14 @@ export function ReportFacts({ detail, view, stanceTitles, totalMs, questions: qL
             </tr>
           </thead>
           <tbody>
-            {view.seats.map((s, i) => {
+            {view.seats.map((s) => {
               const answers = view.answersBySeat.get(s.id) ?? [];
               const dropped = detail.dropped.some((d) => d.seat === s.id || d.seat === s.label);
               return (
                 <tr key={s.id} class={dropped ? "dropped" : undefined}>
                   <th scope="row">
                     <span class="who">
-                      <Dot color={seatColor(i)} />
+                      <Dot color={seatColor(s.color)} />
                       {seatTitle(s, stanceTitles)}
                       {dropped && <span class="tag-bad">{t("dropped out")}</span>}
                     </span>
@@ -251,7 +252,7 @@ export function ReportFacts({ detail, view, stanceTitles, totalMs, questions: qL
               <li key={q} class={i >= SHOWN_QUESTIONS ? "q-extra" : undefined} hidden={i >= SHOWN_QUESTIONS && !allQuestions}>
                 <span class="seat-dots" title={seats.map((i) => seatTitle(view.seats[i]!, stanceTitles)).join(", ")}>
                   {seats.map((i) => (
-                    <Dot key={i} color={seatColor(i)} />
+                    <Dot key={i} color={seatColor(view.seats[i]!.color)} />
                   ))}
                 </span>
                 <span>{q}</span>

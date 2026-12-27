@@ -74,11 +74,14 @@ export interface ProviderForecast {
   stage?: Stage;
 }
 
-export interface Forecast {
+export interface TimeForecast {
   /** similar: same depth and providers, about as many participants; rough: only the same depth; none: too few runs. */
   basis: "similar" | "rough" | "none";
   runs: number;
   time?: { low: number; high: number };
+}
+
+export interface Forecast extends TimeForecast {
   providers: ProviderForecast[];
   /** When a launch put off until the limits reset can start; absent when nothing is short or a reset time is unknown. */
   startAt?: string;
@@ -188,29 +191,44 @@ function forecastProvider(plan: LaunchPlan, pools: PastRun[][], provider: string
   return out;
 }
 
-/** `runs` newest first. */
-export function forecastLaunch(plan: LaunchPlan, runs: PastRun[], limits: ProviderLimits[], apiKey: string[] = [], now = Date.now()): Forecast {
+type Pools = [PastRun[], PastRun[]];
+
+/** Similar runs, then every run of the same depth. */
+function poolsFor(plan: LaunchPlan, runs: PastRun[]): Pools {
   const size = total(plan.seats);
   const providers = providersOf(plan.seats).join();
   const researches = total(plan.research) > 0;
   // Deep Research turns the depth setting off.
   const sameDepth = runs.filter((r) => total(r.research) > 0 === researches && (researches || r.depth === plan.depth));
   const similar = sameDepth.filter((r) => providersOf(r.seats).join() === providers && Math.abs(total(r.seats) - size) <= 1);
-  const pools = [similar.slice(0, MAX_RUNS), sameDepth.slice(0, MAX_RUNS)];
+  return [similar.slice(0, MAX_RUNS), sameDepth.slice(0, MAX_RUNS)];
+}
+
+function timeFrom(plan: LaunchPlan, pools: Pools): TimeForecast {
   const times = pools.map((pool) => numbers(pool.map((r) => timeLike(plan, r))));
   const chosen = times.findIndex((t) => t.length >= MIN_RUNS);
   const ms = times[chosen];
   const wide = !!ms && ms.length < 5;
+  return {
+    basis: chosen === 0 ? "similar" : chosen === 1 ? "rough" : "none",
+    runs: ms?.length ?? 0,
+    ...(ms ? { time: { low: quantile(ms, wide ? 0 : 0.2), high: quantile(ms, wide ? 1 : 0.8) } } : {}),
+  };
+}
 
+/** The time alone, without the limits. `runs` newest first. */
+export const forecastTime = (plan: LaunchPlan, runs: PastRun[]): TimeForecast => timeFrom(plan, poolsFor(plan, runs));
+
+/** `runs` newest first. */
+export function forecastLaunch(plan: LaunchPlan, runs: PastRun[], limits: ProviderLimits[], apiKey: string[] = [], now = Date.now()): Forecast {
+  const pools = poolsFor(plan, runs);
   const forecasts = [...new Set([...Object.keys(plan.seats).filter((p) => plan.seats[p]! > 0), plan.moderator])].map((p): ProviderForecast =>
     apiKey.includes(p) ? { provider: p, limit: "apiKey", short: false } : forecastProvider(plan, pools, p, limits.find((l) => l.provider === p), now),
   );
   const short = forecasts.filter((p) => p.short);
   const reset = short.length && short.every((p) => p.resetsAt) ? Math.max(...short.map((p) => Date.parse(p.resetsAt!))) : null;
   return {
-    basis: chosen === 0 ? "similar" : chosen === 1 ? "rough" : "none",
-    runs: ms?.length ?? 0,
-    ...(ms ? { time: { low: quantile(ms, wide ? 0 : 0.2), high: quantile(ms, wide ? 1 : 0.8) } } : {}),
+    ...timeFrom(plan, pools),
     providers: forecasts,
     ...(reset !== null ? { startAt: new Date(Math.ceil((reset + RESET_MARGIN_MS) / 60_000) * 60_000).toISOString() } : {}),
   };

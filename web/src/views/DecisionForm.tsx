@@ -1,15 +1,17 @@
 import { createPortal } from "preact/compat";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { SEAT_COLOR_COUNT } from "../../../src/session/seat-colors";
 import { api } from "../api";
 import { objectorName, VERDICTS } from "../decisionLabels";
 import { addMonths, dayOf, isDay } from "../decisions";
 import { t } from "../i18n";
-import { pt } from "../i18n/presets";
-import { buildView, chatTitle, initials, seatColor } from "../model";
+import { buildView, chatTitle } from "../model";
 import type { Decision, Meta, Objection, SessionSummary, Verdict } from "../types";
 import { DateField } from "./DateField";
 import { Dropdown } from "./Dropdown";
 import { Icon } from "./icons";
+import { SeatAvatar } from "./SeatAvatar";
+import { Seg } from "./Seg";
 
 interface Props {
   /** The decision to change; absent for a new one. */
@@ -66,9 +68,9 @@ export function DecisionForm({ decision: d, session, sessions, meta, onClose, on
         const stances = meta?.scenarios.find((x) => x.id === (s.scenario ?? s.panel.scenario))?.stances ?? {};
         const view = buildView(s.events);
         setPeople(
-          view.seats.map((seat, index) => {
+          view.seats.map((seat) => {
             const last = [...(view.positions.get(seat.id) ?? [])].sort(([a], [b]) => b - a)[0]?.[1];
-            return { seat: seat.id, role: seat.role.title, ...(seat.stance ? { stance: stances[seat.stance] ?? seat.stance } : {}), index, text: last?.thesis ?? "" };
+            return { seat: seat.id, role: seat.role.title, ...(seat.stance ? { stance: stances[seat.stance] ?? seat.stance } : {}), index: seat.color, text: last?.thesis ?? "" };
           }),
         );
       },
@@ -202,13 +204,13 @@ export function DecisionForm({ decision: d, session, sessions, meta, onClose, on
           {d && (
             <div class="field">
               <span class="field-label">{t("How it turned out")}</span>
-              <div class="seg wide" role="radiogroup" aria-label={t("How it turned out")}>
+              <Seg class="wide" role="radiogroup" aria-label={t("How it turned out")}>
                 {verdicts.map((v) => (
                   <button key={v.id} type="button" role="radio" aria-checked={verdict === v.id} onClick={() => edit(setVerdict)(v.id)}>
                     {v.label}
                   </button>
                 ))}
-              </div>
+              </Seg>
               <textarea rows={2} value={outcome} maxLength={4000} aria-label={t("What actually happened?")} placeholder={t("What actually happened?")} onInput={field(setOutcome)} />
             </div>
           )}
@@ -234,9 +236,5 @@ export function DecisionForm({ decision: d, session, sessions, meta, onClose, on
 }
 
 export function Avatar({ o, size = "sm" }: { o: Objection; size?: "sm" | "xs" }) {
-  return (
-    <span class={`avatar ${size}${o.index === undefined ? " mod" : ""}`} aria-hidden="true" style={o.index === undefined ? undefined : `background:${seatColor(o.index)}`}>
-      {initials(pt(o.role))}
-    </span>
-  );
+  return <SeatAvatar role={o.index === undefined ? "moderator" : { title: o.role }} color={(o.index ?? 0) % SEAT_COLOR_COUNT} size={size === "xs" ? 22 : 28} />;
 }

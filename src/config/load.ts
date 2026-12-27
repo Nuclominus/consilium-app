@@ -126,6 +126,7 @@ export async function saveUserRole(role: Role, dirs: ConfigDirs = defaultDirs): 
   await mkdir(dir, { recursive: true });
   const body: Record<string, string> = { id: parsed.id, title: parsed.title };
   if (parsed.summary?.trim()) body.summary = parsed.summary.trim();
+  if (parsed.icon) body.icon = parsed.icon;
   body.prompt = parsed.prompt.trim() + "\n";
   await writeFile(path.join(dir, `${parsed.id}.yaml`), stringifyYaml(body), "utf8");
 }

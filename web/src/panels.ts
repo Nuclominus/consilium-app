@@ -16,7 +16,7 @@ export function draftOf(p: MetaPanel): PanelDraft {
     anonymous_critique: p.anonymousCritique,
     depth: p.depth,
     moderator: p.moderator,
-    participants: p.participants.map(({ id, provider, model, role, stance, transport, deep_research }) => ({ id, provider, role, ...(model ? { model } : {}), ...(stance ? { stance } : {}), ...(transport ? { transport } : {}), ...(deep_research ? { deep_research } : {}) })),
+    participants: p.participants.map(({ id, provider, model, role, stance, transport, deep_research, color }) => ({ id, provider, role, ...(model ? { model } : {}), ...(stance ? { stance } : {}), ...(transport ? { transport } : {}), ...(deep_research ? { deep_research } : {}), ...(color !== undefined ? { color } : {}) })),
     spaces: p.spaces,
   };
 }

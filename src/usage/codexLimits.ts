@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { environmentReady } from "../process/environment.js";
 import type { ProviderRateLimits, RateLimitWindow } from "../server/usage.js";
 
 interface CodexWindow {
@@ -18,6 +19,7 @@ interface CodexSnapshot {
  * is spent. Returns null when codex is missing, not logged in with ChatGPT, or silent.
  */
 export async function readCodexLimits(timeoutMs = 15_000): Promise<ProviderRateLimits | null> {
+  await environmentReady();
   return new Promise((resolve) => {
     let done = false;
     let buf = "";

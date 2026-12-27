@@ -1,6 +1,6 @@
 {
   "name": "consilium",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "private": true,
   "description": "Рольовий консіліум агентів (Claude, Gemini, GPT) на підписках",
   "type": "module",
@@ -48,6 +48,7 @@
     "electron": "^45.6.1",
     "electron-builder": "^26.18.1",
     "eslint": "^10.16.0",
+    "happy-dom": "^21.0.4",
     "marked": "^18.4.0",
     "preact": "^11.3.0",
     "tsx": "^4.23.15",
@@ -76,14 +77,27 @@
     ],
     "files": [
       "dist/**",
-      "!dist/**/*.map",
+      "!**/*.map",
+      "!**/*.{ts,mts,cts,tsbuildinfo}",
+      "!node_modules/@google/genai/dist/{web,vertex_internal,tokenizer}/**",
+      "!node_modules/@google/genai/dist/index.*",
+      "!node_modules/@google/genai/dist/node/index.cjs",
+      "!node_modules/web-streams-polyfill/{dist/polyfill*,dist/ponyfill.{js,mjs,es6.*,es2018.mjs}}",
       "desktop/main.mjs",
       "desktop/preload.cjs",
+      "desktop/login-shell.mjs",
       "desktop/updater.mjs",
       "desktop/view-settings.mjs",
+      "desktop/popup-menu.mjs",
       "presets/**",
       "bin/**",
       "package.json"
+    ],
+    "afterPack": "./desktop/check-package.mjs",
+    "electronLanguages": [
+      "en",
+      "en_GB",
+      "uk"
     ],
     "asarUnpack": [
       "bin/**"

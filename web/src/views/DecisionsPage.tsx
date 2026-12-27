@@ -1,4 +1,5 @@
 import { useState } from "preact/hooks";
+import { useKept } from "../kept";
 import { api } from "../api";
 import { dayText, objectorName, VERDICTS } from "../decisionLabels";
 import { countDecisions, dueFirst, listOrder, type DecisionFilter } from "../decisions";
@@ -24,7 +25,7 @@ interface Props {
 /** The decision journal: what to check today, then every decision with how it turned out. */
 export function DecisionsPage({ decisions, error, sessions, meta, onChanged }: Props) {
   const [form, setForm] = useState<Decision | "new" | null>(null);
-  const [filter, setFilter] = useState<DecisionFilter>("all");
+  const [filter, setFilter] = useKept<DecisionFilter>("filter", "all");
   const all = decisions ?? [];
   const n = countDecisions(all);
   const shown = listOrder(all, filter);
@@ -201,7 +202,7 @@ function DueCard({ d, onChanged }: { d: Decision; onChanged: () => Promise<void>
 }
 
 function Row({ d, onEdit, onChanged }: { d: Decision; onEdit: () => void; onChanged: () => Promise<void> }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useKept(`open:${d.id}`, false);
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const remove = () => api.deleteDecision(d.id).then(onChanged, (e: Error) => setError(e.message));

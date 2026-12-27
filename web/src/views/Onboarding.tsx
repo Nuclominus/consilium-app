@@ -1,13 +1,16 @@
 import { Skel } from "./Skeleton";
+import { useKept } from "../kept";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { host } from "../host";
 import { withTransition } from "../motion";
-import { href, navigate } from "../router";
-import type { AgentStatus, ConnectionMode, ProviderId, SetupStatus } from "../types";
+import { goBack, href, navigate } from "../router";
+import type { AgentStatus, ConnectionMode, ProviderId, SessionSummary, SetupStatus } from "../types";
 import { Logo } from "./Logo";
 import { forgetModels } from "./ModelSelect";
 import { t } from "../i18n";
+import { Back } from "./Back";
+import { Seg } from "./Seg";
 
 const STEPS = ["Welcome", "Agent check", "Installation", "Connection", "Sessions folder", "Agent permissions", "Calls from other agents", "Trial consilium"];
 const COLORS: Record<ProviderId, string> = { claude: "var(--blue)", gemini: "var(--orange)", gpt: "var(--purple)" };
@@ -16,8 +19,8 @@ const DEMO_QUESTION = () => t("Should our team move from npm to pnpm?");
 
 type Mark = "ok" | "warn" | "none" | "busy";
 
-export function Onboarding({ onDone }: { onDone: () => void }) {
-  const [step, setStep] = useState(0);
+export function Onboarding({ sessions, onDone }: { sessions: SessionSummary[]; onDone: () => void }) {
+  const [step, setStep] = useKept("step", 0);
   const [setup, setSetup] = useState<SetupStatus | null>(null);
   const [checking, setChecking] = useState<"install" | "login" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -55,10 +58,12 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   }, [step]);
 
   const go = (n: number) => withTransition(() => setStep(Math.max(0, Math.min(STEPS.length - 1, n))));
-  const finish = async (to = "/") => {
+  /** Without an address: back to wherever the setup was opened from. */
+  const finish = async (to?: string) => {
     await api.saveSetup({ onboarded: true }).catch(() => {});
     onDone();
-    navigate(to);
+    if (to) navigate(to, { replace: true });
+    else goBack("/");
   };
 
   const skippable = step === 2 || step === 3;
@@ -66,6 +71,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   return (
     <div class="ob">
       <aside class="ob-steps" style="view-transition-name:ob-steps">
+        <Back sessions={sessions} named />
         <div class="brand-row">
           <div class="brand">
             <Logo />
@@ -96,7 +102,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
           {step === 0 && <Welcome />}
           {step === 1 && <Check agents={agents} checking={checking} ready={ready} onRecheck={() => void check()} />}
           {step === 2 && <Install agents={agents} node={setup?.node ?? null} checking={checking} onRecheck={() => void check()} />}
-          {step === 3 && <Login agents={agents} onCheck={(p) => check([p])} onStatus={merge} onAgent={(a) => merge({ ...setup!, agents: [a], unreadableConnections: undefined })} />}
+          {step === 3 && <Login agents={agents} checking={checking !== null} onCheck={(p) => check([p])} onStatus={merge} onAgent={(a) => merge({ ...setup!, agents: [a], unreadableConnections: undefined })} />}
           {step === 4 && setup && <Folder setup={setup} onChange={merge} />}
           {step === 5 && <Permissions />}
           {step === 6 && setup && <AgentAccess setup={setup} onChange={merge} />}
@@ -125,7 +131,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
             </button>
           )}
           {step === STEPS.length - 1 && (
-            <button type="button" class="btn" onClick={() => void finish()}>
+            <button type="button" class="btn" onClick={() => void finish("/")}>
               {t("Open the composer")}
             </button>
           )}
@@ -283,7 +289,7 @@ function Check({ agents, checking, ready, onRecheck }: { agents: AgentStatus[]; 
   );
 }
 
-function CommandBox({ command, terminal = true }: { command: string; terminal?: boolean }) {
+export function CommandBox({ command, terminal = true }: { command: string; terminal?: boolean }) {
   const [copied, setCopied] = useState(false);
   const [opened, setOpened] = useState(false);
   const copy = async () => {
@@ -353,7 +359,29 @@ function Install({ agents, node, checking, onRecheck }: { agents: AgentStatus[];
   );
 }
 
-function Login({ agents, onCheck, onStatus, onAgent }: { agents: AgentStatus[]; onCheck: (p: ProviderId) => Promise<void>; onStatus: (s: SetupStatus) => void; onAgent: (a: AgentStatus) => void }) {
+interface ConnectionsProps {
+  agents: AgentStatus[];
+  /** The sign-in check is running. */
+  checking: boolean;
+  onCheck: (p: ProviderId) => Promise<void>;
+  onStatus: (s: SetupStatus) => void;
+  onAgent: (a: AgentStatus) => void;
+}
+
+function Login(props: ConnectionsProps) {
+  return (
+    <div class="ob-stack">
+      <h1>{t("Connect the agents")}</h1>
+      <p class="ob-text">
+        {t("Subscription: you sign in inside the CLI itself, so Consilium never sees your passwords. API key: the agent works directly through the API without a CLI, paid per token in your provider account.")}
+      </p>
+      <Connections {...props} />
+    </div>
+  );
+}
+
+/** How each agent is connected: its subscription or an API key. */
+export function Connections({ agents, checking, onCheck, onStatus, onAgent }: ConnectionsProps) {
   const [waiting, setWaiting] = useState<ProviderId | null>(null);
   const [limit, setLimit] = useState<number | null>(null);
   const [switching, setSwitching] = useState<ProviderId | null>(null);
@@ -393,23 +421,19 @@ function Login({ agents, onCheck, onStatus, onAgent }: { agents: AgentStatus[]; 
   };
 
   return (
-    <div class="ob-stack">
-      <h1>{t("Connect the agents")}</h1>
-      <p class="ob-text">
-        {t("Subscription: you sign in inside the CLI itself, so Consilium never sees your passwords. API key: the agent works directly through the API without a CLI, paid per token in your provider account.")}
-      </p>
+    <>
       {agents.map((a, i) => (
         <div class="card ob-login enter" key={a.provider} style={`--i:${i}`}>
           <div class="ob-install-head">
             <AgentName a={a} />
-            <div class="seg" role="group" aria-label={t("How to connect {name}", { name: NAMES[a.provider] })} aria-busy={switching === a.provider}>
+            <Seg role="group" aria-label={t("How to connect {name}", { name: NAMES[a.provider] })} aria-busy={switching === a.provider}>
               <button type="button" aria-pressed={a.mode === "subscription"} onClick={() => void setMode(a, "subscription")}>
                 {t("Subscription")}
               </button>
               <button type="button" aria-pressed={a.mode === "api"} onClick={() => void setMode(a, "api")}>
                 {t("API key")}
               </button>
-            </div>
+            </Seg>
           </div>
           {a.mode === "api" ? (
             <ApiKeyForm a={a} onAgent={onAgent} />
@@ -424,6 +448,8 @@ function Login({ agents, onCheck, onStatus, onAgent }: { agents: AgentStatus[]; 
                   <StatusMark mark="ok">{t("done")}</StatusMark>
                 ) : waiting === a.provider ? (
                   <StatusMark mark="busy">{t("waiting for sign-in…")}</StatusMark>
+                ) : checking && a.signedIn !== false ? (
+                  <StatusMark mark="busy">{t("Checking…")}</StatusMark>
                 ) : (
                   <button
                     type="button"
@@ -437,7 +463,7 @@ function Login({ agents, onCheck, onStatus, onAgent }: { agents: AgentStatus[]; 
                   </button>
                 )}
               </div>
-              {a.signedIn !== true && (waiting === a.provider || !host.openTerminal) && (
+              {a.signedIn !== true && !(checking && a.signedIn !== false && !waiting) && (waiting === a.provider || !host.openTerminal) && (
                 <div class="ob-login-help enter">
                   <span class="ob-note">
                     {host.openTerminal ? t("We opened Terminal with the sign-in.") + " " : t("Run in a terminal:") + " "}
@@ -459,7 +485,7 @@ function Login({ agents, onCheck, onStatus, onAgent }: { agents: AgentStatus[]; 
           )}
         </div>
       ))}
-    </div>
+    </>
   );
 }
 
@@ -560,7 +586,8 @@ function ApiKeyForm({ a, onAgent }: { a: AgentStatus; onAgent: (a: AgentStatus) 
   );
 }
 
-function Folder({ setup, onChange }: { setup: SetupStatus; onChange: (s: SetupStatus) => void }) {
+/** The sessions folder and, in the desktop app, a way to choose another. */
+export function useSessionsFolder(setup: SetupStatus, onChange: (s: SetupStatus) => void) {
   const [error, setError] = useState<string | null>(null);
   const change = async () => {
     const [dir] = (await host.pickPaths?.({ files: false, folders: true })) ?? [];
@@ -573,7 +600,11 @@ function Folder({ setup, onChange }: { setup: SetupStatus; onChange: (s: SetupSt
       setError((e as Error).message);
     }
   };
-  const shown = setup.sessionsDir.replace(/^\/Users\/[^/]+/, "~");
+  return { shown: setup.sessionsDir.replace(/^\/Users\/[^/]+/, "~"), error, change: setup.sessionsDirChangeable && host.pickPaths ? change : undefined };
+}
+
+function Folder({ setup, onChange }: { setup: SetupStatus; onChange: (s: SetupStatus) => void }) {
+  const { shown, error, change } = useSessionsFolder(setup, onChange);
   return (
     <div class="ob-stack">
       <h1>{t("Where to keep sessions")}</h1>
@@ -584,7 +615,7 @@ function Folder({ setup, onChange }: { setup: SetupStatus; onChange: (s: SetupSt
             <b>{t("Sessions folder")}</b>
             <span>{shown}</span>
           </div>
-          {setup.sessionsDirChangeable && host.pickPaths && (
+          {change && (
             <button type="button" class="btn ghost small" onClick={() => void change()}>
               {t("Change…")}
             </button>
@@ -625,7 +656,7 @@ function Permissions() {
 }
 
 /** Lets Claude Code, Codex and other MCP clients start a consilium here and get the report back. */
-function AgentAccess({ setup, onChange }: { setup: SetupStatus; onChange: (s: SetupStatus) => void }) {
+export function AgentAccess({ setup, heading = true, onChange }: { setup: SetupStatus; heading?: boolean; onChange: (s: SetupStatus) => void }) {
   const [error, setError] = useState<string | null>(null);
   const toggle = async (allowAgents: boolean) => {
     try {
@@ -641,7 +672,7 @@ function AgentAccess({ setup, onChange }: { setup: SetupStatus; onChange: (s: Se
   const config = bridge ? JSON.stringify({ mcpServers: { consilium: { command: bridge } } }, null, 2) : "";
   return (
     <div class="ob-stack">
-      <h1>{t("Calls from other agents")}</h1>
+      {heading && <h1>{t("Calls from other agents")}</h1>}
       <p class="ob-text">
         {t("Claude Code, Codex, Antigravity CLI or another agent with MCP support can start a consilium here with a scenario, wait for it and get the report with a link that opens it in Consilium. Each such run shows in the sidebar with the agent's mark, and a space's context still waits for your approval.")}
       </p>

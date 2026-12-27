@@ -11,10 +11,10 @@
 .home-skel .composer { pointer-events: none; }
 .home-skel .composer .skel-row { display: flex; align-items: center; gap: 8px; }
 .session-skel { flex: 1; padding: 28px clamp(20px, 5vw, 56px); display: flex; flex-direction: column; gap: 18px; max-width: 900px; width: 100%; margin: 0 auto; }
-.session-skel .bubble { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.session-skel .bubble { background: var(--card-bg); border: 1px solid var(--card-line); border-radius: 20px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
 @media (prefers-reduced-motion: reduce) { .skel, .tag.pending { animation: none !important; } }
 .limit-row .skel.meter { flex: 1; }
-.home-hero .hero-title-skel { margin: 16px 0 10px; }
+.home-hero .hero-title-skel { margin: 26px 0 12px; }
 .home-hero .hero-sub-skel { margin: 0 0 33px; }
 .home-skel .q-input-skel { display: flex; align-items: flex-start; min-height: 64px; padding: 8px 6px; }
 .menu-item.col .skel + .skel { margin-top: 6px; }

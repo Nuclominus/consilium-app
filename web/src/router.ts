@@ -1,5 +1,8 @@
 import { useEffect, useState } from "preact/hooks";
+import { host } from "./host";
+import { currentEntry, leavePage, restoreScroll, watchScroll } from "./kept";
 import { withTransition } from "./motion";
+import { nextEntry } from "./trail";
 
 /** The place in a report that a search result leads to. */
 export interface Find {
@@ -15,10 +18,15 @@ export interface Find {
 export type SearchKind = "conclusion" | "position" | "dispute" | "source" | "question";
 const SEARCH_KINDS: readonly string[] = ["conclusion", "position", "dispute", "source", "question"] satisfies SearchKind[];
 
+/** Sections of the settings window. */
+export const SETTINGS_SECTIONS = ["general", "agents", "sessions", "limits", "access"] as const;
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+
 export type Route =
   | { page: "new" }
   | { page: "welcome" }
   | { page: "panels" }
+  | { page: "settings"; section?: SettingsSection }
   | { page: "eval"; id?: string }
   | { page: "series"; id: string }
   | { page: "decisions" }
@@ -40,6 +48,11 @@ export function parse(pathname: string, search = ""): Route {
   }
   if (/^\/welcome\/?$/.test(pathname)) return { page: "welcome" };
   if (/^\/panels\/?$/.test(pathname)) return { page: "panels" };
+  const settings = /^\/settings(?:\/([a-z]+))?\/?$/.exec(pathname);
+  if (settings) {
+    const section = SETTINGS_SECTIONS.find((s) => s === settings[1]);
+    return { page: "settings", ...(section ? { section } : {}) };
+  }
   const e = /^\/eval(?:\/([^/]+))?\/?$/.exec(pathname);
   if (e) return { page: "eval", ...(e[1] ? { id: decodeURIComponent(e[1]) } : {}) };
   const series = /^\/series\/([^/]+)\/?$/.exec(pathname);
@@ -61,6 +74,7 @@ export function href(r: Route): string {
   if (r.page === "new") return "/";
   if (r.page === "welcome") return "/welcome";
   if (r.page === "panels") return "/panels";
+  if (r.page === "settings") return r.section ? `/settings/${r.section}` : "/settings";
   if (r.page === "eval") return r.id ? `/eval/${encodeURIComponent(r.id)}` : "/eval";
   if (r.page === "series") return `/series/${encodeURIComponent(r.id)}`;
   if (r.page === "decisions") return "/decisions";
@@ -70,21 +84,61 @@ export function href(r: Route): string {
   return r.tab === "stream" ? base : withQuery(`${base}/${r.tab}`, r.tab === "report" && r.find ? { q: r.find.q, at: r.find.at, ask: r.find.ask } : {});
 }
 
-export function navigate(to: string): void {
-  if (to === location.pathname + location.search) return;
-  history.pushState(null, "", to);
+/** The tabs of one session: only the page's content changes, so nothing around it moves and Back does not stop at them. */
+export const sameSession = (a: Route, b: Route): boolean => a.page === "session" && b.page === "session" && a.id === b.id;
+
+const here = (): string => location.pathname + location.search;
+
+export function navigate(to: string, { replace = false } = {}): void {
+  if (to === here()) return;
+  const target = new URL(to, location.href);
+  const inPlace = sameSession(parse(location.pathname, location.search), parse(target.pathname, target.search));
+  const entry = currentEntry();
+  if (replace || inPlace) history.replaceState(entry, "", to);
+  else history.pushState(nextEntry(entry, here()), "", to);
+  const show = () => dispatchEvent(new PopStateEvent("popstate"));
+  if (inPlace) return void show();
   withTransition(() => {
-    dispatchEvent(new PopStateEvent("popstate"));
+    show();
     window.scrollTo(0, 0);
   }, "page");
+}
+
+export const canGoBack = (): boolean => currentEntry().depth > 0;
+
+/** One step back inside the app; `otherwise` when this is where it started. */
+export function goBack(otherwise?: string): void {
+  if (canGoBack()) history.back();
+  else if (otherwise) navigate(otherwise, { replace: true });
 }
 
 export function useRoute(): Route {
   const [route, setRoute] = useState(() => parse(location.pathname, location.search));
   useEffect(() => {
-    const on = () => withTransition(() => setRoute(parse(location.pathname, location.search)), "page");
+    let shown = route;
+    const on = (e: PopStateEvent) => {
+      leavePage();
+      const next = parse(location.pathname, location.search);
+      const inPlace = sameSession(shown, next);
+      shown = next;
+      if (inPlace) setRoute(next);
+      else withTransition(() => setRoute(next), "page");
+      if (e.isTrusted) restoreScroll();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (host.platform !== "darwin" || !e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      if (e.code !== "BracketLeft" && e.code !== "BracketRight") return;
+      e.preventDefault();
+      if (e.code === "BracketLeft") goBack();
+      else history.forward();
+    };
+    watchScroll();
     addEventListener("popstate", on);
-    return () => removeEventListener("popstate", on);
+    addEventListener("keydown", onKey);
+    return () => {
+      removeEventListener("popstate", on);
+      removeEventListener("keydown", onKey);
+    };
   }, []);
   return route;
 }

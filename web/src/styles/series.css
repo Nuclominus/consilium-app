@@ -6,9 +6,9 @@
 .seg.wide > button { flex: 1; min-height: 34px; }
 .schedule-when { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 14px; min-height: 40px; }
 .schedule-days { display: flex; flex-wrap: wrap; gap: 6px; }
-.schedule-days button { width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--line-2); background: var(--card); color: var(--ink-2); font-size: 13px; font-weight: 500; padding: 0; transition: background var(--fast), color var(--fast), border-color var(--fast); }
+.schedule-days button { width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--ctl-line); background: var(--ctl); color: var(--ink-2); font-size: 13px; font-weight: 500; padding: 0; transition: background var(--fast), color var(--fast), border-color var(--fast); }
 .schedule-days button:hover { background: var(--ground); }
-.schedule-days button[aria-pressed="true"] { background: var(--mod); border-color: transparent; color: #fff; }
+.schedule-days button[aria-pressed="true"] { background: var(--primary-bg) border-box; border-color: transparent; color: #fff; font-weight: 600; }
 .schedule-monthday, .schedule-time { display: inline-flex; align-items: center; gap: 10px; color: var(--muted); }
 .schedule-form input[type="time"], .schedule-form input[type="number"] { height: 40px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--field); color: var(--ink); padding: 0 12px; font-weight: 500; }
 .schedule-form input[type="number"] { width: 72px; }
@@ -36,12 +36,12 @@
 .series-btn:hover { color: var(--green-dark); }
 .series-btn.off { background: var(--chip); color: var(--ink-2); }
 .series-runs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
-.run-card { display: flex; flex-direction: column; gap: 6px; min-height: 90px; padding: 13px 15px; border-radius: 14px; border: 1px solid var(--line-2); background: var(--card); color: var(--ink); text-align: left; text-decoration: none; font-size: 13px; transition: background var(--fast), border-color var(--fast), box-shadow var(--fast); }
+.run-card { display: flex; flex-direction: column; gap: 6px; min-height: 90px; padding: 13px 15px; border-radius: 18px; border: 1px solid var(--card-line); background: var(--card-bg); box-shadow: var(--shadow); color: var(--ink); text-align: left; text-decoration: none; font-size: 13px; transition: background var(--fast), border-color var(--fast), box-shadow var(--fast); }
 .run-card b { font-size: 14px; font-weight: 500; }
 button.run-card:hover, a.run-card:hover { background: var(--ghost-hover); color: var(--ink); }
 .run-card[aria-current] { border-color: var(--green); box-shadow: inset 0 0 0 1px var(--green); background: var(--accent-soft); }
 .run-card[aria-current] b { font-weight: 600; }
-.run-card.next { border-style: dashed; background: transparent; }
+.run-card.next { border: 1px dashed var(--line-2); background: transparent; box-shadow: none; }
 .run-card .live { width: 7px; height: 7px; border-radius: 50%; background: var(--green); animation: blink 1.4s infinite; }
 .run-conf { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 .run-conf .meter { height: 6px; }
@@ -79,8 +79,3 @@ button.change-line:hover .change-title { color: var(--green); }
 .series-link svg { flex: none; color: var(--green); }
 .series-link.off svg { color: var(--muted); }
 .series-link .q { flex: 1; }
-.at-login { cursor: pointer; gap: 12px; align-items: flex-start; }
-.at-login .settings-row-label { align-items: flex-start; }
-.at-login .settings-row-label > svg { flex: none; margin-top: 2px; }
-.at-login .hint { font-size: 12px; line-height: 1.4; color: var(--muted); white-space: normal; }
-.at-login .switch { margin-top: 1px; }

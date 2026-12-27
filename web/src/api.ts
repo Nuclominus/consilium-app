@@ -62,12 +62,14 @@ export const api = {
     get<SetupStatus>(`/api/setup?${new URLSearchParams({ ...(opts.login ? { check: "login" } : {}), ...(opts.only?.length ? { only: opts.only.join(",") } : {}) })}`),
   /** Switches a provider between subscription and API key, saves or removes its key (checked first). */
   connect: (provider: string, body: { mode?: ConnectionMode; key?: string; removeKey?: boolean }) => send<AgentStatus>("PUT", `/api/connections/${enc(provider)}`, body),
-  saveSetup: (body: { onboarded?: boolean; sessionsDir?: string; allowAgents?: boolean }) =>
+  saveSetup: (body: { onboarded?: boolean; sessionsDir?: string; allowAgents?: boolean; forecast?: boolean }) =>
     post<{ onboarded: boolean; sessionsDir: string; allowAgents: boolean }>("/api/setup", body),
   start: (body: LaunchBody) =>
     post<{ id: string }>("/api/sessions", body),
-  /** Dev builds: past runs to forecast a launch by. */
-  forecast: () => get<{ runs: PastRun[]; apiKey: string[] }>("/api/forecast"),
+  /** Dev builds: how long past runs took. */
+  runTimes: () => get<{ runs: PastRun[] }>("/api/forecast"),
+  /** Dev builds: past runs with the limits they used. */
+  forecast: () => get<{ runs: PastRun[]; apiKey: string[] }>("/api/forecast?limits=1"),
   /** Dev builds: launches put off until a limit resets. */
   planned: () => get<PlannedLaunch[]>("/api/planned"),
   plan: (at: string, request: LaunchBody) => post<PlannedLaunch>("/api/planned", { at, request }),
@@ -111,7 +113,7 @@ export const api = {
   /** To the Trash in the desktop app, for good in a browser. */
   deleteSession: (id: string) => send<{ removed: boolean; trashed: boolean }>("DELETE", `/api/sessions/${enc(id)}`),
   stop: (id: string, mode: "summarize" | "cancel") => post<{ stopping: string }>(`/api/sessions/${enc(id)}/stop`, { mode }),
-  saveRole: (id: string, body: { title: string; summary?: string; prompt: string }) => send<{ id: string; source: string }>("PUT", `/api/roles/${enc(id)}`, body),
+  saveRole: (id: string, body: { title: string; summary?: string; prompt: string; icon?: string }) => send<{ id: string; source: string }>("PUT", `/api/roles/${enc(id)}`, body),
   deleteRole: (id: string) => send<{ removed: boolean }>("DELETE", `/api/roles/${enc(id)}`),
   /** `from`: the panel whose settings outside the form go along. */
   createPanel: (body: PanelDraft & { from?: string }) => post<{ id: string }>("/api/panels", body),

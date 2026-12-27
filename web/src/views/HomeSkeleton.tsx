@@ -5,7 +5,7 @@ import { Skel } from "./Skeleton";
 export function HeroSkeleton() {
   return (
     <div class="home-hero" aria-busy="true">
-      <Skel w={40} h={40} r={10} />
+      <Skel w={168} h={168} r={84} />
       <Skel w={420} h={30} r={8} class="hero-title-skel" />
       <Skel w={220} h={14} class="hero-sub-skel" />
     </div>

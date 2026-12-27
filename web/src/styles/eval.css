@@ -5,7 +5,7 @@
 .eval-head h1 { font-family: var(--display); font-weight: 600; font-size: 28px; margin: 4px 0 6px; letter-spacing: -.01em; }
 .eval-head p { margin: 0; color: var(--muted); font-size: 15px; max-width: 520px; }
 .eval-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.eval-pick .dropdown.field .dropdown-btn { height: 44px; padding: 0 16px; border-radius: 12px; background: var(--card); font-size: 14px; font-weight: 500; }
+.eval-pick .dropdown.field .dropdown-btn { height: 44px; padding: 0 16px; border-radius: 14px; border-color: var(--ctl-line); box-shadow: var(--ctl-shadow); background: var(--ctl); font-size: 14px; font-weight: 500; }
 .eval-pick.round .dropdown.field .dropdown-btn { border-radius: 22px; }
 .eval-active { display: flex; align-items: center; gap: 12px; padding: 14px 20px; color: var(--ink); text-decoration: none; }
 .eval-active .muted, .eval-active .grow { flex: 1; }
@@ -13,7 +13,7 @@
 .eval > .eval-in > .fold-box[data-open="false"] { margin-bottom: -18px; }
 .eval-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-items: start; }
 @container (min-width: 900px) { .eval-body.split { grid-template-columns: minmax(0, 1fr) 300px; } }
-.eval-table-wrap { background: var(--card); border: 1px solid var(--line-2); border-radius: 16px; overflow-x: auto; }
+.eval-table-wrap { background: var(--card-bg); box-shadow: var(--shadow); border: 1px solid var(--card-line); border-radius: 20px; overflow-x: auto; }
 .eval-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .eval-table th, .eval-table td { padding: 12px 14px; border-bottom: 1px solid var(--line); text-align: center; vertical-align: middle; }
 .eval-table tbody tr:last-child > * { border-bottom: 0; }
@@ -31,7 +31,7 @@
 .eval-acc { display: block; margin-top: 4px; font-family: var(--display); font-size: 18px; font-weight: 600; }
 .eval-acc.best { color: var(--green); }
 .eval-dots { display: flex; justify-content: center; margin-bottom: 6px; }
-.eval-dots span { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--th-bg); margin-left: -5px; }
+.eval-dots span { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--card); margin-left: -5px; }
 .eval-dots span:first-child { margin-left: 0; }
 .eval-remove { position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; opacity: 0; transition: opacity var(--fast) var(--ease), background-color var(--fast) var(--ease); }
 .eval-table th:hover .eval-remove, .eval-remove:focus-visible { opacity: 1; }

@@ -1,25 +1,13 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { ProviderForecast } from "../../../src/usage/forecast";
 import { api } from "../api";
-import { basisLabel, type LaunchForecast, providerName, shortNames, stopText, timeRange, useLabel, verdict, whenText } from "../forecast";
+import { basisLabel, type LaunchChoice, launchForecast, type LaunchForecast, providerName, stopText, timeRange, useForecastHistory, useLabel, verdict, whenText } from "../forecast";
 import { t } from "../i18n";
 import { initials, seatColor } from "../model";
-import type { Depth, PlannedLaunch } from "../types";
+import type { Depth, PlannedLaunch, Usage } from "../types";
 import { PROVIDERS } from "./PanelEditor";
-
-/** In the input box, before the send button. */
-export function ForecastSummary({ forecast }: { forecast: LaunchForecast }) {
-  const f = forecast.now;
-  const time = timeRange(f);
-  const names = shortNames(f);
-  const text = [time, names && t("not enough {names} limit", { names })].filter(Boolean).join(", ");
-  if (!text) return null;
-  return (
-    <span class={`forecast-sum enter${names ? " short" : ""}`} title={`${text}. ${basisLabel(f)}`}>
-      {text}
-    </span>
-  );
-}
+import { Skel } from "./Skeleton";
+import { Icon } from "./icons";
 
 function ProviderRow({ p }: { p: ProviderForecast }) {
   const known = p.limit === "known";
@@ -46,18 +34,7 @@ function ProviderRow({ p }: { p: ProviderForecast }) {
   );
 }
 
-export function ForecastCard({
-  forecast,
-  depth,
-  onDepth,
-  onReplace,
-  onStartAt,
-  swapped,
-  onUndo,
-  onLineup,
-  busy,
-}: {
-  forecast: LaunchForecast;
+interface CardProps {
   depth: Depth;
   onDepth: (d: Depth) => void;
   onReplace: (from: string, to: string) => void;
@@ -66,8 +43,41 @@ export function ForecastCard({
   swapped: string | null;
   onUndo: () => void;
   onLineup: () => void;
+  onClose: () => void;
   busy: boolean;
-}) {
+}
+
+/** Exists only while the forecast is on: the limits are read and computed here and nowhere else. */
+export function ForecastPanel({ choice, usage, ...card }: { choice: LaunchChoice; usage: Usage | null } & CardProps) {
+  const history = useForecastHistory();
+  const forecast = typeof history === "string" ? null : launchForecast(history, usage, choice);
+  if (forecast) return <ForecastCard forecast={forecast} {...card} />;
+  return (
+    <section class="forecast" aria-label={t("Launch forecast")} aria-busy={history === "loading"}>
+      <header>
+        <h2>{t("Launch forecast")}</h2>
+        <CloseButton onClose={card.onClose} />
+      </header>
+      {history === "loading" ? (
+        [28, 28, 28, 88].map((h, i) => <Skel key={i} h={h} r={8} />)
+      ) : (
+        <p class="forecast-failed" role="status">
+          {t("The forecast could not be computed.")}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function CloseButton({ onClose }: { onClose: () => void }) {
+  return (
+    <button type="button" class="forecast-close" aria-label={t("Hide the forecast")} title={t("Hide the forecast")} onClick={onClose}>
+      <Icon name="close" size={16} stroke={2} />
+    </button>
+  );
+}
+
+function ForecastCard({ forecast, depth, onDepth, onReplace, onStartAt, swapped, onUndo, onLineup, onClose, busy }: { forecast: LaunchForecast } & CardProps) {
   const f = forecast.now;
   const short = f.providers.filter((p) => p.short);
   const swaps = short.flatMap((p) => {
@@ -85,6 +95,7 @@ export function ForecastCard({
       <header>
         <h2 ref={title} tabIndex={-1}>{t("Launch forecast")}</h2>
         <span class="muted">{basisLabel(f)}</span>
+        <CloseButton onClose={onClose} />
       </header>
       <ul class="forecast-rows">
         {f.providers.map((p) => (

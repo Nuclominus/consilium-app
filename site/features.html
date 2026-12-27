@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-i18n="title-features">Можливості Консиліуму</title>
+  <meta name="description" content="Що вміє Consilium: сценарії й панелі, глибоке дослідження, дебати, звіт, журнал рішень, пошук і регулярні консиліуми.">
+  <!-- Link preview for messengers and social networks. Crawlers do not run JS, so the preview is always Ukrainian. -->
+  <link rel="canonical" href="https://nuclominus.github.io/consilium-app/features.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Консиліум">
+  <meta property="og:locale" content="uk_UA">
+  <meta property="og:url" content="https://nuclominus.github.io/consilium-app/features.html">
+  <meta property="og:title" content="Можливості Консиліуму">
+  <meta property="og:description" content="Що вміє Consilium: сценарії й панелі, глибоке дослідження, дебати, звіт, журнал рішень, пошук і регулярні консиліуми.">
+  <meta property="og:image" content="https://nuclominus.github.io/consilium-app/img/og/consilium-uk.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Консиліум: круглий стіл для Claude, Gemini і GPT">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="theme-color" content="#f3f6f9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b121c" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/unbounded-cyrillic-600.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/onest-cyrillic-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+  <script>
+    // Theme before the first paint, so nothing flashes: the saved choice or the system one.
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem('consilium-theme'); } catch (e) {}
+      if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.dataset.theme = t;
+      // Language: the saved choice, else Ukrainian for Ukrainian browsers and English for the rest.
+      // An English page stays hidden until app.js swaps the texts, so the Ukrainian ones never flash.
+      var l = null;
+      try { l = localStorage.getItem('consilium-lang'); } catch (e) {}
+      if (l !== 'uk' && l !== 'en') l = (navigator.languages || [navigator.language]).some(function (x) { return /^(uk|ru)/i.test(x); }) ? 'uk' : 'en';
+      document.documentElement.lang = l;
+      if (l === 'en') {
+        document.documentElement.classList.add('i18n-pending');
+        setTimeout(function () { document.documentElement.classList.remove('i18n-pending'); }, 2500);
+      }
+    })();
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-in">
+      <a class="brand" href="./" aria-label="Консиліум, на головну" data-i18n-aria-label="brand-to-home">
+        <svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="22" fill="none" stroke="currentColor" stroke-width="3.2"/><circle cx="32" cy="10" r="6.5" fill="var(--seat-1)"/><circle cx="51.05" cy="43" r="6.5" fill="var(--seat-2)"/><circle cx="12.95" cy="43" r="6.5" fill="var(--seat-3)"/><circle cx="32" cy="32" r="5" fill="var(--mod)"/></svg>
+        <span data-i18n="brand">Консиліум</span>
+      </a>
+      <a class="nav-link" aria-current="page" href="features.html" data-i18n="nav-features">Можливості</a>
+      <a class="btn small" data-dl="dmg" href="https://github.com/Nuclominus/consilium-app/releases/latest/download/Consilium-arm64.dmg" data-i18n="top-dl">Завантажити</a>
+      <button class="icon-btn lang-btn" id="lang" type="button" aria-label="English version" data-i18n-aria-label="lang-switch">EN</button>
+      <button class="icon-btn" id="theme" type="button" aria-label="Змінити тему" data-i18n-aria-label="theme">
+        <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>
+        <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main id="top">
+    <div class="features wrap">
+      <h1 data-i18n="nav-features">Можливості</h1>
+      <nav class="side" aria-label="Можливості" data-i18n-aria-label="nav-features">
+        <div>
+          <a class="side-group" href="#g-ask" data-i18n="g-ask">Поставити питання</a>
+          <a href="#scenarios"><span data-i18n="sc-kicker">Сценарії й склад</span></a>
+          <a href="#panels"><span data-i18n="pn-kicker">Власні панелі</span> <span class="new" data-i18n="new">Нове</span></a>
+          <a href="#spaces"><span data-i18n="spaces-kicker">Простори та @</span></a>
+          <a href="#librarian"><span data-i18n="lib-kicker">Бібліотекар</span></a>
+        </div>
+        <div>
+          <a class="side-group" href="#g-discuss" data-i18n="g-discuss">Обговорити</a>
+          <a href="#research"><span data-i18n="dr-kicker">Глибоке дослідження</span></a>
+          <a href="#debate"><span data-i18n="db-kicker">Дебати</span></a>
+          <a href="#model"><span data-i18n="mc-kicker">Заміна моделі</span> <span class="new" data-i18n="new">Нове</span></a>
+        </div>
+        <div>
+          <a class="side-group" href="#g-report" data-i18n="g-report">Прочитати звіт</a>
+          <a href="#report"><span data-i18n="rp-kicker">Звіт</span></a>
+          <a href="#charts"><span data-i18n="ch-kicker">Графіки й таблиці</span></a>
+          <a href="#ask"><span data-i18n="ask-kicker">Запитати учасника</span></a>
+          <a href="#branch"><span data-i18n="br-kicker">А що якщо</span></a>
+          <a href="#export"><span data-i18n="ex-kicker">Експорт</span></a>
+        </div>
+        <div>
+          <a class="side-group" href="#g-later" data-i18n="g-later">Повернутися згодом</a>
+          <a href="#decisions"><span data-i18n="dc-kicker">Журнал рішень</span> <span class="new" data-i18n="new">Нове</span></a>
+          <a href="#search"><span data-i18n="se-kicker">Пошук у звітах</span> <span class="new" data-i18n="new">Нове</span></a>
+          <a href="#repeat"><span data-i18n="rep-kicker">Регулярний консиліум</span></a>
+          <a href="#agents"><span data-i18n="mcp-kicker">Виклик з інших агентів</span></a>
+        </div>
+      </nav>
+      <div class="groups">
+        <section class="group" id="g-ask">
+          <h2 data-i18n="g-ask">Поставити питання</h2>
+          <div class="group-grid">
+            <article class="feat" id="scenarios">
+              <div class="feat-media two">
+                <img src="img/uk/menu-panel.webp" alt="Меню вибору учасників і моделей" data-i18n-alt="alt-panel" width="1000" height="678" loading="lazy">
+                <img src="img/uk/menu-scenario.webp" alt="Меню сценарію з глибиною, глибоким дослідженням і раундами критики" data-i18n-alt="alt-scenario" width="800" height="1196" loading="lazy">
+              </div>
+              <p class="kicker"><span data-i18n="sc-kicker">Сценарії й склад</span></p>
+              <h3 data-i18n="sc-title">Оберіть, хто і як сперечається</h3>
+              <p data-i18n="sc-text">Готова панель або власний склад: роль і модель для кожного учасника. Поруч сценарій, глибина, раунди критики й те, кому дослідити питання заздалегідь.</p>
+            </article>
+            <article class="feat" id="panels">
+              <div class="feat-media">
+                <img src="img/uk/panels.webp" alt="Сторінка панелей: власна панель «Платіжна рада», її учасники й моделі" data-i18n-alt="alt-panels" width="1400" height="1178" loading="lazy">
+              </div>
+              <p class="kicker"><span class="new" data-i18n="new">Нове</span> <span data-i18n="pn-kicker">Власні панелі</span></p>
+              <h3 data-i18n="pn-title">Зберіть команду один раз</h3>
+              <p data-i18n="pn-text">Збережіть склад учасників як панель і вибирайте її для нових питань і серій. Панелі можна змінювати, копіювати й додавати з файла YAML.</p>
+            </article>
+            <article class="feat" id="spaces">
+              <div class="feat-media">
+                <img src="img/uk/mention.webp" alt="Згадка простору payments-service через @ у полі питання" data-i18n-alt="alt-mention" width="1200" height="307" loading="lazy">
+              </div>
+              <p class="kicker"><span data-i18n="spaces-kicker">Простори та @</span></p>
+              <h3 data-i18n="spaces-title">Згадайте проєкт прямо в&nbsp;питанні</h3>
+              <p data-i18n="spaces-text">Кожна тека проєкту стає простором. Наберіть @ і оберіть простір: він стане плашкою в тексті, а агенти отримають його файли як контекст.</p>
+            </article>
+            <article class="feat" id="librarian">
+              <div class="feat-media">
+                <img src="img/uk/librarian.webp" alt="Бібліотекар зібрав контекст, список файлів чекає на підтвердження" data-i18n-alt="alt-librarian" width="1200" height="1123" loading="lazy">
+              </div>
+              <p class="kicker"><span data-i18n="lib-kicker">Бібліотекар</span></p>
+              <h3 data-i18n="lib-title">Контекст зібраний до&nbsp;старту</h3>
+              <p data-i18n="lib-text">Бібліотекар переглядає простір і відбирає лише потрібні файли в межах ліміту. Усі учасники отримують однаковий пакет, а ви бачите список і підтверджуєте його.</p>
+            </article>
+          </div>
+        </section>
+        <section class="group" id="g-discuss">
+          <h2 data-i18n="g-discuss">Обговорити</h2>
+          <div class="group-grid">
+            <article class="feat" id="research">
+              <div class="feat-media">
+                <img src="img/uk/research.webp" alt="Три учасники паралельно проводять глибоке дослідження" data-i18n-alt="alt-research" width="1200" height="844" loading="lazy">
+              </div>
+              <p class="kicker"><span data-i18n="dr-kicker">Глибоке дослідження</span></p>
+              <h3 data-i18n="dr-title">Спершу дослідити, потім сперечатися</h3>
+              <p data-i18n="dr-text">Перед першим раундом обрані учасники окремо шукають і читають джерела. Кожен пише досьє з посиланнями, і дискусія спирається на факти, а не на пам'ять моделі.</p>
+            </article>
+            <article class="feat" id="debate">
+              <div class="feat-media">
+                <img src="img/uk/debate.webp" alt="Учасники займають позиції в першому раунді наживо" data-i18n-alt="alt-debate" width="1400" height="643" loading="lazy">
+              </div>
+              <p class="kicker"><span data-i18n="db-kicker">Дебати</span></p>
+              <h3 data-i18n="db-title">Видно, хто що шукає й&nbsp;пише</h3>
+              <p data-i18n="db-text">Раунди йдуть наживо. Між ними можна дописати уточнення, і його врахують усі.</p>
+            </article>
+            <article class="feat" id="model">
+              <div class="feat-media">
+                <img src="img/uk/model-choice.webp" alt="Модель інженера недоступна: чат називає причину й пропонує вибрати іншу" data-i18n-alt="alt-model-choice" width="1400" height="920" loading="lazy">
+              </div>
+              <p class="kicker"><span class="new" data-i18n="new">Нове</span> <span data-i18n="mc-kicker">Заміна моделі</span></p>
+              <h3 data-i18n="mc-title">Модель недоступна, а&nbsp;консиліум триває</h3>
+              <p data-i18n="mc-text">Якщо модель учасника чи модератора недоступна, наприклад закінчилися кредити, чат пояснить причину й запропонує вибрати іншу. Обговорення продовжиться з того самого місця.</p>
+            </article>
+          </div>
+        </section>
+        <section class="group" id="g-report">
+          <h2 data-i18n="g-report">Прочитати звіт</h2>
+          <div class="group-grid">
+            <article class="feat" id="report">
+              <div class="feat-media">
+                <img src="img/uk/answer.webp" alt="Коротка відповідь консиліуму й позиції учасників" data-i18n-alt="alt-answer" width="1400" height="778" loading="lazy">
+              </div>
+              <p class="kicker"><span data-i18n="rp-kicker">Звіт</span></p>
+              <h3 data-i18n="rp-title">Спершу відповідь, потім деталі</h3>
+              <p data-i18n="rp-text">Модератор перевіряє аргументи й пише коротку відповідь. Поруч видно, наскільки кожен упевнений і хто змінив думку. Одна кнопка перевірить, чи відкриваються посилання на джерела.</p>
+            </article>
+            <article class="feat" id="charts">
+              <div class="feat-media">
+                <img src="img/uk/dossier.webp" alt="Досьє учасника з графіком, джерелами й кроками дослідження" data-i18n-alt="alt-dossier" width="1400" height="733" loading="lazy">
+              </div>
+              <p class="kicker"><span data-i18n="ch-kicker">Графіки й таблиці</span></p>
+              <h3 data-i18n="ch-title">Цифри видно одразу</h3>
+              <p data-i18n="ch-text">Звіт і досьє малюють графіки й таблиці з даних, які знайшли учасники. Кожне досьє відкривається окремим вікном зі змістом, джерелами й кроками дослідження.</p>
+            </article>
+            <article class="feat" id="ask">
+              <div class="feat-media">
+                <img src="img/uk/ask.webp" alt="Уточнювальне питання економісту після звіту і його відповідь" data-i18n-alt="alt-ask" width="1400" height="776" loading="lazy">
+              </div>
+              <p class="kicker"><span data-i18n="ask-kicker">Запитати учасника</span></p>
+              <h3 data-i18n="ask-title">Звіт готовий, а розмова триває</h3>
+              <p data-i18n="ask-text">Поставте уточнювальне питання будь-кому з учасників або модератору. Відповість той самий агент у тій самій ролі, з пам'яттю про все обговорення. Звіт при цьому не зміниться.</p>
+            </article>
+            <article class="feat" id="branch">
+              <div class="feat-media">
+                <img src="img/uk/branch.webp" alt="Звіт гілки з новою умовою і таблицею відмінностей від основної гілки" data-i18n-alt="alt-branch" width="1400" height="868" loading="lazy">
+              </div>
+              <p class="kicker"><span data-i18n="br-kicker">А що якщо</span></p>
+              <h3 data-i18n="br-title">Змініть умову, а не&nbsp;починайте спочатку</h3>
+              <p data-i18n="br-text">Поверніться до будь-якого раунду, додайте нову умову, і учасники продовжать дискусію звідти. Оригінал залишиться як був, а новий звіт почнеться з того, чим він відрізняється.</p>
+            </article>
+            <article class="feat" id="export">
+              <div class="feat-media">
+                <img src="img/uk/export.webp" alt="Меню експорту звіту в Markdown, PDF і .zip" data-i18n-alt="alt-export" width="622" height="360" loading="lazy">
+              </div>
+              <p class="kicker"><span data-i18n="ex-kicker">Експорт</span></p>
+              <h3 data-i18n="ex-title">Звіт можна забрати з&nbsp;собою</h3>
+              <p data-i18n="ex-text">Збережіть звіт у Markdown чи PDF разом із графіками, або заберіть усю сесію в .zip: звіт, досьє й хід дискусії.</p>
+            </article>
+          </div>
+        </section>
+        <section class="group" id="g-later">
+          <h2 data-i18n="g-later">Повернутися згодом</h2>
+          <div class="group-grid">
+            <article class="feat" id="decisions">
+              <div class="feat-media">
+                <img src="img/uk/decisions.webp" alt="Журнал рішень: рішення, яке час перевірити, і список усіх рішень" data-i18n-alt="alt-decisions" width="1400" height="1458" loading="lazy">
+              </div>
+              <p class="kicker"><span class="new" data-i18n="new">Нове</span> <span data-i18n="dc-kicker">Журнал рішень</span></p>
+              <h3 data-i18n="dc-title">Перевірте, чи&nbsp;рішення справдилося</h3>
+              <p data-i18n="dc-text">Запишіть, що ви вирішили після консиліуму і чого очікуєте. У день перевірки Consilium нагадає, і ви позначите, чи так сталося.</p>
+            </article>
+            <article class="feat" id="search">
+              <div class="feat-media">
+                <img src="img/uk/search.webp" alt="Пошук слова «затримка»: знайдені сесії й перегляд звіту з позначеними збігами" data-i18n-alt="alt-search" width="1400" height="1218" loading="lazy">
+              </div>
+              <p class="kicker"><span class="new" data-i18n="new">Нове</span> <span data-i18n="se-kicker">Пошук у звітах</span></p>
+              <h3 data-i18n="se-title">Знайдіть, що вже обговорювали</h3>
+              <p data-i18n="se-text">Пошук знаходить слово чи фразу у звітах усіх сесій: у питаннях, висновках, позиціях, суперечках і джерелах. Звіт відкриється одразу на потрібному місці.</p>
+            </article>
+            <article class="feat" id="repeat">
+              <div class="feat-media">
+                <img src="img/uk/series.webp" alt="Сторінка серії: щотижневі запуски, коротка відповідь і список змін від попереднього звіту" data-i18n-alt="alt-series" width="1400" height="1316" loading="lazy">
+              </div>
+              <p class="kicker"><span data-i18n="rep-kicker">Регулярний консиліум</span></p>
+              <h3 data-i18n="rep-title">Одне питання щотижня, і&nbsp;видно, що&nbsp;змінилося</h3>
+              <p data-i18n="rep-text">Поставте питання на повтор щодня, щотижня або щомісяця. Ті самі учасники відповідають на нього знову, а сторінка серії показує, що з'явилося, що зникло і як змінилася впевненість від попереднього звіту.</p>
+            </article>
+            <article class="feat" id="agents">
+              <div class="feat-media">
+                <img src="img/uk/mcp.webp" alt="Налаштування виклику з інших агентів з командою для Claude Code" data-i18n-alt="alt-mcp" width="1200" height="929" loading="lazy">
+              </div>
+              <p class="kicker"><span data-i18n="mcp-kicker">Виклик з інших агентів</span></p>
+              <h3 data-i18n="mcp-title">Ваш агент сам скличе консиліум</h3>
+              <p data-i18n="mcp-text">Claude Code, Codex чи Antigravity CLI підключаються через MCP: запускають консиліум у потрібному сценарії, надсилають уточнення, отримують звіт і можуть розпитати учасників після нього. Дозвіл вмикаєте ви, а сесія з'являється в додатку.</p>
+            </article>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <section class="wrap" id="download">
+      <div class="band">
+        <h2 data-i18n="band-title">Спробуйте на своєму питанні</h2>
+        <p data-release-version data-i18n="band-text">Остання версія для Mac з Apple Silicon. Далі Consilium оновлюється сам.</p>
+        <a class="btn light" data-dl="dmg" href="https://github.com/Nuclominus/consilium-app/releases/latest/download/Consilium-arm64.dmg" data-i18n="band-btn">Завантажити .dmg</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer wrap">
+    <span class="brand small">
+      <svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="22" fill="none" stroke="currentColor" stroke-width="3.2"/><circle cx="32" cy="10" r="6.5" fill="var(--seat-1)"/><circle cx="51.05" cy="43" r="6.5" fill="var(--seat-2)"/><circle cx="12.95" cy="43" r="6.5" fill="var(--seat-3)"/><circle cx="32" cy="32" r="5" fill="var(--mod)"/></svg>
+      <span data-i18n="brand">Консиліум</span>
+    </span>
+    <span class="muted" data-i18n="footer">Працює локально на вашому Mac. Claude, Gemini і GPT є торговими марками їхніх власників.</span>
+    <a href="features.html" data-i18n="nav-features">Можливості</a>
+    <a href="https://github.com/Nuclominus/consilium-app">GitHub</a>
+  </footer>
+
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Збільшений знімок" data-i18n-aria-label="lb-label" hidden>
+    <img alt="">
+    <button class="icon-btn lb-close" type="button" aria-label="Закрити" data-i18n-aria-label="lb-close">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
+  </div>
+  <script src="app.js" defer></script>
+</body>
+</html>

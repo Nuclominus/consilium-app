@@ -125,6 +125,42 @@ img { display: block; max-width: 100%; height: auto; }
 .row-text h2 { font-size: clamp(28px, 3.2vw, 38px); line-height: 1.15; margin-bottom: 14px; }
 .row-text p:last-child { margin: 0; font-size: 19px; color: var(--ink-2); }
 
+/* Header link to the features page; phones get it in the "new" section and the footer */
+.nav-link { margin-left: auto; padding: 8px 0; color: var(--ink-2); font-size: 15px; font-weight: 500; text-decoration: none; }
+.nav-link:hover, .nav-link[aria-current] { color: var(--green); }
+.topbar .nav-link + .btn.small { margin-left: 0; }
+
+/* What is new: cards that lead to the features page */
+.news { padding-top: 104px; }
+.news-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 28px; }
+.news-head h2 { font-size: clamp(28px, 3.2vw, 38px); line-height: 1.15; }
+.news-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 18px; }
+.news-card { display: flex; flex-direction: column; gap: 6px; padding: 14px 14px 22px; border: 1px solid var(--line-2); border-radius: 22px; background: var(--card); color: var(--ink-2); font-size: 16px; line-height: 1.4; text-decoration: none; }
+.news-card:hover { border-color: var(--green); }
+.news-card strong { margin-top: 10px; color: var(--ink); font-size: 18px; font-weight: 600; }
+.news-card > :not(.news-img) { padding-inline: 6px; }
+.news-img { height: 200px; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; }
+.news-img img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+
+/* Features page: a list of all features beside the groups */
+.features { display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 40px 56px; padding-top: 56px; }
+.features h1 { grid-column: 1 / -1; font-size: clamp(30px, 5vw, 56px); line-height: 1.1; }
+.side { position: sticky; top: 88px; align-self: start; max-height: calc(100vh - 112px); overflow-y: auto; display: flex; flex-direction: column; gap: 16px; }
+.side a { display: block; padding: 5px 0; color: var(--ink-2); font-size: 16px; line-height: 1.35; text-decoration: none; }
+.side a:hover { color: var(--green); }
+.side .side-group { color: var(--muted); font-size: 14px; font-weight: 600; }
+.new { padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--green); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.group + .group { margin-top: 80px; }
+.group h2 { margin-bottom: 24px; font-size: clamp(24px, 2.6vw, 32px); line-height: 1.2; }
+.group-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 48px 28px; }
+.feat { min-width: 0; }
+.feat-media { display: flex; align-items: center; justify-content: center; gap: 14px; height: 340px; margin-bottom: 20px; padding: 20px; border-radius: 24px; background: var(--frame-bg); }
+.feat-media .zoom { display: flex; min-width: 0; max-width: 100%; max-height: 100%; }
+.feat-media img { min-width: 0; max-width: 100%; max-height: 300px; width: auto; object-fit: contain; border: 1px solid var(--line-2); border-radius: 12px; box-shadow: var(--shadow); }
+.feat .kicker { margin-bottom: 8px; }
+.feat h3 { font-size: 22px; line-height: 1.25; }
+.feat > p:last-child { margin: 10px 0 0; color: var(--ink-2); font-size: 17px; }
+
 /* Screenshot preview: click a shot to see it enlarged over the dimmed page */
 .zoom { display: block; padding: 0; border: 0; background: none; font: inherit; cursor: zoom-in; }
 .hero-shot .zoom { width: 100%; }
@@ -160,10 +196,20 @@ img { display: block; max-width: 100%; height: auto; }
 
 @media (max-width: 960px) {
   .row-media { order: -1; }
+  .features { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  .side { position: static; max-height: none; flex-direction: row; flex-wrap: wrap; gap: 8px; }
+  .side a:not(.side-group) { display: none; }
+  .side .side-group { padding: 10px 16px; border: 1px solid var(--line-2); border-radius: 22px; background: var(--card); color: var(--ink); }
 }
 @media (max-width: 640px) {
   .wrap { width: min(1360px, 100% - 32px); }
   .topbar-in { gap: 12px; }
+  .nav-link { display: none; }
+  .footer .muted { flex-basis: 100%; order: 1; }
+  .topbar .nav-link + .btn.small { margin-left: auto; }
+  .news { padding-top: 72px; }
+  .group + .group { margin-top: 56px; }
+  .feat-media { height: auto; padding: 10px; border-radius: 20px; }
   .topbar .btn.small { padding: 0 14px; }
   .lang-btn + .icon-btn { margin-left: -4px; }
   .hero { padding-top: 48px; }

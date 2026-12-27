@@ -11,10 +11,13 @@
 - **Recurring:** questions that [repeat on a schedule](#a-consilium-on-a-schedule). Each series takes one row with its number of runs, and the runs themselves open on its page.
 - **Search** under the "New question" button opens [search in reports](#search-in-reports).
 - **Decisions:** [what you decided after the reports](10-decisions.md). The number shows how many it is time to check.
-- **Subscription limits:** how much of the 5-hour and weekly limits of Claude, Gemini and GPT is used.
-- **Agent settings**, language, theme and the app version.
+- **Settings** open in [a window of their own](11-settings.md). The three rings next to the button show how much of the Claude, Gemini and GPT limits is used.
 
 You can change the sidebar's width by dragging its edge (up to a quarter of the window). A double click restores the default width. The sidebar can also be collapsed into a narrow strip of icons. The width and the collapsed state are kept after a restart.
+
+## One step back
+
+When one page leads to another, a button with an arrow appears at the top left. On it, or in its tooltip, is the name of the page you came from: a panel, the search, a decision, a series. It takes you one step back to the same place, with the same scroll position and selection. On a Mac ⌘[ does the same, and ⌘] goes forward again. The tabs of one session do not count as steps, so Back leaves the session at once.
 
 ## Search in reports
 
@@ -34,7 +37,7 @@ The Back button returns you from the report to the same search. If a common word
 
 ## Session actions
 
-The session menu (three dots or a right click) lets you:
+The session menu (three dots or a right click in the sidebar, or three dots at the top of the session) lets you:
 
 - **pin to top;**
 - **rename.** The moderator writes a short name first;
@@ -45,8 +48,6 @@ The session menu (three dots or a right click) lets you:
 - **delete.** The session folder goes to the Trash, where you can restore it from.
 
 You can pin, rename or move a session once its consilium has finished.
-
-<img src="img/session-menu.webp" width="420" alt="The session menu: pin, rename, move, new question with this report, repeat on a schedule, download, delete">
 
 ## A consilium on a schedule
 
@@ -71,7 +72,7 @@ You can ask one question regularly: daily, weekly or monthly. Each run is a new 
 
 **If the limit is short.** When over 50% of the 5-hour limit of an agent it needs is used, the run waits for the limit to reset. If you turn this checkbox off in the schedule, such a run is skipped.
 
-**If Consilium is closed.** The schedule works while the app is open or in the background. A missed run starts when you open Consilium, with a note about it. Several missed runs make one. To miss nothing, turn on "Open at login" in **Settings** at the bottom of the sidebar. Then, while there are active series, Consilium starts without a window after you log in and keeps working when you close the window. To quit completely, choose **Consilium › Quit** (⌘Q).
+**If Consilium is closed.** The schedule works while the app is open or in the background. A missed run starts when you open Consilium, with a note about it. Several missed runs make one. To miss nothing, turn on "Open at login" in **Settings › General**. Then, while there are active series, Consilium starts without a window after you log in and keeps working when you close the window. To quit completely, choose **Consilium › Quit** (⌘Q).
 
 When a new report is ready, a notification arrives and opens the series page.
 

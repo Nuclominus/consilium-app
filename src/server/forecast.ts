@@ -18,40 +18,47 @@ const MAX_START_MS = 60_000;
 /** Past consiliums reduced to what a forecast needs. Transcripts already read are not read again until they change. */
 export class PastRuns {
   private readonly cache = new Map<string, { version: string; run: PastRun | null }>();
-  private reading: Promise<PastRun[]> | null = null;
+  private readonly reading = new Map<boolean, Promise<PastRun[]>>();
 
   constructor(private readonly sessions: SessionManager) {}
 
-  /** Newest first. */
-  list(): Promise<PastRun[]> {
-    this.reading ??= this.read().finally(() => (this.reading = null));
-    return this.reading;
+  /** Newest first. Without `limits` the runs carry only their times, and the spent limits are not read. */
+  list(limits: boolean): Promise<PastRun[]> {
+    let reading = this.reading.get(limits);
+    if (!reading) this.reading.set(limits, (reading = this.read(limits).finally(() => this.reading.delete(limits))));
+    return reading;
   }
 
-  private async read(): Promise<PastRun[]> {
+  private async read(limits: boolean): Promise<PastRun[]> {
     const all = await this.sessions.list();
     const usable = all.filter((s) => s.status === "done" && !s.evalRun && !s.parent).slice(0, MAX_SESSIONS);
     const out: (PastRun | null)[] = [];
-    for (let i = 0; i < usable.length; i += READS_AT_ONCE) out.push(...(await Promise.all(usable.slice(i, i + READS_AT_ONCE).map((s) => this.one(s, all)))));
+    for (let i = 0; i < usable.length; i += READS_AT_ONCE) out.push(...(await Promise.all(usable.slice(i, i + READS_AT_ONCE).map((s) => this.one(s, all, limits)))));
     return out.filter((r) => r !== null);
   }
 
-  private async one(s: SessionSummary, all: SessionSummary[]): Promise<PastRun | null> {
+  private async one(s: SessionSummary, all: SessionSummary[], withLimits: boolean): Promise<PastRun | null> {
     const dir = path.join(this.sessions.sessionsDir, s.id);
     const limitsFile = path.join(dir, "limits.json");
-    const version = (await Promise.all([path.join(dir, "transcript.json"), limitsFile].map((f) => stat(f).then((x) => `${x.mtimeMs}:${x.size}`, () => "")))).join();
-    const known = this.cache.get(dir);
+    const version = (await Promise.all([path.join(dir, "transcript.json"), ...(withLimits ? [limitsFile] : [])].map((f) => stat(f).then((x) => `${x.mtimeMs}:${x.size}`, () => "")))).join();
+    const key = `${withLimits} ${dir}`;
+    const known = this.cache.get(key);
     if (known?.version === version) return known.run;
+    if (!withLimits) {
+      const run = pastRun(await this.sessions.record(s.id), null);
+      this.cache.set(key, { version, run });
+      return run;
+    }
     const limits = await readJsonFile(limitsFile);
     // Two consiliums at once share the windows, so neither knows its own part.
     const alone = !all.some((x) => x.id !== s.id && x.startedAt < (s.finishedAt ?? "") && (x.finishedAt ?? "9") > s.startedAt);
     const run = pastRun(await this.sessions.record(s.id), alone && limits.state === "ok" ? limits.data.spent : undefined);
-    this.cache.set(dir, { version, run });
+    this.cache.set(key, { version, run });
     return run;
   }
 }
 
-/** Null when the run says nothing about an ordinary one: a demo, a branch, somebody dropped out, or its file is damaged. */
+/** `spent` null: only the time is wanted. Null when the run says nothing about an ordinary one: a demo, a branch, somebody dropped out, or its file is damaged. */
 export function pastRun(rec: SessionRecord | null, spent: unknown): PastRun | null {
   try {
     if (!rec || rec.demo || rec.parent || !rec.result.report || rec.result.dropped.length || rec.result.replacements?.length || rec.result.stoppedByUser || rec.result.moderator.usedFallback) return null;
@@ -67,7 +74,7 @@ export function pastRun(rec: SessionRecord | null, spent: unknown): PastRun | nu
       research: count(r.seats.filter((s) => s.deepResearch)),
       moderator: r.moderator.provider,
       time,
-      use: useOf(r, Array.isArray(spent) ? (spent as LimitSpend[]) : []),
+      use: spent === null ? {} : useOf(r, Array.isArray(spent) ? (spent as LimitSpend[]) : []),
     };
   } catch {
     return null;

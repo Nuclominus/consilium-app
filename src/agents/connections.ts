@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { USER_DIR } from "../config/load.js";
+import { environmentReady } from "../process/environment.js";
 import { readJsonFile, updateJsonFile } from "../storage/json-file.js";
 import type { ProviderId } from "./providers.js";
 
@@ -152,6 +153,7 @@ export class ConnectionStore {
    * (service "ANTHROPIC_API_KEY", ...); the environment variable itself.
    */
   async key(provider: ProviderId): Promise<{ key: string; source: KeySource } | null> {
+    await environmentReady();
     const saved = (await this.read()).keys?.[provider];
     if (saved) {
       if (saved.codec !== this.codec.name) throw new Error(`the saved ${provider} API key was sealed by "${saved.codec}" and cannot be read here; save it again`);

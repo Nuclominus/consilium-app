@@ -1,6 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import { withTransition } from "./motion";
-import { readSetting, saveSetting } from "./viewSettings";
+import { readSetting, saveSetting, watchSetting } from "./viewSettings";
 
 export type Theme = "light" | "dark";
 /** What the person picked: a fixed theme, or follow the system. */
@@ -34,11 +34,16 @@ export function initTheme(): void {
   query()?.addEventListener("change", () => {
     if (themeMode() === "system") withTransition(() => apply(currentTheme()));
   });
+  watchSetting(KEY, follow);
 }
 
 export function setThemeMode(mode: ThemeMode): void {
   saveSetting(KEY, mode === "system" ? null : mode);
-  window.dispatchEvent(new CustomEvent(MODE_EVENT, { detail: mode }));
+  follow();
+}
+
+function follow(): void {
+  window.dispatchEvent(new CustomEvent(MODE_EVENT, { detail: themeMode() }));
   const theme = currentTheme();
   if (theme === document.documentElement.dataset.theme) return;
   withTransition(() => apply(theme));

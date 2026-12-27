@@ -41,6 +41,8 @@ export interface Seat {
   transport: "acp" | "headless" | "api";
   /** Runs a Deep Research turn before round 1. */
   deepResearch?: boolean;
+  /** Its colour in the app, when the panel sets one. */
+  color?: number;
 }
 
 /** A Deep Research dossier a participant wrote before round 1. */
@@ -465,6 +467,7 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
     stance: p.stance,
     transport: p.transport ?? panel.transport,
     ...(p.deep_research ? { deepResearch: true } : {}),
+    ...(p.color !== undefined ? { color: p.color } : {}),
   }));
   // A resumed session already has its "starting" event in the log.
   if (!resume) emit({ type: "starting", seats, moderator: panel.moderator });

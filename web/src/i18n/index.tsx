@@ -1,6 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import { host } from "../host";
-import { readSetting, saveSetting } from "../viewSettings";
+import { readSetting, saveSetting, watchSetting } from "../viewSettings";
 import { uk, type Entry } from "./uk";
 
 /**
@@ -68,6 +68,7 @@ function apply(next: Lang): void {
 /** Call once before the first render. */
 export function initLang(): void {
   apply(current);
+  watchSetting(KEY, () => stored() !== current && apply(stored() ?? "uk"));
 }
 
 export function setLang(next: Lang): void {

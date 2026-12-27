@@ -18,8 +18,10 @@ export function loadModels(provider: string): Promise<ProviderModels> {
 }
 
 /** Drop cached lists after a provider switched between subscription and API key. */
-export function forgetModels(provider: string): void {
-  cache.delete(provider);
+/** One provider's models, or everyone's. */
+export function forgetModels(provider?: string): void {
+  if (provider) cache.delete(provider);
+  else cache.clear();
 }
 
 /** Agents name models like "Default (recommended)"; the brackets only add noise in a narrow select. */

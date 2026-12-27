@@ -44,15 +44,35 @@ export interface SeatInfo {
   /** The person can ask this participant a question. */
   ask: boolean;
   title: string;
+  /** The title without the number that tells two equal roles apart: the moderator never writes it. */
+  name: string;
   /** "A", "B": how the moderator refers to the participant. */
   label: string;
   color: string;
+  /** The seat's colour, 0 to 7, for charts. */
+  hue: number;
   confidence: number | null;
+}
+
+/** What the report says about one participant's position; the panel beside the report shows it. */
+export interface ReportPosition {
+  seat: string;
+  html: string;
+}
+
+export interface ReportHtml {
+  html: string;
+  boxed: boolean;
+  toc: TocItem[];
+  asked: number;
+  positions: ReportPosition[];
 }
 
 export interface TocItem {
   id: string;
   title: string;
+  /** On screen the panel shows this section. */
+  printOnly?: boolean;
 }
 
 const POSITIONS_HEADING = /позиці|position/i;
@@ -87,7 +107,7 @@ function boldLead(el: Element): Element | null {
  * A card starts at a paragraph that opens with a participant's name in bold ("**Analyst (A).** text")
  * and takes everything up to the next one: moderators often add lists and paragraphs under a name.
  * Anything before the first name stays as prose. */
-function positionCards(head: Element, seats: SeatInfo[], namesOnly = false): boolean {
+function positionCards(head: Element, seats: SeatInfo[], positions: ReportPosition[], namesOnly = false): boolean {
   const body = sectionOf(head);
   const list = body.length === 1 && /^(UL|OL)$/.test(body[0]!.tagName) ? [...body[0]!.children] : body;
   // The letter in "Participant A" or "(A)" is exact; otherwise the longest title wins ("Risk analyst" over "Analyst").
@@ -95,7 +115,7 @@ function positionCards(head: Element, seats: SeatInfo[], namesOnly = false): boo
     const m = LETTER_PATTERN.exec(name);
     return (
       seats.find((x) => m && x.label === (m[1] ?? m[2])) ??
-      seats.filter((x) => x.title && name.toLowerCase().includes(x.title.toLowerCase())).sort((a, b) => b.title.length - a.title.length)[0]
+      seats.filter((x) => x.name && name.toLowerCase().includes(x.name.toLowerCase())).sort((a, b) => b.name.length - a.name.length)[0]
     );
   };
   const nameOf = (el: Element) => (boldLead(el)?.textContent ?? "").trim();
@@ -125,7 +145,10 @@ function positionCards(head: Element, seats: SeatInfo[], namesOnly = false): boo
     strong.remove();
     const card = document.createElement("div");
     card.className = "pos-card";
-    if (seat) card.style.setProperty("--seat", seat.color);
+    if (seat) {
+      card.style.setProperty("--seat", seat.color);
+      card.dataset.seat = seat.id;
+    }
     const top = document.createElement("div");
     top.className = "pos-head";
     const dot = document.createElement("i");
@@ -159,14 +182,19 @@ function positionCards(head: Element, seats: SeatInfo[], namesOnly = false): boo
     grid.append(card);
     used.push(el);
   }
-  const anchor = used[0]!;
   // A whole-section list is replaced as one; otherwise the grid takes the first card's place.
-  if (list !== body) {
-    body[0]!.replaceWith(grid);
-    return true;
+  if (list !== body) body[0]!.replaceWith(grid);
+  else {
+    used[0]!.before(grid);
+    used.forEach((el) => el.remove());
   }
-  anchor.before(grid);
-  used.forEach((el) => el.remove());
+  const cards = [...grid.children] as HTMLElement[];
+  // The panel has one card for each participant: only a section that maps onto them one to one moves there.
+  if (cards.every((c) => c.dataset.seat) && new Set(cards.map((c) => c.dataset.seat)).size === cards.length) {
+    positions.push(...cards.map((c) => ({ seat: c.dataset.seat!, html: c.querySelector(".pos-text")!.innerHTML })));
+    grid.classList.add("print-only");
+    if (sectionOf(head).length === 1) head.classList.add("print-only");
+  }
   return true;
 }
 
@@ -206,9 +234,9 @@ function askedByDots(root: DocumentFragment, seats: SeatInfo[]): number {
   return n;
 }
 
-export function reportHtml(md: string, avg: number | null, dropSources: boolean, seats: SeatInfo[], branch: boolean): { html: string; boxed: boolean; toc: TocItem[]; asked: number } {
-  const html = renderMarkdown(md, { seats: seats.map((s) => s.title) });
-  if (typeof document === "undefined") return { html, boxed: false, toc: [], asked: 0 };
+export function reportHtml(md: string, avg: number | null, dropSources: boolean, seats: SeatInfo[], branch: boolean): ReportHtml {
+  const html = renderMarkdown(md, { seats: seats.map((s) => ({ title: s.name, color: s.hue })) });
+  if (typeof document === "undefined") return { html, boxed: false, toc: [], asked: 0, positions: [] };
   let boxed = false;
   const tpl = document.createElement("template");
   tpl.innerHTML = html;
@@ -286,11 +314,13 @@ export function reportHtml(md: string, avg: number | null, dropSources: boolean,
   const pos = heads.find((el) => el.parentNode === root && !LEAD_HEADING.test(el.textContent ?? "") && POSITIONS_HEADING.test(el.textContent ?? ""));
   // The section is found by its name, or else as the first one written as paragraphs led by the
   // participants' names: a scenario or a moderator may call it differently.
-  if (!(pos && positionCards(pos, seats))) {
-    for (const h of heads) if (h.parentNode === root && h !== pos && positionCards(h, seats, true)) break;
+  const positions: ReportPosition[] = [];
+  if (!(pos && positionCards(pos, seats, positions))) {
+    for (const h of heads) if (h.parentNode === root && h !== pos && positionCards(h, seats, positions, true)) break;
   }
+  for (const item of toc) if (root.querySelector(`#${item.id}`)?.classList.contains("print-only")) item.printOnly = true;
   const asked = askedByDots(root, seats);
   const div = document.createElement("div");
   div.append(root);
-  return { html: div.innerHTML, boxed, toc, asked };
+  return { html: div.innerHTML, boxed, toc, asked, positions };
 }

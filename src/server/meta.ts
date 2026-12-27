@@ -14,7 +14,7 @@ export interface MetaPanel {
   moderator: { provider: string; model?: string; fallback?: string };
   anonymousCritique: boolean;
   depth: string;
-  participants: { id: string; provider: string; model?: string; role: string; roleTitle: string; roleSummary: string; stance?: string; transport?: string; deep_research?: boolean }[];
+  participants: { id: string; provider: string; model?: string; role: string; roleTitle: string; roleSummary: string; stance?: string; transport?: string; deep_research?: boolean; color?: number }[];
 }
 
 /** Presets for the setup screen: panels (with their participants), scenarios and roles. */
@@ -62,7 +62,7 @@ export async function meta(dirs?: ConfigDirs) {
   for (const id of await listPresets("roles", dirs)) {
     try {
       const r = await loadRole(id, dirs);
-      roles.push({ id, title: r.title, summary: r.summary ?? "", prompt: r.prompt, source: presetSource("roles", id, dirs) });
+      roles.push({ id, title: r.title, summary: r.summary ?? "", prompt: r.prompt, ...(r.icon ? { icon: r.icon } : {}), source: presetSource("roles", id, dirs) });
     } catch {
       // skip broken
     }

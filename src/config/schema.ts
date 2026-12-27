@@ -11,6 +11,8 @@ export const RoleSchema = z.object({
   /** One short line for the panel menu, e.g. "looks for weak spots". */
   summary: z.string().optional(),
   prompt: z.string().min(1),
+  /** Name of a Lucide icon (web/src/roleIcons.ts); an unknown one falls back to the default. */
+  icon: z.string().regex(/^[a-z0-9-]{1,40}$/).optional(),
 });
 export type Role = z.infer<typeof RoleSchema>;
 
@@ -24,6 +26,8 @@ export const ParticipantSchema = z.object({
   transport: TransportSchema.optional(),
   /** Runs a long research turn of its own before round 1 and brings a cited dossier to the discussion. */
   deep_research: z.boolean().optional(),
+  /** The seat's colour, 0 to 7; absent: the first one still free at the table. */
+  color: z.number().int().min(0).max(7).optional(),
 });
 export type ParticipantSpec = z.infer<typeof ParticipantSchema>;
 

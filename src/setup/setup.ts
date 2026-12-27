@@ -8,6 +8,7 @@ import { listApiModels } from "../agents/api/models.js";
 import { classifyApiError } from "../agents/api/driver.js";
 import { connections, KEY_ENV, KEY_PAGES, type ConnectionMode, type ConnectionStore } from "../agents/connections.js";
 import { USER_DIR } from "../config/load.js";
+import { environmentReady } from "../process/environment.js";
 import { runProcess } from "../process/runner.js";
 import { readJsonFile, updateJsonFile } from "../storage/json-file.js";
 
@@ -229,6 +230,7 @@ export function visibleModels(id: ProviderId, models: ModelChoice[], current: st
 }
 
 async function readModels(id: ProviderId): Promise<ProviderModels> {
+  await environmentReady();
   const spec = PROVIDERS[id];
   const workdir = await mkdtemp(path.join(os.tmpdir(), `consilium-models-${id}-`));
   const agent = new AcpAgent({ name: spec.label, workdir, launch: await spec.resolveAcp(), sessionMeta: spec.acpSessionMeta, requiredModeId: spec.acpRequiredMode });
@@ -256,6 +258,8 @@ export interface AppSettings {
   sessionsDir?: string;
   /** Outside agents (MCP) may start a consilium in the app; off until the person turns it on. */
   allowAgents?: boolean;
+  /** The launch forecast is shown on the home screen (dev builds). */
+  forecast?: boolean;
 }
 
 export const SETTINGS_FILE = path.join(USER_DIR, "settings.json");

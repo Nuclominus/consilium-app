@@ -6,7 +6,7 @@ Claude Code, Codex, Antigravity CLI or any other agent that supports MCP can cal
 
 ## How to turn it on
 
-1. **Agent settings › Calls from other agents › "Allow agents to start a consilium".**
+1. **Settings › Calls by agents › "Allow agents to start a consilium".**
 2. Copy the connect command for your agent (for Claude Code it is `claude mcp add …`) and run it in a terminal.
 
 <img src="img/onboarding-agents.webp" width="640" alt="The Calls from other agents setting with the Allow agents to start a consilium switch">

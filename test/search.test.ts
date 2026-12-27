@@ -118,7 +118,7 @@ describe("search in sessions", () => {
       ["new", ["position", "conclusion", "question"]],
       ["old", ["position", "conclusion"]],
     ]);
-    expect(r.sessions[1]!.hits[0]!.seat).toEqual({ id: "a", index: 0, provider: "claude", title: "Аналітик" });
+    expect(r.sessions[1]!.hits[0]!.seat).toEqual({ id: "a", color: 0, role: "a", provider: "claude", title: "Аналітик" });
     expect(r.sessions[1]!.answer).toBe("Так, але через пілот на три місяці.");
   });
 

@@ -1,4 +1,5 @@
 import { useRef, useState } from "preact/hooks";
+import { useKept } from "../kept";
 import { api } from "../api";
 import { t, tn } from "../i18n";
 import { pt } from "../i18n/presets";
@@ -10,14 +11,14 @@ import type { Meta, MetaPanel, PanelDraft, SessionSummary, Space } from "../type
 import { Icon } from "./icons";
 import { MissingAgents, PanelForm, PanelSeats } from "./PanelForm";
 import { depthLabel } from "./sessionOptions";
-import { LIMIT_COLORS } from "./SidebarSettings";
+import { LIMIT_COLORS } from "../limitRows";
 import { Skel } from "./Skeleton";
 
 /** What the right side shows: a panel, or the form of a new one, empty or made from `from`. */
 type View = { id: string } | { from: MetaPanel; name: string };
 
 export function PanelsPage({ meta, metaError, sessions, space, onMetaChanged, onUse }: { meta: Meta | null; metaError: string | null; sessions: SessionSummary[]; space: Space | null; onMetaChanged: () => Promise<unknown>; onUse: (id: string) => void }) {
-  const [picked, setPicked] = useState<View | null>(null);
+  const [picked, setPicked] = useKept<View | null>("panel", null);
   const [error, setError] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
 

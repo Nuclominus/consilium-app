@@ -14,7 +14,7 @@ The restart comes right after the download, so send or copy a half-written quest
 
 ![The update card in the sidebar, before and during the download](img/update.webp)
 
-To check by hand, use **Consilium → Check for Updates…** in the menu. When the sidebar is collapsed, a green arrow button above the settings shows that a new version is available; during the download a progress bar appears under the arrow.
+To check by hand, use **Consilium → Check for Updates…** in the menu or the same button in [**Settings › General**](11-settings.md). When the sidebar is collapsed, a green arrow button above the settings shows that a new version is available; during the download a progress bar appears under the arrow.
 
 If a consilium is running when it is time to restart, Consilium asks first: restarting stops the agents, and there will be no report. You can pick "Later": the card keeps a **Restart to update** button, and if you don't press it, the update installs when you quit Consilium.
 
@@ -22,7 +22,7 @@ If a consilium is running when it is time to restart, Consilium asks first: rest
 
 ### Version and change log
 
-The version you have is on the last line of the **Settings** menu at the bottom of the sidebar. The list icon in the bottom right corner of the home screen opens the release page of this version on GitHub, with its changes in Ukrainian and English.
+The version you have is in [**Settings › General**](11-settings.md). The list icon in the bottom right corner of the home screen opens the release page of this version on GitHub, with its changes in Ukrainian and English.
 
 ## Reporting a bug
 
@@ -30,7 +30,7 @@ The bug icon next to it opens a new GitHub issue in your browser with a short te
 
 ## First launch
 
-On first launch Consilium walks you through a short setup. You can open it again at any time: menu **File › Agent settings** or the "Agent settings" button in the sidebar.
+On first launch Consilium walks you through a short setup. You can open it again at any time: menu **File › Agent settings** or the "Agent settings" button in **Settings › Agents**.
 
 1. **Welcome.** A short note on how a consilium works.
 2. **Agent check.** Consilium looks for the agents' CLIs on your computer and checks that you are signed in. Two ready agents are enough to work.
@@ -65,4 +65,4 @@ If the file with the saved connections is damaged or cannot be opened, Consilium
 
 ## Language and theme
 
-You can change the language and theme in the "Settings" menu at the bottom of the sidebar. The interface is Ukrainian or English. The theme is light, dark or follows the system. Consilium remembers your choice after a restart. Agents answer in the language of the question by default.
+You can change the language and theme in [**Settings › General**](11-settings.md): press **Settings** at the bottom of the sidebar or ⌘,. The interface is Ukrainian or English. The theme is light, dark or follows the system. Consilium remembers your choice after a restart. Agents answer in the language of the question by default.

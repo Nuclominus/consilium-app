@@ -58,7 +58,7 @@ To look at the UI without spending subscriptions: `npm start -- --demo`.
 What the UI has:
 
 - **New question**: the question text, context (drag files or folders, pick them with a button, paste a link or path, or mention a space with `@`), the choice of panel, scenario, depth and number of rounds.
-- **Progress**: the agents' answers live, what they are doing now (searching, reading files), the moderator's checks. Between rounds you can add a note for the participants, and an interrupted consilium can be continued.
+- **Chat**: the agents' answers live, what they are doing now (searching, reading files), the moderator's checks. Between rounds you can add a note for the participants, and an interrupted consilium can be continued.
 - **Report**: the moderator's summary, sources, open questions, export to Markdown, PDF and `.zip`. After the report you can ask a participant or the moderator, or start a "What if" branch from any round.
 - **Position map**: how each participant's confidence changed, who agreed with whom, theses by round.
 - **Recurring consilium**: the same question daily, weekly or monthly, with a list of changes since the previous report.

@@ -1,17 +1,16 @@
 import type { ContextDraft, LoggedEvent, ModelRef, Position, ProviderId, Seat } from "./types";
+import { dressSeats, type SessionSeat } from "./seats";
 import { locale, t } from "./i18n";
 import { pt } from "./i18n/presets";
 
 export const PROVIDER_NAMES: Record<string, string> = { claude: "Claude", gemini: "Gemini", gpt: "GPT" };
 
-/** Seat colours from the logo: blue, orange, purple, then extra hues of similar weight. */
-// CSS variables, so the light and dark themes pick their own shades.
-const SEAT_COLORS = [1, 2, 3, 4, 5, 6].map((n) => `var(--seat-${n})`);
 export const MODERATOR_COLOR = "var(--green)";
 
-export function seatColor(index: number): string {
-  return SEAT_COLORS[index % SEAT_COLORS.length]!;
-}
+/** A seat's colour for text, lines and dots; the light and dark themes have their own shades. */
+export const seatColor = (color: number): string => `var(--seat-${color + 1})`;
+/** Its gradient for a bubble with a white icon. */
+export const seatBg = (color: number): string => `var(--seat-${color + 1}-bg)`;
 
 export function initials(title: string): string {
   const words = title.split(/[\s,()«»"]+/).filter(Boolean);
@@ -24,6 +23,7 @@ export function providerLine(provider: ProviderId | string, model?: string): str
   if (!model) return name;
   return model.toLowerCase().startsWith(name) ? model : `${name} · ${model}`;
 }
+
 
 export interface Answer {
   kind: "answer";
@@ -123,7 +123,7 @@ export interface SessionView {
   /** By seat id, or "moderator". */
   modelQuestions: Map<string, ModelQuestion>;
   context?: ContextPhase;
-  seats: Seat[];
+  seats: SessionSeat[];
   moderator?: { provider: ProviderId; model?: string; usedModel?: string };
   timeline: TimelineItem[];
   /** Seats working right now, with their latest tool call. */
@@ -213,7 +213,7 @@ export function buildView(events: LoggedEvent[]): SessionView {
         if (v.context) v.context.phase = "skipped";
         break;
       case "starting":
-        v.seats = e.seats;
+        v.seats = dressSeats(e.seats);
         v.moderator = e.moderator;
         break;
       case "research_start":
@@ -359,8 +359,9 @@ export function buildView(events: LoggedEvent[]): SessionView {
 }
 
 /** Display title of a seat: role, plus the side in scenarios with stances. */
-export function seatTitle(s: Seat, stanceTitles: Record<string, string> = {}): string {
-  return s.stance ? `${pt(s.role.title)} (${pt(stanceTitles[s.stance] ?? s.stance)})` : pt(s.role.title);
+export function seatTitle(s: Pick<Seat, "stance"> & { role: { title: string }; number?: number }, stanceTitles: Record<string, string> = {}): string {
+  const role = s.number ? `${pt(s.role.title)} ${s.number}` : pt(s.role.title);
+  return s.stance ? `${role} (${pt(stanceTitles[s.stance] ?? s.stance)})` : role;
 }
 
 export function formatDuration(ms: number): string {

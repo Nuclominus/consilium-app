@@ -13,20 +13,26 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
  * and a series named after a participant ("Analyst (A)") takes that participant's seat colour, so the
  * chart matches the dots and trails elsewhere in the report.
  */
+export interface ChartSeat {
+  title: string;
+  /** 0 to 7. */
+  color: number;
+}
+
 export class ChartColors {
   private readonly names = new Map<string, string>();
   private next = 0;
-  private readonly seats: string[];
-  constructor(seats: string[] = []) {
+  private readonly seats: ChartSeat[];
+  constructor(seats: ChartSeat[] = []) {
     // Without a stance in brackets, so "Analyst" still matches a seat titled "Analyst (for)".
-    this.seats = seats.map((s) => s.replace(/\s*\([^)]*\)\s*$/, "").trim().toLowerCase());
+    this.seats = seats.map((s) => ({ ...s, title: s.title.replace(/\s*\([^)]*\)\s*$/, "").trim().toLowerCase() }));
   }
   of(name: string): string {
     const key = name.trim().toLowerCase();
     if (!this.names.has(key)) {
       // The longest matching name wins, so "Analyst" does not take "Business analyst"'s colour.
-      const seat = this.seats.reduce((best, s, i) => (s && key.includes(s) && (best < 0 || s.length > this.seats[best]!.length) ? i : best), -1);
-      this.names.set(key, seat >= 0 ? `p${(seat % 6) + 1}` : String((this.next++ % 6) + 1));
+      const seat = this.seats.reduce<ChartSeat | null>((best, s) => (s.title && key.includes(s.title) && s.title.length > (best?.title.length ?? 0) ? s : best), null);
+      this.names.set(key, seat ? `p${seat.color + 1}` : String((this.next++ % 6) + 1));
     }
     return this.names.get(key)!;
   }

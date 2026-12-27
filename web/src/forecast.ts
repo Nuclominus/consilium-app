@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import { type Forecast, forecastLaunch, type LaunchPlan, type PastRun, type ProviderForecast, replacementFor } from "../../src/usage/forecast";
+import { type Forecast, forecastLaunch, forecastTime, type LaunchPlan, type PastRun, type ProviderForecast, replacementFor, type TimeForecast } from "../../src/usage/forecast";
 import { api } from "./api";
 import { locale, t, tn } from "./i18n";
 import { PROVIDER_NAMES } from "./model";
@@ -22,30 +22,68 @@ export interface LaunchForecast {
   replacement: (provider: string) => string | null;
 }
 
-/** Past runs for the forecast; null until they are read, and for good when they cannot be. */
-export function useForecastHistory(on: boolean): ForecastHistory | null {
-  const [history, setHistory] = useState<ForecastHistory | null>(null);
+/** How long past runs took; null until it is read, and for good when it cannot be. */
+export function useRunTimes(on: boolean): PastRun[] | null {
+  const [runs, setRuns] = useState<PastRun[] | null>(null);
   useEffect(() => {
-    if (!on || history) return;
+    if (!on || runs) return;
     let live = true;
-    api.forecast().then(
-      (h) => live && setHistory(h),
+    api.runTimes().then(
+      (h) => live && setRuns(h.runs),
       () => {},
     );
     return () => {
       live = false;
     };
   }, [on]);
+  return runs;
+}
+
+/** Past runs with their use of the limits: read when the forecast is opened. */
+export function useForecastHistory(): ForecastHistory | "loading" | "failed" {
+  const [history, setHistory] = useState<ForecastHistory | "loading" | "failed">("loading");
+  useEffect(() => {
+    let live = true;
+    api.forecast().then(
+      (h) => live && setHistory(h),
+      () => live && setHistory("failed"),
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
   return history;
+}
+
+export interface LaunchChoice {
+  depth: Depth;
+  rounds: number;
+  earlyStop: boolean;
+  seats: LineupSeat[];
+  research: string[];
+  moderator: string;
 }
 
 const count = (list: LineupSeat[]) => list.reduce<Record<string, number>>((n, s) => ({ ...n, [s.provider]: (n[s.provider] ?? 0) + 1 }), {});
 
-/** Null when there is nothing to compute from, or it fails: the forecast then simply does not show. */
-export function launchForecast(history: ForecastHistory | null, usage: Usage | null, a: { depth: Depth; rounds: number; earlyStop: boolean; seats: LineupSeat[]; research: string[]; moderator: string }): LaunchForecast | null {
-  if (!history) return null;
+const planOf = (a: LaunchChoice): LaunchPlan => ({ depth: a.depth, rounds: a.rounds, earlyStop: a.earlyStop, seats: count(a.seats), research: count(a.seats.filter((s) => a.research.includes(s.id))), moderator: a.moderator });
+
+/** Null without enough past runs, or when it fails: the time then simply does not show. */
+export function launchTime(runs: PastRun[] | null, a: LaunchChoice): { range: string; basis: string } | null {
+  if (!runs) return null;
   try {
-    const plan: LaunchPlan = { depth: a.depth, rounds: a.rounds, earlyStop: a.earlyStop, seats: count(a.seats), research: count(a.seats.filter((s) => a.research.includes(s.id))), moderator: a.moderator };
+    const f = forecastTime(planOf(a), runs);
+    const range = timeRange(f);
+    return range ? { range, basis: basisLabel(f) } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Null when it cannot be computed. */
+export function launchForecast(history: ForecastHistory, usage: Usage | null, a: LaunchChoice): LaunchForecast | null {
+  try {
+    const plan = planOf(a);
     const predict = (p: LaunchPlan) => forecastLaunch(p, history.runs, usage?.rateLimits ?? [], history.apiKey);
     return {
       now: predict(plan),
@@ -64,13 +102,13 @@ const listOf = (names: string[]) => new Intl.ListFormat(locale(), { type: "conju
 export const shortNames = (f: Forecast) => listOf(f.providers.filter((p) => p.short).map((p) => providerName(p.provider)));
 
 /** "18–25 min"; null without enough past runs. */
-export function timeRange(f: Forecast): string | null {
+export function timeRange(f: TimeForecast): string | null {
   if (!f.time) return null;
   const [low, high] = [f.time.low, f.time.high].map((ms) => Math.max(1, Math.round(ms / 60_000))) as [number, number];
   return low === high ? t("about {m} min", { m: low }) : t("{low}–{high} min", { low, high });
 }
 
-export function basisLabel(f: Forecast): string {
+export function basisLabel(f: TimeForecast): string {
   if (f.basis === "similar") return tn(f.runs, "From {n} similar run", "From {n} similar runs");
   if (f.basis === "rough") return tn(f.runs, "Rough estimate from {n} run with another line-up", "Rough estimate from {n} runs with other line-ups");
   return t("Too few past runs to estimate the time");

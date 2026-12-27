@@ -6,6 +6,7 @@ import { budgetLabel, budgetTokens, SpaceBadge } from "../spaces";
 import type { ProjectPeek, Space, SpacesInfo } from "../types";
 import { Icon } from "./icons";
 import { t } from "../i18n";
+import { Seg } from "./Seg";
 
 /**
  * A space's own librarian: how it picks files, how much text it may take, whether images and
@@ -148,14 +149,14 @@ export function SpaceSettings({ info, space, onClose, onSaved, onRemoved }: { in
 
               <div class="field">
                 <span class="field-label">{t("How to pick files")}</span>
-                <div class="seg wide" role="radiogroup" aria-label={t("How to pick files")}>
+                <Seg class="wide" role="radiogroup" aria-label={t("How to pick files")}>
                   <button type="button" role="radio" aria-checked={current.selection === "librarian"} onClick={() => void change({ selection: "librarian" })}>
                     {t("Librarian")}
                   </button>
                   <button type="button" role="radio" aria-checked={current.selection === "keyword"} onClick={() => void change({ selection: "keyword" })}>
                     {t("Keyword search")}
                   </button>
-                </div>
+                </Seg>
                 <span class="hint muted">{current.selection === "librarian" ? t("The moderator reads the project index, picks sections for the question and explains the choice.") : t("No model: faster, but less precise.")}</span>
               </div>
 

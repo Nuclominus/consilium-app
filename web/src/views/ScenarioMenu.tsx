@@ -1,10 +1,13 @@
 import { t } from "../i18n";
 import { pt } from "../i18n/presets";
-import { initials, PROVIDER_NAMES, seatColor } from "../model";
+import { seatColors } from "../../../src/session/seat-colors.js";
+import { PROVIDER_NAMES, seatBg, seatTitle } from "../model";
+import { numbered } from "../seats";
 import type { Depth, Meta, MetaPanel, MetaRole } from "../types";
 import { FoldBox } from "./FoldBox";
 import type { LineupSeat } from "../lineup";
 import { DEPTH_HINTS, DEPTHS } from "./sessionOptions";
+import { Seg } from "./Seg";
 
 export function ScenarioMenu({
   meta,
@@ -44,6 +47,8 @@ export function ScenarioMenu({
   onAnonymous: (v: boolean) => void;
 }) {
   const stances = new Set(seats.map((p) => p.stance).filter(Boolean));
+  const colors = seatColors(seats);
+  const numbers = numbered(seats, (s) => `${s.role}|${s.stance ?? ""}`);
   const sharedProvider = new Set(seats.map((s) => s.provider)).size < seats.length;
   return (
     <div class="menu" style="top:calc(100% + 6px);right:0;width:min(380px, 100%)" role="dialog" aria-label={t("Scenario")}>
@@ -70,13 +75,13 @@ export function ScenarioMenu({
       <div class="menu-sep" />
       <div class="menu-row wrap">
         <span>{t("Depth")}</span>
-        <span class="seg" role="group" aria-label={t("Depth")} aria-disabled={research.length > 0}>
+        <Seg as="span" role="group" aria-label={t("Depth")} aria-disabled={research.length > 0}>
           {DEPTHS.map((d) => (
             <button type="button" key={d.id} aria-pressed={!research.length && d.id === depth} disabled={research.length > 0} onClick={() => onDepth(d.id)}>
               {t(d.label)}
             </button>
           ))}
-        </span>
+        </Seg>
         <span class="row-hint">
           <FoldBox open={research.length > 0}>
             <span class="warn">{t("off with Deep Research: answers are not cut, every participant reads and discusses the dossiers in full")}</span>
@@ -89,7 +94,7 @@ export function ScenarioMenu({
         <span class="dr-seats" role="group" aria-label={t("Deep Research")}>
           {seats.map((s, i) => {
             const on = research.includes(s.id);
-            const role = pt(roles.find((r) => r.id === s.role)?.title) ?? s.role;
+            const role = seatTitle({ role: { title: roles.find((r) => r.id === s.role)?.title ?? s.role }, number: numbers[i] });
             const provider = PROVIDER_NAMES[s.provider] ?? s.provider;
             return (
               <button
@@ -100,8 +105,8 @@ export function ScenarioMenu({
                 title={`${role} · ${provider}`}
                 onClick={() => onResearch(on ? research.filter((id) => id !== s.id) : [...research, s.id])}
               >
-                <span class="dot" style={`background:${seatColor(i)}`} aria-hidden="true" />
-                {sharedProvider ? `${provider} · ${initials(role)}` : provider}
+                <span class="dot" style={`background:${seatBg(colors[i]!)}`} aria-hidden="true" />
+                {sharedProvider ? `${provider} · ${role}` : provider}
               </button>
             );
           })}
@@ -113,13 +118,13 @@ export function ScenarioMenu({
       </div>
       <div class="menu-row">
         <span>{t("Critique rounds")}</span>
-        <span class="seg" role="group" aria-label={t("Critique rounds")}>
+        <Seg as="span" role="group" aria-label={t("Critique rounds")}>
           {[0, 1, 2, 3].map((n) => (
             <button type="button" key={n} aria-pressed={n === critique} onClick={() => onRounds(n)}>
               {n}
             </button>
           ))}
-        </span>
+        </Seg>
       </div>
       <label class="menu-row">
         <span>

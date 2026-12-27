@@ -27,9 +27,35 @@ function syncImages() {
   });
 }
 
-// Language. Ukrainian texts live in the HTML; English ones are here, by data-i18n key.
+// Language. Ukrainian texts live in index.html and features.html; English ones are here, by data-i18n key.
 // Images have one folder per language (img/uk, img/en) with the same file names.
 const EN = {
+  'title-home': 'Consilium: a round table for Claude, Gemini and GPT',
+  'title-features': 'What Consilium can do',
+  'brand-to-home': 'Consilium, home page',
+  'nav-features': 'Features',
+  'all-features': 'All features',
+  'news-title': 'New in\u00a00.8.0',
+  'g-ask': 'Ask the question',
+  'g-discuss': 'Discuss it',
+  'g-report': 'Read the report',
+  'g-later': 'Come back later',
+  'pn-kicker': 'Your own panels',
+  'pn-title': 'Put the team together once',
+  'pn-text': 'Save a line-up as a panel and choose it for new questions and series. You can change and copy panels or add one from a YAML file.',
+  'alt-panels': 'The panels page: your own \u201cPayments board\u201d panel, its participants and models',
+  'mc-kicker': 'Model replacement',
+  'mc-title': 'A model is unavailable, the consilium goes\u00a0on',
+  'mc-text': 'If a participant\u2019s or the moderator\u2019s model is unavailable, for example because the credits ran out, the chat gives the reason and lets you choose another one. The discussion goes on from the same point.',
+  'alt-model-choice': 'The engineer\u2019s model is unavailable: the chat gives the reason and offers another one',
+  'dc-kicker': 'Decision journal',
+  'dc-title': 'Check whether the decision came\u00a0true',
+  'dc-text': 'Write down what you decided after a consilium and what you expect. On the day of the check Consilium reminds you, and you mark how it turned out.',
+  'alt-decisions': 'The decision journal: a decision that is due for a check and the list of all decisions',
+  'se-kicker': 'Search in reports',
+  'se-title': 'Find what you have already discussed',
+  'se-text': 'Search finds a word or phrase in the reports of all sessions: in questions, conclusions, positions, disputes and sources. The report opens right at that place.',
+  'alt-search': 'A search for \u201clatency\u201d: the sessions found and a report preview with the matches marked',
   'brand': 'Consilium',
   'brand-home': 'Consilium, back to top',
   'lang-switch': 'Українська версія',
@@ -121,11 +147,9 @@ function applyLang() {
   }
   syncImages();
   document.getElementById('lang').textContent = lang === 'en' ? 'UA' : 'EN';
-  document.title = lang === 'en' ? 'Consilium: a round table for Claude, Gemini and GPT' : TITLE_UK;
   if (release) showRelease(release);
   root.classList.remove('i18n-pending');
 }
-const TITLE_UK = document.title;
 document.getElementById('lang').addEventListener('click', () => {
   lang = lang === 'en' ? 'uk' : 'en';
   try { localStorage.setItem('consilium-lang', lang); } catch { /* private mode */ }
@@ -167,7 +191,7 @@ applyLang();
 
 // Gentle entrance for sections below the fold.
 if ('IntersectionObserver' in window) {
-  const els = document.querySelectorAll('.row-media, .row-text, .band');
+  const els = document.querySelectorAll('.row-media, .row-text, .news-card, .band');
   const io = new IntersectionObserver((entries) => {
     for (const e of entries) if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
   }, { rootMargin: '0px 0px -8% 0px' });
@@ -226,7 +250,7 @@ if ('IntersectionObserver' in window) {
     if (still.matches) done(); else setTimeout(done, 320);
   };
 
-  document.querySelectorAll('.hero-shot img, .row-media img').forEach((shot) => {
+  document.querySelectorAll('.hero-shot img, .row-media img, .feat-media img').forEach((shot) => {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = `zoom ${shot.className}`.trim();

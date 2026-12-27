@@ -6,7 +6,7 @@
 
 Type a question on the home screen and press the arrow (or Enter). Below the box are quick scenarios: "Debate for and against", "Find the risks", "Expert panel".
 
-<img src="img/composer.webp" width="640" alt="The question box with the +, participants and scenario buttons">
+<img src="img/composer.webp" width="640" alt="The home screen: the round table with the participants, the question box with the +, participants and scenario buttons">
 
 The **+** button next to the box adds context:
 
@@ -25,6 +25,10 @@ Participants see images and PDFs right away, with the first message: Claude gets
 
 ## Participants and roles
 
+The round table above the question box shows who will take part. Each participant is a bubble with the icon of its role, and the moderator is in the middle. When you add, remove or change a participant, or choose another panel, the table rearranges itself.
+
+The colour belongs to the seat, not to the role. If the same role sits at the table twice, the participants get numbers ("Engineer 1", "Engineer 2") and different colours, and keep both in the chat, the report and the map.
+
 The button with the agents' circles opens the line-up. A consilium has 2 to 6 participants. For each seat choose:
 
 - **the agent** (Claude, Gemini or GPT). One agent can take several seats;
@@ -37,6 +41,8 @@ The **moderator** is set separately: it does not vote, it writes the report. If 
 
 You can edit roles and create your own: open the list next to a role's name and choose "Edit roles…" at the bottom. A change to a built-in role is saved as your copy, and the original can be restored.
 
+In the same place you can choose an **icon** for the role. The search above the grid finds icons by a word. A role without a chosen icon gets a fitting one by itself.
+
 ### Your own panels
 
 A panel is a saved line-up: the participants with their roles and models, the moderator and the default depth. The scenario, the number of rounds and the other settings from the scenario menu are saved with it.
@@ -45,7 +51,7 @@ A panel is a saved line-up: the participants with their roles and models, the mo
 
 **Choose a panel.** Panels are chosen from the list at the top of the line-up menu: "My panels" come first, then the "Built-in" ones. A saved panel works both for an ordinary question and for [a consilium on a schedule](07-sessions.md#a-consilium-on-a-schedule).
 
-**The "Participant panels" page** opens from "All panels" at the top of the line-up menu or from the **Settings** menu. The question you typed and the changed line-up are not lost: they wait on the home screen until you send the question or close the app. It shows how many times each of your panels was run, and there you can change, rename or delete a panel. Built-in panels do not change, but you can make a copy of one.
+**The "Participant panels" page** opens from "All panels" at the top of the line-up menu or from **Settings › General**. The question you typed and the changed line-up are not lost: they wait on the home screen until you send the question or close the app. It shows how many times each of your panels was run, and there you can change, rename or delete a panel. Built-in panels do not change, but you can make a copy of one.
 
 <img src="img/panels.webp" width="640" alt="The participant panels page: your own and built-in panels, the form with the line-up, the moderator and the depth">
 

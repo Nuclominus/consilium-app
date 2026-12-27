@@ -33,7 +33,7 @@ export function dossierRows(research: ResearchEntry[] | undefined, view: Session
       entry,
       order: i < 0 ? Number.MAX_SAFE_INTEGER : i,
       title: seat ? seatTitle(seat, stanceTitles) : entry.seat,
-      color: i < 0 ? "var(--line-2)" : seatColor(i),
+      color: i < 0 ? "var(--line-2)" : seatColor(view.seats[i]!.color),
       meta: [model, shortDuration(entry.durationMs), tn(entry.sources, "{n} source", "{n} sources")].filter(Boolean).join(" · "),
     });
   }

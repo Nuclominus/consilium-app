@@ -1,4 +1,5 @@
 import type { RefObject } from "preact";
+import { useKept } from "../kept";
 import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
 import { api } from "../api";
 import { t, tn } from "../i18n";
@@ -10,6 +11,7 @@ import { clock, dayLabel, defaultSchedule, runLabel, scheduleLabel, whenLabel, t
 import { isLive, type ReportPoint, type RunProgress, type SeriesDetail, type SeriesRun } from "../types";
 import { Icon, type IconName } from "./icons";
 import { Fold } from "./Fold";
+import { nativeMenus, popup } from "../nativeMenu";
 import { useMenus } from "./menu";
 import { ScheduleForm } from "./ScheduleForm";
 import { statusLabel } from "./Sidebar";
@@ -22,7 +24,7 @@ export function SeriesPage({ id, stamp, devTools, onChanged }: { id: string; dev
   const [s, setS] = useState<SeriesDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useKept<string | null>("run", null);
 
   const load = useCallback(
     () =>
@@ -255,7 +257,7 @@ const GROUPS: { id: ReportPoint["group"]; label: () => string }[] = [
 /** Every point that is new, gone or still there, one line each; its text opens on a click. */
 function Changes({ diff }: { diff: NonNullable<SeriesRun["diff"]> }) {
   const changed = diff.added.length + diff.gone.length;
-  const [filter, setFilter] = useState<Filter>(changed ? "all" : "kept");
+  const [filter, setFilter] = useKept<Filter>("changes", changed ? "all" : "kept");
   const filters: { id: Filter; label: string; n: number }[] = [
     { id: "all", label: t("All changes"), n: changed },
     ...(["added", "gone", "kept"] as const).map((id) => ({ id, label: KINDS[id].label(), n: diff[id].length })),
@@ -327,14 +329,33 @@ function SeriesMenu({ s, last, act, devTools }: { s: SeriesDetail; devTools?: bo
     menus.set("schedule");
   };
   const active = s.state === "active";
+  const setState = (state: "active" | "paused" | "stopped") => run(() => api.updateSeries(s.id, { state }));
+  const open = async (button: HTMLElement) => {
+    if (!nativeMenus || menus.open) return menus.set(menus.open ? null : "main");
+    menus.set("main");
+    const picked = await popup(
+      [
+        { id: "edit", label: s.state === "stopped" ? t("Repeat again…") : t("Change the schedule…") },
+        { id: "run", label: t("Run now"), enabled: !s.live },
+        ...(s.state === "paused" ? [{ id: "active", label: t("Resume") }] : []),
+        ...(active ? [{ id: "paused", label: t("Pause"), hint: t("until you turn it on again") }] : []),
+        ...(s.state !== "stopped" ? [{ type: "separator" as const }, { id: "stopped", label: t("End the repeats"), hint: t("all reports stay") }] : []),
+      ],
+      button,
+    );
+    if (picked === "edit") return edit();
+    close();
+    if (picked === "run") run(() => api.runSeries(s.id));
+    if (picked === "active" || picked === "paused" || picked === "stopped") setState(picked);
+  };
   return (
     <div class="series-menu" ref={menus.root as RefObject<HTMLDivElement>}>
-      <button type="button" class={`btn series-btn${active ? "" : " off"}`} aria-haspopup="menu" aria-expanded={menus.open !== null} onClick={() => menus.set(menus.open ? null : "main")}>
+      <button type="button" class={`btn series-btn${active ? "" : " off"}`} aria-haspopup="menu" aria-expanded={menus.open !== null} onClick={(e) => void open(e.currentTarget as HTMLElement)}>
         <Icon name={s.state === "paused" ? "pause" : "repeat"} />
         {active ? scheduleLabel(s.schedule) : s.state === "paused" ? t("Paused") : t("Repeats ended")}
         <Icon name="chevronDown" size={14} stroke={2} />
       </button>
-      {menus.open === "main" && (
+      {menus.open === "main" && !nativeMenus && (
         <div class="menu" role="menu" aria-label={t("Schedule of the series")}>
           <button type="button" class="menu-item" role="menuitem" onClick={edit}>
             <Icon name="edit" size={17} />
@@ -345,13 +366,13 @@ function SeriesMenu({ s, last, act, devTools }: { s: SeriesDetail; devTools?: bo
             <span class="grow">{t("Run now")}</span>
           </button>
           {s.state === "paused" && (
-            <button type="button" class="menu-item" role="menuitem" onClick={() => run(() => api.updateSeries(s.id, { state: "active" }))}>
+            <button type="button" class="menu-item" role="menuitem" onClick={() => setState("active")}>
               <Icon name="repeat" size={17} />
               <span class="grow">{t("Resume")}</span>
             </button>
           )}
           {active && (
-            <button type="button" class="menu-item" role="menuitem" onClick={() => run(() => api.updateSeries(s.id, { state: "paused" }))}>
+            <button type="button" class="menu-item" role="menuitem" onClick={() => setState("paused")}>
               <Icon name="pause" size={17} />
               <span class="grow col-text">
                 <span>{t("Pause")}</span>
@@ -362,7 +383,7 @@ function SeriesMenu({ s, last, act, devTools }: { s: SeriesDetail; devTools?: bo
           {s.state !== "stopped" && (
             <>
               <div class="menu-sep" />
-              <button type="button" class="menu-item danger" role="menuitem" onClick={() => run(() => api.updateSeries(s.id, { state: "stopped" }))}>
+              <button type="button" class="menu-item danger" role="menuitem" onClick={() => setState("stopped")}>
                 <Icon name="close" size={17} />
                 <span class="grow col-text">
                   <span>{t("End the repeats")}</span>

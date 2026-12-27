@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DepthSchema, ModeratorSchema, ParticipantSchema, ProviderIdSchema } from "../config/schema.js";
+import { DepthSchema, ModeratorSchema, ParticipantSchema, ProviderIdSchema, RoleSchema } from "../config/schema.js";
 import { ColumnChoiceSchema } from "../eval/types.js";
 import { isDay } from "../session/decision-dates.js";
 
@@ -130,6 +130,7 @@ export const SpacePatchSchema = z.object({
 export const SetupSchema = z.object({
   onboarded: z.boolean().optional(),
   allowAgents: z.boolean().optional(),
+  forecast: z.boolean().optional(),
   sessionsDir: z.string().min(1).max(4096).optional(),
 });
 
@@ -201,6 +202,7 @@ export const RoleBodySchema = z.object({
   title: z.string().trim().min(1).max(80),
   summary: z.string().trim().max(120).optional(),
   prompt: z.string().trim().min(1).max(8000),
+  icon: RoleSchema.shape.icon,
 });
 
 /** A panel as the app's form sends it; what is left out stays as it was. */

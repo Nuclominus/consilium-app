@@ -17,6 +17,7 @@ const CHECK_EVERY_MS = 4 * 60 * 60_000;
  *   enabled: boolean,
  *   tr: (en: string, vars?: Record<string, string | number>) => string,
  *   window: () => Electron.BrowserWindow | null,
+ *   parent?: () => Electron.BrowserWindow | null,
  *   show: () => void,
  *   running: () => Promise<number>,
  *   beforeInstall: () => void,
@@ -43,7 +44,7 @@ export function createUpdater(opts) {
   };
 
   const box = (options) => {
-    const w = opts.window();
+    const w = opts.parent?.() ?? opts.window();
     return w ? dialog.showMessageBox(w, options) : dialog.showMessageBox(options);
   };
 

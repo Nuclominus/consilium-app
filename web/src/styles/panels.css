@@ -10,9 +10,9 @@
 .panels-list > h2:not(:first-child) { margin-top: 14px; }
 .panels-list > .panel-actions { margin-top: 8px; }
 .panels-none { margin: 0; font-size: 14px; line-height: 1.5; }
-.panel-card { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 16px; border: 1px solid var(--line-2); border-radius: 14px; background: var(--card); color: var(--ink); text-align: left; transition: border-color var(--fast), background var(--fast); }
+.panel-card { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 16px; border: 1px solid var(--card-line); border-radius: 18px; background: var(--card-bg); box-shadow: var(--shadow); color: var(--ink); text-align: left; transition: border-color var(--fast), background var(--fast); }
 .panel-card:hover { background: var(--ground); }
-.panel-card[aria-pressed="true"] { border-color: var(--green); box-shadow: inset 0 0 0 1px var(--green); }
+.panel-card[aria-pressed="true"] { border-color: var(--green); box-shadow: inset 0 0 0 1px var(--green), var(--shadow); }
 .panel-card .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
 .panel-card b { font-weight: 600; }
 .panel-card .grow > span { font-size: 13px; color: var(--muted); }

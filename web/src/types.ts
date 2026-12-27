@@ -21,8 +21,10 @@ export interface Seat {
   model?: string;
   /** The model that actually answered, when the agent told it. */
   usedModel?: string;
-  role: { id: string; title: string };
+  role: { id: string; title: string; icon?: string };
   stance?: string;
+  /** 0 to 7, when the panel sets one. */
+  color?: number;
   transport: string;
   deepResearch?: boolean;
 }
@@ -115,7 +117,7 @@ export interface SearchHit {
   kind: "conclusion" | "position" | "dispute" | "source" | "question";
   text: string;
   /** Whose position it is. */
-  seat?: { id: string; index: number; provider: ProviderId; title: string };
+  seat?: { id: string; color: number; icon?: string; role?: string; provider: ProviderId; title: string };
 }
 
 export interface FoundSession {
@@ -158,7 +160,7 @@ export interface Objection {
   seat?: string;
   role: string;
   stance?: string;
-  /** The participant's place in the panel, which gives its colour. */
+  /** The seat's colour, 0 to 7; absent for the moderator. */
   index?: number;
   text: string;
 }
@@ -231,6 +233,8 @@ export interface PanelParticipant {
   transport?: string;
   /** Runs Deep Research before round 1. */
   deep_research?: boolean;
+  /** The seat's colour, 0 to 7; absent: the first free one. */
+  color?: number;
 }
 
 export interface Moderator {
@@ -356,6 +360,8 @@ export interface MetaRole {
   title: string;
   summary: string;
   prompt: string;
+  /** A name from web/src/roleIcons.ts. */
+  icon?: string;
   /** builtin: shipped; user: the person's own; override: the person's copy of a shipped role. */
   source: "builtin" | "user" | "override";
 }
@@ -368,6 +374,8 @@ export interface Meta {
   roles: MetaRole[];
   /** Developer tools are on (the "Consilium Dev" build). */
   devTools?: boolean;
+  /** The launch forecast is turned on (dev builds). */
+  forecast?: boolean;
   /** The file with connection modes and keys, when it exists but could not be read. */
   unreadableConnections?: string;
 }

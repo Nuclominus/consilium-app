@@ -1,8 +1,10 @@
 import { useRef } from "preact/hooks";
 import { t } from "../i18n";
 import { pt } from "../i18n/presets";
-import { initials, providerLine, seatColor } from "../model";
-import { type LineupSeat, panelGroups } from "../lineup";
+import { providerLine, seatTitle } from "../model";
+import { numbered } from "../seats";
+import { seatColors } from "../../../src/session/seat-colors.js";
+import { type LineupSeat, panelGroups, withoutSeat, withSeat } from "../lineup";
 import { missingAgents, useDisconnected } from "../panels";
 import type { Meta, MetaPanel, Space } from "../types";
 import { Dropdown } from "./Dropdown";
@@ -10,6 +12,7 @@ import { ModelSelect } from "./ModelSelect";
 import { MissingAgents } from "./PanelForm";
 import { MAX_SEATS, newSeat, RoleSelect, SeatModelSelect, uniqueId } from "./PanelEditor";
 import { Icon } from "./icons";
+import { SeatAvatar } from "./SeatAvatar";
 
 export function PanelMenu({
   meta,
@@ -25,6 +28,8 @@ export function PanelMenu({
   onEditRoles,
   space,
   onSave,
+  hot,
+  onHot,
 }: {
   meta: Meta;
   panel: MetaPanel;
@@ -43,10 +48,15 @@ export function PanelMenu({
   space: Space | null;
   /** Save the line-up as a panel. */
   onSave: () => void;
+  /** The seat under the pointer here or at the table. */
+  hot: number | null;
+  onHot: (i: number | null) => void;
 }) {
   const off = useDisconnected();
   const stanceTitles = meta.scenarios.find((s) => s.id === scenario)?.stances ?? {};
   const roleOf = (id: string) => meta.roles.find((r) => r.id === id);
+  const colors = seatColors(seats);
+  const numbers = numbered(seats, (s) => `${s.role}|${s.stance ?? ""}`);
   const picker = useRef<HTMLDivElement>(null);
   const edit = (i: number, change: Partial<LineupSeat>) => {
     const next = seats.map((s, j) => (j === i ? { ...s, ...change } : s));
@@ -54,7 +64,7 @@ export function PanelMenu({
     onSeats(next);
   };
   return (
-    <div class="menu" style="top:calc(100% + 6px);left:44px;width:min(460px, calc(100% - 44px))" role="dialog" aria-label={t("Participants")}>
+    <div class="menu" style="top:calc(100% + 6px);left:44px;width:min(500px, calc(100% - 44px))" role="dialog" aria-label={t("Participants")}>
       <div class="panel-head">
         <div class="menu-label">{t("Panel")}</div>
         <a href="/panels">{t("All panels")}</a>
@@ -71,23 +81,22 @@ export function PanelMenu({
       <MissingAgents names={missingAgents({ participants: seats, moderator: panel.moderator }, off)} />
       {seats.map((s, i) => {
         const role = roleOf(s.role);
+        const name = seatTitle({ role: { title: role?.title ?? s.role }, number: numbers[i] });
         return (
-          <div class="seat-line enter" key={`${panel.id}:${i}`} style={`--i:${i}`}>
-            <span class="avatar" aria-hidden="true" style={`background:${seatColor(i)}`}>
-              {initials(pt(role?.title) ?? s.role)}
-            </span>
+          <div class={`seat-line enter${hot === i ? " hot" : ""}`} onMouseEnter={() => onHot(i)} onMouseLeave={() => onHot(null)} data-seat={i} key={`${panel.id}:${i}`} style={`--i:${i}`}>
+            <SeatAvatar role={role ?? { title: s.role }} color={colors[i]} size={36} />
             <div class="who">
-              <RoleSelect value={s.role} roles={meta.roles} label={t("Participant {n} role", { n: i + 1 })} onChange={(r) => edit(i, { role: r })} onEditRoles={onEditRoles} />
+              <RoleSelect value={s.role} display={name} roles={meta.roles} label={t("Participant {n} role", { n: i + 1 })} onChange={(r) => edit(i, { role: r })} onEditRoles={onEditRoles} />
               <span>{s.stance ? t("side: {side}", { side: pt(stanceTitles[s.stance] ?? s.stance) }) : (pt(role?.summary) ?? "")}</span>
             </div>
-            <SeatModelSelect provider={s.provider} model={s.model} label={t("Model: {role}", { role: pt(role?.title) ?? s.role })} onChange={(provider, model) => edit(i, { provider, model })} />
+            <SeatModelSelect provider={s.provider} model={s.model} label={t("Model: {role}", { role: name })} onChange={(provider, model) => edit(i, { provider, model })} />
             <button
               type="button"
               class="seat-remove"
-              aria-label={t("Remove {role}", { role: pt(role?.title) ?? s.role })}
+              aria-label={t("Remove {role}", { role: name })}
               title={seats.length <= 2 ? t("At least two participants are needed") : t("Remove participant")}
               disabled={seats.length <= 2}
-              onClick={() => onSeats(seats.filter((_, j) => j !== i))}
+              onClick={() => onSeats(withoutSeat(seats, i))}
             >
               <Icon name="close" size={14} />
             </button>
@@ -95,9 +104,7 @@ export function PanelMenu({
         );
       })}
       <div class="seat-line">
-        <span class="avatar mod" aria-hidden="true">
-          {t("M")}
-        </span>
+        <SeatAvatar role="moderator" size={36} />
         <div class="who">
           <b>{t("Moderator")}</b>
           <span title={panel.moderator.fallback ? t("Fallback: {who}", { who: providerLine(panel.moderator.fallback) }) : undefined}>{t("does not vote, writes the report")}</span>
@@ -110,7 +117,7 @@ export function PanelMenu({
         class="menu-item accent"
         disabled={seats.length >= MAX_SEATS}
         title={seats.length >= MAX_SEATS ? t("No more than {n} participants", { n: MAX_SEATS }) : undefined}
-        onClick={() => onSeats([...seats, newSeat(seats, meta.roles)])}
+        onClick={() => onSeats(withSeat(seats, newSeat(seats, meta.roles)))}
       >
         <Icon name="plus" size={16} stroke={2} />
         {t("Add participant")}

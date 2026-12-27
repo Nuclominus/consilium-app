@@ -1,7 +1,9 @@
 import DOMPurify from "dompurify";
 import { Marked, type Token, type Tokens } from "marked";
 import { parseChart, tableRepeatsChart, type ChartSpec } from "../../src/report/chart";
-import { ChartColors, chartHtml } from "./chart";
+import { ChartColors, chartHtml, type ChartSeat } from "./chart";
+import { lang } from "./i18n";
+import { TextCache } from "./textCache";
 
 // Charts found while parsing one text; read back after sanitizing (renderMarkdown is synchronous).
 let charts: ChartSpec[] = [];
@@ -61,10 +63,18 @@ function dropRepeatedTables(tokens: Token[]): Token[] {
 
 export interface RenderOptions {
   /** Participants' names in seat order: chart series named after one take that seat's colour. */
-  seats?: string[];
+  seats?: ChartSeat[];
 }
 
+// The chat draws every answer again on each live event.
+const rendered = new TextCache(400, 8_000_000);
+
 export function renderMarkdown(md: string, opts: RenderOptions = {}): string {
+  // A chart's own words and numbers follow the interface language.
+  return rendered.get(JSON.stringify([lang(), opts.seats ?? [], md]), () => render(md, opts));
+}
+
+function render(md: string, opts: RenderOptions): string {
   charts = [];
   nonce = Math.random().toString(36).slice(2, 10);
   const tokens = marked.lexer(md);

@@ -1,15 +1,16 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Fragment, type ComponentChildren } from "preact";
 import { renderMarkdown } from "../markdown";
-import { formatDuration, initials, MODERATOR_COLOR, providerLine, seatColor, seatTitle, type Answer, type DossierItem, type FollowUpItem, type SessionView } from "../model";
+import { formatDuration, MODERATOR_COLOR, providerLine, seatColor, seatTitle, type Answer, type DossierItem, type FollowUpItem, type SessionView } from "../model";
+import { type SessionSeat } from "../seats";
 import { href } from "../router";
-import type { Seat, SessionDetail } from "../types";
+import type { SessionDetail } from "../types";
 import { Icon } from "./icons";
 import { ModelChoice } from "./ModelChoice";
+import { SeatAvatar } from "./SeatAvatar";
 import { shortError } from "../errors";
 import { reportLead, reportMarkdown } from "../reportHtml";
 import { t, tn } from "../i18n";
-import { pt } from "../i18n/presets";
 
 interface Props {
   id: string;
@@ -40,10 +41,27 @@ export const roundTitle = (round: number) => (round === 0 ? t("Round 1 · indepe
 
 export function StreamView({ id, tab, detail, view, running, compact, stanceTitles, before, waiting, onResume, resuming, resumeError, onAskAgain, onBranch, branchFrom }: Props) {
   const lastRound = detail.analysis.rounds.at(-1) ?? -1;
-  const seatIndex = new Map(view.seats.map((s, i) => [s.id, i]));
   const seatById = new Map(view.seats.map((s) => [s.id, s]));
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
+  const settling = useRef(false);
+  const born = useRef(performance.now());
+  // Messages that came while another tab was open.
+  useLayoutEffect(() => {
+    if (tab === "stream" && atBottom.current) scroller.current!.scrollTop = scroller.current!.scrollHeight;
+  }, [tab]);
+  const toEnd = () => {
+    const el = scroller.current;
+    if (!el) return;
+    const left = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (left < 2) return;
+    // Just opened: it starts at the end instead of travelling there.
+    if (performance.now() - born.current < 1000) return void (el.scrollTop = el.scrollHeight);
+    settling.current = true;
+    if (left > 3 * el.clientHeight) el.scrollTop = el.scrollHeight - 2 * el.clientHeight;
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  };
+  const letGo = () => (settling.current = false);
   const name = (seatId: string) => {
     const s = seatById.get(seatId);
     return s ? seatTitle(s, stanceTitles) : seatId === "moderator" ? t("Moderator") : seatId;
@@ -52,11 +70,19 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
   // Start at the latest message; then follow new ones only while the reader is at the bottom.
   useEffect(() => {
     const el = scroller.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    // The column's width animates here, and its messages take their real height along the way.
+    const watch = new ResizeObserver(() => atBottom.current && el.scrollTo({ top: el.scrollHeight }));
+    watch.observe(el.firstElementChild!);
+    const timer = setTimeout(() => watch.disconnect(), 1000);
+    return () => {
+      clearTimeout(timer);
+      watch.disconnect();
+    };
   }, [compact]);
   useEffect(() => {
-    const el = scroller.current;
-    if (el && atBottom.current) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    if (atBottom.current) toEnd();
   }, [view.timeline.length, view.modelQuestions.size, view.thinking.size, view.synthesizing, running, view.context?.phase, view.context?.spaces.map((l) => l.stage).join()]);
 
   // The field below grows and shrinks with its mode; whoever was at the end stays there.
@@ -72,12 +98,10 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
   const asked = view.followUps.length;
   const lastAsk = view.followUps.at(-1)?.state;
   useEffect(() => {
-    const el = scroller.current;
-    if (el && asked) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    if (asked) toEnd();
   }, [asked]);
   useEffect(() => {
-    const el = scroller.current;
-    if (el && atBottom.current) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    if (atBottom.current) toEnd();
   }, [lastAsk]);
 
   const report = reportMarkdown(detail, view);
@@ -101,8 +125,16 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
       ref={scroller}
       onScroll={(e) => {
         const el = e.currentTarget as HTMLDivElement;
-        atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 160;
+        const left = el.scrollHeight - el.scrollTop - el.clientHeight;
+        if (left < 2) letGo();
+        atBottom.current = settling.current || left < 160;
       }}
+      // Messages get their real height only near the screen, so the end can move away during the scroll.
+      onScrollEnd={(e) => settling.current && (e.currentTarget as HTMLDivElement).scrollTo({ top: e.currentTarget.scrollHeight })}
+      onWheel={letGo}
+      onTouchStart={letGo}
+      onPointerDown={letGo}
+      onKeyDown={(e) => (settling.current = e.key === "End" || (e.metaKey && e.key === "ArrowDown"))}
     >
       <div class="chat-col" aria-live="polite" aria-busy={running}>
         <div class="user-msg enter">
@@ -137,8 +169,8 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
             case "research":
               return (
                 <Fragment key={item.seq}>
-                  <div class="round-sep enter">{t("Deep Research · before round 1")}</div>
-                  {running && view.currentRound < 0 && view.research && <ResearchCards view={view} name={name} seatIndex={seatIndex} limitMin={Math.round((detail.panel.research_timeout ?? 1500) / 60)} />}
+                  <RoundMark seats={view.seats}>{t("Deep Research · before round 1")}</RoundMark>
+                  {running && view.currentRound < 0 && view.research && <ResearchCards view={view} name={name} limitMin={Math.round((detail.panel.research_timeout ?? 1500) / 60)} />}
                 </Fragment>
               );
             case "dossier": {
@@ -148,20 +180,17 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
                     {t("{name} has no dossier: {reason}. It goes on without one.", { name: name(item.seat), reason: shortError(item.error ?? "", t) })}
                   </div>
                 );
-              const idx = seatIndex.get(item.seat) ?? 0;
-              return <DossierMsg key={item.seq} d={item} seat={seatById.get(item.seat)} color={seatColor(idx)} title={name(item.seat)} compact={compact} />;
+              return <DossierMsg key={item.seq} d={item} seat={seatById.get(item.seat)} title={name(item.seat)} compact={compact} />;
             }
             case "round":
               return (
-                <div class="round-sep enter" key={item.seq}>
+                <RoundMark key={item.seq} seats={view.seats} waiting={running && item.round === view.currentRound ? (s) => !view.answersBySeat.get(s.id)?.some((a) => a.round === item.round) : undefined} extra={item.round > 0 ? branchButton(item.round - 1) : null}>
                   {roundTitle(item.round)}
-                  {item.round > 0 && branchButton(item.round - 1)}
-                </div>
+                </RoundMark>
               );
             case "answer": {
-              const idx = seatIndex.get(item.seat) ?? 0;
               const prev = (view.answersBySeat.get(item.seat) ?? []).filter((a) => a.round < item.round).at(-1);
-              return <AnswerMsg key={item.seq} a={item} prev={prev} seat={seatById.get(item.seat)} color={seatColor(idx)} title={name(item.seat)} compact={compact} />;
+              return <AnswerMsg key={item.seq} a={item} prev={prev} seat={seatById.get(item.seat)} title={name(item.seat)} compact={compact} />;
             }
             case "note":
               return (
@@ -208,59 +237,42 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
               );
             case "resumed":
               return (
-                <div class="round-sep enter" key={item.seq}>
+                <RoundMark key={item.seq} seats={view.seats}>
                   {t("Continued after the interruption")}
-                </div>
+                </RoundMark>
               );
             case "branched":
               return (
                 <div class="round-sep branched enter" key={item.seq}>
-                  <Icon name="branch" size={14} stroke={2} />
-                  {t("Branch from round {n}", { n: item.afterRound + 1 })}
+                  <span class="round-pill">
+                    <Icon name="branch" size={14} stroke={2} />
+                    {t("Branch from round {n}", { n: item.afterRound + 1 })}
+                  </span>
                   {detail.parent && <a href={href({ page: "session", id: detail.parent.id, tab: "stream" })}>{t("Main branch")}</a>}
                 </div>
               );
             case "synthesis":
               return running ? (
-                <div class="round-sep enter" key={item.seq}>
+                <RoundMark key={item.seq} seats={view.seats}>
                   {t("Summary")}
-                </div>
+                </RoundMark>
               ) : null;
           }
         })}
 
         {[...view.thinking].filter(([, th]) => th.round >= 0).map(([seatId, th]) => {
-          const idx = seatIndex.get(seatId) ?? 0;
           const seat = seatById.get(seatId);
           return (
-            <div class="typing enter" key={`t-${seatId}`}>
-              <span class="avatar" aria-hidden="true" style={`background:${seatColor(idx)}`}>
-                {initials(pt(seat?.role.title) ?? seatId)}
-              </span>
-              <b>{name(seatId)}</b>
-              <span>{th.tool ?? (th.round < 0 ? t("researching") : t("thinking"))}</span>
-              <span class="dots" style={`--c:${seatColor(idx)}`} aria-hidden="true">
-                <i />
-                <i />
-                <i />
-              </span>
-            </div>
+            <TypingCard key={`t-${seatId}`} avatar={<SeatAvatar role={seat?.role ?? {}} color={seat?.color} size={38} busy />} color={seatColor(seat?.color ?? 0)} title={name(seatId)} model={seat && providerLine(seat.provider, seat.usedModel ?? seat.model)} tool={th.tool}>
+              {th.round < 0 ? t("researching") : t("thinking")}
+            </TypingCard>
           );
         })}
         {running && [...view.modelQuestions.values()].map((q) => <ModelChoice key={q.seq} id={id} question={q} title={name(q.seat)} moderator={q.seat === "moderator"} />)}
         {view.synthesizing && !view.modelQuestions.has("moderator") && (
-          <div class="typing enter">
-            <span class="avatar mod" aria-hidden="true">
-              {t("M")}
-            </span>
-            <b>{t("Moderator")}</b>
-            <span>{t("writing the summary")}</span>
-            <span class="dots" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-            </span>
-          </div>
+          <TypingCard avatar={<SeatAvatar role="moderator" size={38} busy />} color={MODERATOR_COLOR} title={t("Moderator")} model={view.moderator && providerLine(view.moderator.provider, view.moderator.usedModel ?? view.moderator.model)}>
+            {t("writing the summary")}
+          </TypingCard>
         )}
         {detail.resumable && !running && (
           <div class="system-note resume-note enter">
@@ -283,22 +295,24 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
         {view.failed && <div class="system-note bad enter">{t("The session ended with an error: {error}", { error: shortError(t(view.failed), t) })}</div>}
 
         {!running && report && (
-          <div class="round-sep">
+          <RoundMark seats={view.seats} extra={branchButton(lastRound)}>
             {t("Summary")}
-            {branchButton(lastRound)}
-          </div>
+          </RoundMark>
         )}
         {!running && report && (
-          <div class="msg enter">
-            <span class="avatar mod" aria-hidden="true">
-              {t("M")}
-            </span>
+          <div class="msg enter" style="--seat:var(--green)">
+            <SeatAvatar role="moderator" size={38} />
             <div class="msg-body" style="gap:8px">
               <div class="msg-meta">
                 <b>{t("Moderator")}</b>
                 {view.moderator && <span>{providerLine(view.moderator.provider, view.moderator.usedModel ?? view.moderator.model)}</span>}
               </div>
               <div class="msg-text">{reportLead(report, !!detail.parent || !!detail.series)}</div>
+            </div>
+          </div>
+        )}
+        {!running && report && (
+          <div class="result-cards enter">
               <a class="result-card" href={href({ page: "session", id, tab: "report" })} aria-current={tab === "report" ? "page" : undefined}>
                 <span class="ico">
                   <Icon name="report" />
@@ -319,13 +333,12 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
                 </span>
                 <Icon name="chevronRight" size={14} stroke={2} />
               </a>
-            </div>
           </div>
         )}
         {!running && !waiting && !report && !view.failed && !detail.resumable && detail.status !== "running" && detail.status !== "stopped" && <div class="system-note bad enter">{t("The moderator did not write a summary. The participants' positions are kept above.")}</div>}
         {!running && !waiting && !report && !view.failed && detail.status === "stopped" && <div class="system-note enter">{t("The consilium was stopped without a summary. The answers that came in are kept above.")}</div>}
 
-        {asked > 0 && <div class="round-sep enter">{t("Clarifications")}</div>}
+        {asked > 0 && <RoundMark seats={view.seats}>{t("Clarifications")}</RoundMark>}
         {view.followUps.map((f) => (
           <FollowUpMsg key={f.id} f={f} view={view} title={f.seat === "moderator" ? t("Moderator") : name(f.seat)} compact={compact} onAgain={view.followUps.at(-1) === f ? onAskAgain : undefined} />
         ))}
@@ -334,17 +347,53 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
   );
 }
 
+/** A round's name on the line between messages, with the table's colours: hollow for who has not answered yet. */
+function RoundMark({ seats, waiting, extra, children }: { seats: SessionSeat[]; waiting?: (s: SessionSeat) => boolean; extra?: ComponentChildren; children: ComponentChildren }) {
+  return (
+    <div class="round-sep enter">
+      <span class="round-pill">
+        <span class="round-dots" aria-hidden="true">
+          {seats.map((s) => (
+            <i key={s.id} class={waiting?.(s) ? "hollow" : undefined} style={`--seat:${seatColor(s.color)}`} />
+          ))}
+        </span>
+        {children}
+      </span>
+      {extra}
+    </div>
+  );
+}
+
+/** Whoever is thinking now, as the message to come. */
+function TypingCard({ avatar, color, title, model, tool, children }: { avatar: ComponentChildren; color: string; title: string; model?: string; tool?: string; children: ComponentChildren }) {
+  return (
+    <div class="typing-card enter" style={`--seat:${color}`}>
+      {avatar}
+      <div class="col-text grow">
+        <span class="msg-meta">
+          <b>{title}</b>
+          {model && <span>{model}</span>}
+        </span>
+        <span class="typing-now">
+          {tool && <Icon name="search" size={14} stroke={2} />}
+          <span class="one-line">{tool ?? children}</span>
+          <span class="dots" style={`--c:${color}`} aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+        </span>
+      </div>
+    </div>
+  );
+}
+
 /** A question asked after the report and its answer. */
 function FollowUpMsg({ f, view, title, compact, onAgain }: { f: FollowUpItem; view: SessionView; title: string; compact: boolean; onAgain?: (f: FollowUpItem) => void }) {
-  const idx = view.seats.findIndex((s) => s.id === f.seat);
-  const seat = view.seats[idx];
-  const color = seat ? seatColor(idx) : MODERATOR_COLOR;
+  const seat = view.seats.find((s) => s.id === f.seat);
+  const color = seat ? seatColor(seat.color) : MODERATOR_COLOR;
   const who = seat ?? view.moderator;
-  const avatar = (
-    <span class={`avatar${seat ? "" : " mod"}`} aria-hidden="true" style={seat ? `background:${color}` : undefined}>
-      {seat ? initials(pt(seat.role.title)) : t("M")}
-    </span>
-  );
+  const avatar = <SeatAvatar role={seat?.role ?? "moderator"} color={seat?.color} size={38} busy={f.state === "answering"} />;
   return (
     <>
       <div class="user-msg enter">
@@ -355,19 +404,12 @@ function FollowUpMsg({ f, view, title, compact, onAgain }: { f: FollowUpItem; vi
         <div class="bubble-user">{f.question}</div>
       </div>
       {f.state === "answering" && (
-        <div class="typing enter">
-          {avatar}
-          <b>{title}</b>
-          <span class="one-line">{f.tool ?? t("thinking")}</span>
-          <span class="dots" style={`--c:${color}`} aria-hidden="true">
-            <i />
-            <i />
-            <i />
-          </span>
-        </div>
+        <TypingCard avatar={avatar} color={color} title={title} model={who && providerLine(who.provider, who.usedModel ?? who.model)} tool={f.tool}>
+          {t("thinking")}
+        </TypingCard>
       )}
       {f.state === "answered" && (
-        <div class="msg enter">
+        <div class="msg enter" style={`--seat:${color}`}>
           {avatar}
           <div class="msg-body">
             <div class="msg-meta">
@@ -397,7 +439,7 @@ function FollowUpMsg({ f, view, title, compact, onAgain }: { f: FollowUpItem; vi
   );
 }
 
-function AnswerMsg({ a, prev, seat, color, title, compact }: { a: Answer; prev?: Answer; seat?: Seat; color: string; title: string; compact: boolean }) {
+function AnswerMsg({ a, prev, seat, title, compact }: { a: Answer; prev?: Answer; seat?: SessionSeat; title: string; compact: boolean }) {
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const p = a.position;
@@ -407,10 +449,8 @@ function AnswerMsg({ a, prev, seat, color, title, compact }: { a: Answer; prev?:
   const hasDetails = !!p && (p.arguments.length > 0 || p.sources.length > 0 || (!!p.changes && p.changes !== "none"));
   const folded = compact && !expanded;
   return (
-    <div class={`msg enter${folded ? " collapsed" : ""}`}>
-      <span class="avatar" aria-hidden="true" style={`background:${color}`}>
-        {initials(pt(seat?.role.title) ?? title)}
-      </span>
+    <div class={`msg enter${folded ? " collapsed" : ""}`} style={`--seat:${seatColor(seat?.color ?? 0)}`}>
+      <SeatAvatar role={seat?.role ?? { title }} color={seat?.color} size={38} ring confidence={p?.confidence} />
       <div class="msg-body">
         <div class="msg-meta">
           <b>{title}</b>
@@ -463,7 +503,7 @@ function AnswerMsg({ a, prev, seat, color, title, compact }: { a: Answer; prev?:
 const RESEARCH_STEPS = ["Splits the question into sub-questions", "Searches and reads the sources", "Writes the dossier"];
 
 /** While the Deep Research phase runs: one card per researching seat, like the librarians' cards. */
-function ResearchCards({ view, name, seatIndex, limitMin }: { view: SessionView; name: (id: string) => string; seatIndex: Map<string, number>; limitMin: number }) {
+function ResearchCards({ view, name, limitMin }: { view: SessionView; name: (id: string) => string; limitMin: number }) {
   const r = view.research!;
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -478,15 +518,12 @@ function ResearchCards({ view, name, seatIndex, limitMin }: { view: SessionView;
         const p = r.progress.get(id) ?? { team: false, tools: 0 };
         const d = r.done.get(id);
         const seat = seatOf(id);
-        const idx = seatIndex.get(id) ?? 0;
         const step = d ? 3 : p.tools > 0 ? 1 : 0;
         const status = d ? (d.ok ? `${t("dossier ready")} · ${tn(d.sources.length, "{n} source", "{n} sources")}` : t("no dossier")) : t("step {n} of {total}", { n: step + 1, total: 3 });
         return (
           <section class={`lib-card${d?.ok ? " ready" : ""}${d && !d.ok ? " failed" : ""}`} key={id} aria-label={t("Deep Research: {name}", { name: name(id) })}>
             <header>
-              <span class="avatar" aria-hidden="true" style={`background:${seatColor(idx)}`}>
-                {initials(pt(seat?.role.title) ?? id)}
-              </span>
+              <SeatAvatar role={seat?.role ?? {}} color={seat?.color} size={34} busy={!d} />
               <span class="grow col-text">
                 <b>{t("Deep Research: {name}", { name: name(id) })}</b>
                 <span class="muted">
@@ -531,14 +568,12 @@ function ResearchCards({ view, name, seatIndex, limitMin }: { view: SessionView;
 }
 
 /** A Deep Research dossier: the summary first, the full text and sources on demand. */
-function DossierMsg({ d, seat, color, title, compact }: { d: DossierItem; seat?: Seat; color: string; title: string; compact: boolean }) {
+function DossierMsg({ d, seat, title, compact }: { d: DossierItem; seat?: SessionSeat; title: string; compact: boolean }) {
   const [open, setOpen] = useState(false);
   const [sources, setSources] = useState(false);
   return (
-    <div class="msg dossier enter">
-      <span class="avatar" aria-hidden="true" style={`background:${color}`}>
-        {initials(pt(seat?.role.title) ?? title)}
-      </span>
+    <div class="msg dossier enter" style={`--seat:${seatColor(seat?.color ?? 0)}`}>
+      <SeatAvatar role={seat?.role ?? { title }} color={seat?.color} size={38} />
       <div class="msg-body">
         <div class="msg-meta">
           <b>{title}</b>

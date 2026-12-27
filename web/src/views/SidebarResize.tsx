@@ -3,7 +3,7 @@ import { t } from "../i18n";
 import { readSetting, saveSetting } from "../viewSettings";
 
 const WIDTH_KEY = "consilium-sidebar-width";
-export const SIDEBAR_DEFAULT = 248;
+export const SIDEBAR_DEFAULT = 260;
 const MIN = 200;
 const STEP = 16;
 

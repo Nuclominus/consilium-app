@@ -3,6 +3,7 @@ import path from "node:path";
 import type { ProviderId } from "../agents/providers.js";
 import { askableSeats } from "../orchestrator/followup.js";
 import { matcher } from "../session/match.js";
+import { seatColors } from "../session/seat-colors.js";
 import { type PassageKind, type ReportText, reportText } from "../session/passages.js";
 import type { SessionRecord } from "../session/store.js";
 import { identity } from "./session-index.js";
@@ -10,8 +11,10 @@ import type { SessionSummary } from "./session-types.js";
 
 export interface SearchSeat {
   id: string;
-  /** Place at the table, for the colour. */
-  index: number;
+  /** 0 to 7. */
+  color: number;
+  icon?: string;
+  role?: string;
   provider: ProviderId;
   title: string;
 }
@@ -117,7 +120,8 @@ async function readDoc(transcript: string): Promise<Doc | null> {
   try {
     const rec = JSON.parse(await readFile(transcript, "utf8")) as SessionRecord;
     const text = reportText(rec);
-    return text && { ...text, seats: rec.result.seats.map((s, index) => ({ id: s.id, index, provider: s.provider, title: s.role.title })), askable: askableSeats(rec.result) };
+    const colors = seatColors(rec.result.seats);
+    return text && { ...text, seats: rec.result.seats.map((s, i) => ({ id: s.id, color: colors[i]!, ...(s.role.icon ? { icon: s.role.icon } : {}), role: s.role.id, provider: s.provider, title: s.role.title })), askable: askableSeats(rec.result) };
   } catch {
     // One damaged transcript must not break the search in the others.
     return null;

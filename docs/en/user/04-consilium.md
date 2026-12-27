@@ -8,6 +8,10 @@ After the start the consilium's chat opens. It shows:
 - **the participants' answers** by round. Round 1 holds the independent positions, critique rounds follow;
 - **the moderator's decision** after each round: go on or stop the discussion.
 
+The bar at the top holds the title and the status, the **Chat**, **Report** and **Positions map** tabs, and on the right the buttons of the session. The dots next to a round's name have the participants' colours: a hollow dot means that the participant has not answered in this round yet.
+
+The panel on the right shows where each participant stands now and how sure it is. The ring around an icon shows the same confidence. The "About the session" tab has the rounds, the time and the usage. The button with a panel icon hides the panel, and Consilium remembers that. In a narrow window the panel opens over the page.
+
 <img src="img/live-round.webp" width="640" alt="A critique round live: participants search the web, the note box and the stop button below">
 
 ## Notes between rounds

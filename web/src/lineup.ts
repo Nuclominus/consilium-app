@@ -1,3 +1,4 @@
+import { freeColor, seatColors } from "../../src/session/seat-colors.js";
 import type { MetaPanel, Moderator, PanelParticipant, Space } from "./types.js";
 
 export const DEFAULT_PANEL = "expert";
@@ -21,10 +22,34 @@ export function panelGroups(panels: MetaPanel[], space: Space | null): { own: bo
 export const offeredPanels = (panels: MetaPanel[], space: Space | null): MetaPanel[] => panels.filter((p) => offeredIn(p, space));
 
 /** One seat of the line-up the person is building in the panel menu. */
-export type LineupSeat = Required<Pick<PanelParticipant, "id" | "provider" | "role">> & Pick<PanelParticipant, "model" | "stance">;
+export type LineupSeat = Required<Pick<PanelParticipant, "id" | "provider" | "role">> & Pick<PanelParticipant, "model" | "stance" | "color">;
 
-export function lineupOf(panel: MetaPanel): LineupSeat[] {
-  return panel.participants.map(({ id, provider, role, model, stance }) => ({ id, provider, role, ...(model ? { model } : {}), ...(stance ? { stance } : {}) }));
+export function lineupOf(panel: { participants: PanelParticipant[] }): LineupSeat[] {
+  return panel.participants.map(({ id, provider, role, model, stance, color }) => ({ id, provider, role, ...(model ? { model } : {}), ...(stance ? { stance } : {}), ...(color !== undefined ? { color } : {}) }));
+}
+
+type Coloured = { color?: number };
+
+/** Colours are written down only where the first free one would be another, so a panel's file stays plain. */
+function tidyColors<T extends Coloured>(seats: T[]): T[] {
+  const bare = seats.map((s) => {
+    const plain = { ...s };
+    delete plain.color;
+    return plain;
+  });
+  return seatColors(bare).every((c, i) => c === seats[i]!.color) ? bare : seats;
+}
+
+const pinned = <T extends Coloured>(seats: T[]): T[] => {
+  const colors = seatColors(seats);
+  return seats.map((s, i) => ({ ...s, color: colors[i]! }));
+};
+
+/** Someone leaves or joins; the others keep their colours. */
+export const withoutSeat = <T extends Coloured>(seats: T[], index: number): T[] => tidyColors(pinned(seats).filter((_, i) => i !== index));
+export function withSeat<T extends Coloured>(seats: T[], seat: T): T[] {
+  const now = pinned(seats);
+  return tidyColors([...now, { ...seat, color: freeColor(now.map((s) => s.color!)) }]);
 }
 
 /** True when the line-up is the panel's own, so the request can leave it out. */

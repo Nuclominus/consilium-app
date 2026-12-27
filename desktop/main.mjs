@@ -1,15 +1,16 @@
 // Consilium for macOS: an Electron window around the same local server and web UI.
 // The server runs inside this process on 127.0.0.1, a random port and a one-time token;
 // the window is the only client. Agents still run as the user's own CLIs and subscriptions.
-/* global process, Buffer */
+/* global process, Buffer, setTimeout */
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, shell } from "electron";
-import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL, URL } from "node:url";
+import { loginShellEnv } from "./login-shell.mjs";
+import { menuPoint, menuTemplate } from "./popup-menu.mjs";
 import { createUpdater } from "./updater.mjs";
 import { createViewSettings } from "./view-settings.mjs";
 
@@ -82,6 +83,8 @@ const UK = {
   File: "Файл",
   "New question": "Нове питання",
   "Show the sessions folder in Finder": "Показати теку сесій у Finder",
+  "Settings…": "Налаштування…",
+  Settings: "Налаштування",
   "Agent settings…": "Налаштування агентів…",
   View: "Вигляд",
   "Consilium report": "Звіт консиліуму",
@@ -161,40 +164,10 @@ function openLink(url) {
   else goTo(to);
 }
 
-/**
- * A Dock-launched app gets launchd's bare PATH, so `node`, `npx`, `claude`, `agy` and `codex`
- * from nvm, Homebrew or ~/.local/bin are missing, and so are API key variables (ANTHROPIC_API_KEY,
- * GEMINI_API_KEY, ...) exported in ~/.zshrc or ~/.zprofile. Ask the user's login shell for both
- * at once: an interactive login shell (nvm, oh-my-zsh, ...) is the slowest part of the launch,
- * so it starts once, as this file loads, beside Electron's own start-up.
- * Key values already in this process's environment win.
- */
-async function loginShellEnv(names) {
-  const shellBin = process.env.SHELL || "/bin/zsh";
-  const marker = "__CONSILIUM_ENV__";
-  const script = ["PATH", ...names].map((n) => `printf '${marker}${n}=%s${marker}' "$${n}"`).join("; ");
-  const out = await new Promise((resolve) => {
-    execFile(shellBin, ["-ilc", script], { timeout: 8000, env: { ...process.env, TERM: "dumb" } }, (err, stdout) => resolve(err ? "" : String(stdout)));
-  });
-  /** @type {Record<string, string>} */
-  const vars = {};
-  for (const m of String(out).matchAll(new RegExp(`${marker}([A-Z_]+)=(.*?)${marker}`, "gs"))) if (m[2]) vars[m[1]] = m[2];
-  const home = os.homedir();
-  const extra = [path.join(home, ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"];
-  const PATH = [...new Set([...(vars.PATH ?? "").split(":"), ...(process.env.PATH ?? "").split(":"), ...extra].filter(Boolean))].join(":");
-  /** @type {Record<string, string>} */
-  const keys = {};
-  for (const n of names) {
-    const v = process.env[n] || vars[n];
-    if (v) keys[n] = v;
-  }
-  return { PATH, keys };
-}
-
 const load = (rel) => import(pathToFileURL(path.join(root, rel)).href);
 
-// Started now and awaited in whenReady, so the login shell, the server's modules and
-// Electron's own start-up run side by side instead of one after another.
+// Started now, so the login shell, the server's modules and Electron's own start-up run side by
+// side. The window does not wait for the shell: what starts a CLI does (src/process/environment.ts).
 const connectionsModule = load("dist/agents/connections.js");
 const shellEnv = connectionsModule.then(({ KEY_ENV }) => loginShellEnv(Object.values(KEY_ENV).flat()));
 const serverModules = Promise.all([load("dist/server/server.js"), load("dist/agents/factory.js"), load("dist/setup/setup.js")]);
@@ -221,7 +194,6 @@ async function initialSessionsDir() {
  */
 async function useKeychainForApiKeys() {
   const { connections } = await connectionsModule;
-  connections.setEnv((await shellEnv).keys);
   if (process.platform !== "darwin" && !safeStorage.isEncryptionAvailable()) return;
   const ready = () => {
     if (!safeStorage.isEncryptionAvailable()) throw new Error(tr("Keychain is unavailable: the key could not be encrypted or read"));
@@ -240,6 +212,13 @@ async function useKeychainForApiKeys() {
 }
 
 async function startServer() {
+  const [{ connections }, { holdUntilLoaded }] = await Promise.all([connectionsModule, load("dist/process/environment.js")]);
+  holdUntilLoaded(
+    shellEnv.then(({ PATH, keys }) => {
+      process.env.PATH = PATH;
+      connections.setEnv(keys);
+    }),
+  );
   await useKeychainForApiKeys();
   const [{ createConsiliumServer, defaultWebDir }, { createAgent }] = await serverModules;
   const token = randomBytes(24).toString("base64url");
@@ -317,7 +296,10 @@ function createWindow(pathname = "/") {
     },
   });
   win.once("ready-to-show", () => win?.show());
-  win.on("closed", () => (win = null));
+  win.on("closed", () => {
+    win = null;
+    settingsWindow?.close();
+  });
   // Closing the window quits the app (no lingering Dock icon). While a consilium runs, ask:
   // quit (agents stop), keep working in the background (a notification brings the report), or stay.
   // With "Open at login" on and a consilium on a schedule, the app stays for the next run without asking.
@@ -416,6 +398,50 @@ function openDossierWindow(id, name) {
   w.on("closed", () => dossierWindows.get(key) === w && dossierWindows.delete(key));
   keepInApp(w.webContents);
   void w.loadURL(`${server.origin}/s/${encodeURIComponent(id)}/research/${encodeURIComponent(name)}`);
+}
+
+/** @type {BrowserWindow | null} */
+let settingsWindow = null;
+const SETTINGS_SECTIONS = new Set(["general", "agents", "sessions", "limits", "access"]);
+
+/** The settings in a window of their own: one for the whole app. */
+function openSettingsWindow(section) {
+  if (!server) return;
+  const pathname = SETTINGS_SECTIONS.has(section) ? `/settings/${section}` : "/settings";
+  if (settingsWindow) {
+    if (pathname !== "/settings") settingsWindow.webContents.send("consilium:navigate", pathname);
+    if (settingsWindow.isMinimized()) settingsWindow.restore();
+    settingsWindow.show();
+    settingsWindow.focus();
+    return;
+  }
+  const w = new BrowserWindow({
+    width: 860,
+    height: 560,
+    minWidth: 700,
+    minHeight: 420,
+    show: false,
+    maximizable: false,
+    fullscreenable: false,
+    title: tr("Settings"),
+    backgroundColor: windowGround(),
+    titleBarStyle: "hiddenInset",
+    trafficLightPosition: { x: 18, y: 18 },
+    webPreferences: {
+      preload: path.join(here, "preload.cjs"),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      spellcheck: false,
+    },
+  });
+  settingsWindow = w;
+  w.once("ready-to-show", () => w.show());
+  w.on("closed", () => (settingsWindow = null));
+  keepInApp(w.webContents);
+  // Without a main window there is no session cookie yet: the token address sets it.
+  if (win) void w.loadURL(`${server.origin}${pathname}`);
+  else void w.loadURL(server.url).then(() => w.loadURL(`${server.origin}${pathname}`), () => {});
 }
 
 /** Shows the window on `pathname`, moving inside the page (no reload) when it is already open. */
@@ -551,6 +577,7 @@ const updates = createUpdater({
   enabled: app.isPackaged && !IS_DEV_BUILD && process.platform === "darwin",
   tr,
   window: () => win,
+  parent: () => BrowserWindow.getFocusedWindow(),
   show: () => {
     if (!win) return goTo("/");
     if (win.isMinimized()) win.restore();
@@ -594,7 +621,9 @@ function buildMenu() {
             submenu: [
               { role: "about" },
               { type: "separator" },
+              { label: tr("Settings…"), accelerator: "CmdOrCtrl+,", click: () => openSettingsWindow() },
               ...updateItems,
+              ...(updateItems.length ? [] : [{ type: "separator" }]),
               { role: "services" },
               { type: "separator" },
               { role: "hide" },
@@ -612,6 +641,7 @@ function buildMenu() {
         { label: tr("New question"), accelerator: "CmdOrCtrl+N", click: () => goTo("/") },
         { type: "separator" },
         { label: tr("Show the sessions folder in Finder"), click: () => server && void shell.openPath(server.sessionsDir()) },
+        ...(isMac ? [] : [{ label: tr("Settings…"), accelerator: "CmdOrCtrl+,", click: () => openSettingsWindow() }]),
         { label: tr("Agent settings…"), click: () => goTo("/welcome") },
         { type: "separator" },
         isMac ? { role: "close" } : { role: "quit" },
@@ -653,6 +683,42 @@ ipcMain.on("consilium:save-view-setting", (event, key, value) => {
   for (const w of BrowserWindow.getAllWindows()) if (w.webContents !== event.sender) w.webContents.send("consilium:view-setting", key, now);
 });
 
+const fromPage = (event) => !!server && !!event.senderFrame?.url.startsWith(server.origin);
+
+ipcMain.handle("consilium:popup-menu", (event, items, at) => {
+  const w = BrowserWindow.fromWebContents(event.sender);
+  const point = menuPoint(at, event.sender.getZoomFactor());
+  if (!fromPage(event) || !w || !point) return null;
+  return new Promise((resolve) => {
+    const menu = Menu.buildFromTemplate(menuTemplate(items, resolve));
+    // The menu may report that it closed just before the click that closed it.
+    menu.popup({ window: w, ...point, callback: () => setTimeout(() => resolve(null), 150) });
+  });
+});
+
+ipcMain.handle("consilium:settings", (event, section) => {
+  if (fromPage(event)) openSettingsWindow(section);
+});
+/** Pages the settings window leads to in the main one. */
+const SETTINGS_LINKS = new Set(["/welcome", "/panels", "/eval"]);
+ipcMain.handle("consilium:open-page", (event, pathname) => {
+  if (fromPage(event) && SETTINGS_LINKS.has(pathname)) goTo(pathname);
+});
+ipcMain.on("consilium:settings-changed", (event) => {
+  if (fromPage(event) && win && win.webContents !== event.sender) win.webContents.send("consilium:settings-changed");
+});
+// Shown, never opened: the page can choose this folder, and opening an app bundle would run it.
+ipcMain.handle("consilium:reveal-sessions-dir", (event) => {
+  if (!fromPage(event) || !existsSync(server.sessionsDir())) return false;
+  shell.showItemInFolder(server.sessionsDir());
+  return true;
+});
+ipcMain.handle("consilium:update-check", (event) => {
+  if (!fromPage(event) || !updates.enabled) return false;
+  void updates.check(true);
+  return true;
+});
+
 /** true, false, "blocked" when System Settings does not allow it, or null: an unpacked `electron .` would register Electron itself. */
 function openAtLogin() {
   if (process.platform !== "darwin" || !app.isPackaged) return null;
@@ -667,7 +733,7 @@ ipcMain.handle("consilium:set-open-at-login", (event, on) => {
 });
 
 // The sidebar's update card: the current state when the page loads, and its "Update" button.
-ipcMain.handle("consilium:update-state", (event) => (server && event.senderFrame?.url.startsWith(server.origin) ? updates.state() : null));
+ipcMain.handle("consilium:update-state", (event) => (fromPage(event) && updates.enabled ? updates.state() : null));
 ipcMain.handle("consilium:update-install", async (event) => {
   if (!server || !event.senderFrame?.url.startsWith(server.origin)) return;
   await updates.install();
@@ -786,7 +852,6 @@ app.on("second-instance", (_e, argv) => {
 
 app.whenReady().then(async () => {
   try {
-    process.env.PATH = (await shellEnv).PATH;
     server = await startServer();
   } catch (err) {
     dialog.showErrorBox(tr("Consilium did not start"), err instanceof Error ? err.message : String(err));
@@ -801,7 +866,7 @@ app.whenReady().then(async () => {
   if (!quiet) createWindow(firstLink ?? "/");
   updates.start();
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (BrowserWindow.getAllWindows().every((w) => w === settingsWindow)) createWindow();
   });
 });
 

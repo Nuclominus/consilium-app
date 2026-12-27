@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Консиліум — круглий стіл для Claude, Gemini і GPT</title>
+  <title data-i18n="title-home">Консиліум — круглий стіл для Claude, Gemini і GPT</title>
   <meta name="description" content="Consilium збирає Claude, Gemini і GPT за одним столом: агенти відповідають незалежно, критикують позиції одне одного, а модератор пише підсумковий звіт. Працює локально, на ваших підписках.">
   <!-- Link preview for messengers and social networks. Crawlers do not run JS, so the preview is always Ukrainian. -->
   <link rel="canonical" href="https://nuclominus.github.io/consilium-app/">
@@ -25,6 +25,10 @@
   <link rel="preload" href="fonts/unbounded-cyrillic-600.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/onest-cyrillic-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css">
+  <script>
+    // Links to features that moved to their own page keep working.
+    if (/^#(ask|branch|repeat|research|charts|spaces|librarian|agents|export)$/.test(location.hash)) location.replace('features.html' + location.hash);
+  </script>
   <script>
     // Theme before the first paint, so nothing flashes: the saved choice or the system one.
     (function () {
@@ -52,6 +56,7 @@
         <svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="22" fill="none" stroke="currentColor" stroke-width="3.2"/><circle cx="32" cy="10" r="6.5" fill="var(--seat-1)"/><circle cx="51.05" cy="43" r="6.5" fill="var(--seat-2)"/><circle cx="12.95" cy="43" r="6.5" fill="var(--seat-3)"/><circle cx="32" cy="32" r="5" fill="var(--mod)"/></svg>
         <span data-i18n="brand">Консиліум</span>
       </a>
+      <a class="nav-link" href="features.html" data-i18n="nav-features">Можливості</a>
       <a class="btn small" data-dl="dmg" href="https://github.com/Nuclominus/consilium-app/releases/latest/download/Consilium-arm64.dmg" data-i18n="top-dl">Завантажити</a>
       <button class="icon-btn lang-btn" id="lang" type="button" aria-label="English version" data-i18n-aria-label="lang-switch">EN</button>
       <button class="icon-btn" id="theme" type="button" aria-label="Змінити тему" data-i18n-aria-label="theme">
@@ -82,8 +87,8 @@
 
     <section class="row wrap" id="scenarios">
       <div class="row-media pair">
-        <img class="pair-a" src="img/uk/menu-panel.webp" alt="Меню вибору учасників і моделей" data-i18n-alt="alt-panel" width="1000" height="727" loading="lazy">
-        <img class="pair-b" src="img/uk/menu-scenario.webp" alt="Меню сценарію з глибиною, глибоким дослідженням і раундами критики" data-i18n-alt="alt-scenario" width="800" height="1198" loading="lazy">
+        <img class="pair-a" src="img/uk/menu-panel.webp" alt="Меню вибору учасників і моделей" data-i18n-alt="alt-panel" width="1000" height="678" loading="lazy">
+        <img class="pair-b" src="img/uk/menu-scenario.webp" alt="Меню сценарію з глибиною, глибоким дослідженням і раундами критики" data-i18n-alt="alt-scenario" width="800" height="1196" loading="lazy">
       </div>
       <div class="row-text">
         <p class="kicker" data-i18n="sc-kicker">Сценарії й склад</p>
@@ -112,94 +117,33 @@
         <p data-i18n="rp-text">Модератор перевіряє аргументи й пише коротку відповідь. Поруч видно, наскільки кожен упевнений і хто змінив думку. Одна кнопка перевірить, чи відкриваються посилання на джерела.</p>
       </div>
     </section>
-    <section class="row wrap flip" id="ask">
-      <div class="row-text">
-        <p class="kicker"><span class="new" data-i18n="new">Нове</span> <span data-i18n="ask-kicker">Запитати учасника</span></p>
-        <h2 data-i18n="ask-title">Звіт готовий, а розмова триває</h2>
-        <p data-i18n="ask-text">Поставте уточнювальне питання будь-кому з учасників або модератору. Відповість той самий агент у тій самій ролі, з пам'яттю про все обговорення. Звіт при цьому не зміниться.</p>
+
+    <section class="news wrap" id="new">
+      <div class="news-head">
+        <h2 data-i18n="news-title">Нове у&nbsp;0.8.0</h2>
+        <a class="btn ghost" href="features.html" data-i18n="all-features">Усі можливості</a>
       </div>
-      <div class="row-media">
-        <img src="img/uk/ask.webp" alt="Уточнювальне питання економісту після звіту і його відповідь" data-i18n-alt="alt-ask" width="1400" height="776" loading="lazy">
-      </div>
-    </section>
-    <section class="row wrap" id="branch">
-      <div class="row-media">
-        <img src="img/uk/branch.webp" alt="Звіт гілки з новою умовою і таблицею відмінностей від основної гілки" data-i18n-alt="alt-branch" width="1400" height="868" loading="lazy">
-      </div>
-      <div class="row-text">
-        <p class="kicker"><span class="new" data-i18n="new">Нове</span> <span data-i18n="br-kicker">А що якщо</span></p>
-        <h2 data-i18n="br-title">Змініть умову, а не&nbsp;починайте спочатку</h2>
-        <p data-i18n="br-text">Поверніться до будь-якого раунду, додайте нову умову, і учасники продовжать дискусію звідти. Оригінал залишиться як був, а новий звіт почнеться з того, чим він відрізняється.</p>
-      </div>
-    </section>
-    <section class="row wrap flip" id="repeat">
-      <div class="row-text">
-        <p class="kicker"><span class="new" data-i18n="new">Нове</span> <span data-i18n="rep-kicker">Регулярний консиліум</span></p>
-        <h2 data-i18n="rep-title">Одне питання щотижня, і&nbsp;видно, що&nbsp;змінилося</h2>
-        <p data-i18n="rep-text">Поставте питання на повтор щодня, щотижня або щомісяця. Ті самі учасники відповідають на нього знову, а сторінка серії показує, що з'явилося, що зникло і як змінилася впевненість від попереднього звіту.</p>
-      </div>
-      <div class="row-media">
-        <img src="img/uk/series.webp" alt="Сторінка серії: щотижневі запуски, коротка відповідь і список змін від попереднього звіту" data-i18n-alt="alt-series" width="1400" height="1330" loading="lazy">
-      </div>
-    </section>
-    <section class="row wrap" id="research">
-      <div class="row-media">
-        <img src="img/uk/research.webp" alt="Три учасники паралельно проводять глибоке дослідження" data-i18n-alt="alt-research" width="1200" height="844" loading="lazy">
-      </div>
-      <div class="row-text">
-        <p class="kicker" data-i18n="dr-kicker">Глибоке дослідження</p>
-        <h2 data-i18n="dr-title">Спершу дослідити, потім сперечатися</h2>
-        <p data-i18n="dr-text">Перед першим раундом обрані учасники окремо шукають і читають джерела. Кожен пише досьє з посиланнями, і дискусія спирається на факти, а не на пам'ять моделі.</p>
-      </div>
-    </section>
-    <section class="row wrap flip" id="charts">
-      <div class="row-text">
-        <p class="kicker" data-i18n="ch-kicker">Графіки й таблиці</p>
-        <h2 data-i18n="ch-title">Цифри видно одразу</h2>
-        <p data-i18n="ch-text">Звіт і досьє малюють графіки й таблиці з даних, які знайшли учасники. Кожне досьє відкривається окремим вікном зі змістом, джерелами й кроками дослідження.</p>
-      </div>
-      <div class="row-media">
-        <img src="img/uk/dossier.webp" alt="Досьє учасника з графіком, джерелами й кроками дослідження" data-i18n-alt="alt-dossier" width="1400" height="733" loading="lazy">
-      </div>
-    </section>
-    <section class="row wrap" id="spaces">
-      <div class="row-media">
-        <img src="img/uk/mention.webp" alt="Згадка простору payments-service через @ у полі питання" data-i18n-alt="alt-mention" width="1200" height="307" loading="lazy">
-      </div>
-      <div class="row-text">
-        <p class="kicker" data-i18n="spaces-kicker">Простори та @</p>
-        <h2 data-i18n="spaces-title">Згадайте проєкт прямо в&nbsp;питанні</h2>
-        <p data-i18n="spaces-text">Кожна тека проєкту стає простором. Наберіть @ і оберіть простір: він стане плашкою в тексті, а агенти отримають його файли як контекст.</p>
-      </div>
-    </section>
-    <section class="row wrap flip" id="librarian">
-      <div class="row-text">
-        <p class="kicker" data-i18n="lib-kicker">Бібліотекар</p>
-        <h2 data-i18n="lib-title">Контекст зібраний до&nbsp;старту</h2>
-        <p data-i18n="lib-text">Бібліотекар переглядає простір і відбирає лише потрібні файли в межах ліміту. Усі учасники отримують однаковий пакет, а ви бачите список і підтверджуєте його.</p>
-      </div>
-      <div class="row-media">
-        <img src="img/uk/librarian.webp" alt="Бібліотекар зібрав контекст, список файлів чекає на підтвердження" data-i18n-alt="alt-librarian" width="1200" height="1123" loading="lazy">
-      </div>
-    </section>
-    <section class="row wrap" id="agents">
-      <div class="row-media">
-        <img src="img/uk/mcp.webp" alt="Налаштування виклику з інших агентів з командою для Claude Code" data-i18n-alt="alt-mcp" width="1200" height="929" loading="lazy">
-      </div>
-      <div class="row-text">
-        <p class="kicker" data-i18n="mcp-kicker">Виклик з інших агентів</p>
-        <h2 data-i18n="mcp-title">Ваш агент сам скличе консиліум</h2>
-        <p data-i18n="mcp-text">Claude Code, Codex чи Antigravity CLI підключаються через MCP: запускають консиліум у потрібному сценарії, надсилають уточнення, отримують звіт і можуть розпитати учасників після нього. Дозвіл вмикаєте ви, а сесія з'являється в додатку.</p>
-      </div>
-    </section>
-    <section class="row wrap flip" id="export">
-      <div class="row-text">
-        <p class="kicker" data-i18n="ex-kicker">Експорт</p>
-        <h2 data-i18n="ex-title">Звіт можна забрати з&nbsp;собою</h2>
-        <p data-i18n="ex-text">Збережіть звіт у Markdown чи PDF разом із графіками, або заберіть усю сесію в .zip: звіт, досьє й хід дискусії.</p>
-      </div>
-      <div class="row-media">
-        <img class="narrow" src="img/uk/export.webp" alt="Меню експорту звіту в Markdown, PDF і .zip" data-i18n-alt="alt-export" width="622" height="360" loading="lazy">
+      <div class="news-grid">
+        <a class="news-card" href="features.html#panels">
+          <span class="news-img"><img src="img/uk/panels.webp" alt="" width="1400" height="1178" loading="lazy"></span>
+          <strong data-i18n="pn-kicker">Власні панелі</strong>
+          <span data-i18n="pn-title">Зберіть команду один раз</span>
+        </a>
+        <a class="news-card" href="features.html#model">
+          <span class="news-img"><img src="img/uk/model-choice.webp" alt="" width="1400" height="920" loading="lazy"></span>
+          <strong data-i18n="mc-kicker">Заміна моделі</strong>
+          <span data-i18n="mc-title">Модель недоступна, а&nbsp;консиліум триває</span>
+        </a>
+        <a class="news-card" href="features.html#decisions">
+          <span class="news-img"><img src="img/uk/decisions.webp" alt="" width="1400" height="1458" loading="lazy"></span>
+          <strong data-i18n="dc-kicker">Журнал рішень</strong>
+          <span data-i18n="dc-title">Перевірте, чи&nbsp;рішення справдилося</span>
+        </a>
+        <a class="news-card" href="features.html#search">
+          <span class="news-img"><img src="img/uk/search.webp" alt="" width="1400" height="1218" loading="lazy"></span>
+          <strong data-i18n="se-kicker">Пошук у звітах</strong>
+          <span data-i18n="se-title">Знайдіть, що вже обговорювали</span>
+        </a>
       </div>
     </section>
 
@@ -218,6 +162,7 @@
       <span data-i18n="brand">Консиліум</span>
     </span>
     <span class="muted" data-i18n="footer">Працює локально на вашому Mac. Claude, Gemini і GPT є торговими марками їхніх власників.</span>
+    <a href="features.html" data-i18n="nav-features">Можливості</a>
     <a href="https://github.com/Nuclominus/consilium-app">GitHub</a>
   </footer>
 

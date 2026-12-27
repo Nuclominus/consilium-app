@@ -1,19 +1,17 @@
 /* Decision journal: the page, the form, the strip under a report and the sidebar item */
 .decisions-link { position: relative; }
 .decisions-link .grow { flex: 1; min-width: 0; }
-.decisions-link[aria-current="page"] { background: var(--card); color: var(--ink); font-weight: 500; box-shadow: 0 1px 3px rgba(15, 29, 46, .08); }
-:root[data-theme="dark"] .decisions-link[aria-current="page"] { background: var(--line-2); }
-.due-count { flex: none; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--green); color: var(--on-accent); font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums; }
+.due-count { flex: none; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--primary-bg); color: #fff; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums; }
 .due-dot { position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
 
 .chip.neutral { background: var(--chip); color: var(--ink-2); }
 .decision-skel { display: flex; flex-direction: column; gap: 20px; }
-.decision-due { border-color: var(--green); box-shadow: inset 0 0 0 1px var(--green); display: flex; flex-direction: column; gap: 14px; }
+.decision-due { border-color: var(--green); box-shadow: inset 0 0 0 1px var(--green), var(--shadow); display: flex; flex-direction: column; gap: 14px; }
 .decision-due h2 { margin: 0; font-size: 18px; line-height: 1.35; overflow-wrap: anywhere; }
 .decision-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; font-size: 14px; color: var(--muted); }
 .decision-top > span:first-child { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
 .decision-notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 12px; }
-.decision-note { padding: 12px 14px; border-radius: 12px; background: var(--ground); font-size: 14px; line-height: 1.5; }
+.decision-note { padding: 12px 14px; border-radius: 14px; background: color-mix(in srgb, var(--ground) 70%, transparent); font-size: 14px; line-height: 1.5; }
 .decision-note.wide { grid-column: 1 / -1; }
 .decision-note p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .decision-objection { display: flex; align-items: flex-start; gap: 10px; margin-top: 8px; }
@@ -64,14 +62,14 @@
 .date-field .side-icon[aria-expanded="true"] { color: var(--green); }
 .decision-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 22px; border-top: 1px solid var(--line); }
 
-.report-decisions { display: flex; flex-direction: column; padding: 10px; border: 1px solid var(--line); border-radius: 14px; font-size: 14px; }
+.report-decisions { display: flex; flex-direction: column; padding: 10px; border: 1px solid var(--card-line); border-radius: 18px; background: var(--card-bg); box-shadow: var(--shadow); font-size: 14px; }
 .report-decisions .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .report-decisions-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 0 0 0 10px; font-weight: 600; }
 .report-decisions-head > svg { flex: none; color: var(--green); }
 .report-decisions .branch-item svg { color: inherit; }
 
 /* The date field's calendar, after the Material Design 3 docked picker */
-.calendar { position: fixed; z-index: 61; width: 312px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto; padding: 10px 12px 8px; background: var(--card); border: 1px solid var(--line-2); border-radius: 16px; box-shadow: var(--shadow-pop); color: var(--ink); animation: menu-in var(--fast) var(--ease) both; }
+.calendar { position: fixed; z-index: 61; width: 312px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto; padding: 10px 12px 8px; background: var(--popover); border: 1px solid var(--line-2); border-radius: 18px; box-shadow: var(--shadow-pop); color: var(--ink); animation: menu-in var(--fast) var(--ease) both; }
 .cal-head { display: flex; align-items: center; height: 40px; }
 .cal-title { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; height: 32px; padding: 0 10px; border: 0; border-radius: 16px; background: transparent; color: var(--ink); font-size: 14px; font-weight: 600; }
 .cal-title svg { color: var(--muted); transition: transform var(--fast) var(--ease); }
@@ -86,11 +84,11 @@
 .cal-day { padding: 0; border: 1px solid transparent; border-radius: 50%; background: transparent; color: var(--ink); font-size: 13px; font-variant-numeric: tabular-nums; transition: background var(--fast); }
 .cal-day:hover { background: var(--chip); }
 .cal-day[aria-current="date"] { border-color: var(--green); color: var(--green); font-weight: 600; }
-.cal-day[aria-selected="true"] { background: var(--green); color: var(--on-accent); font-weight: 600; }
+.cal-day[aria-selected="true"] { background: var(--primary-bg) border-box; color: #fff; font-weight: 600; }
 .cal-day:disabled { background: transparent; color: var(--muted); opacity: .45; cursor: default; }
 .cal-day:focus-visible, .cal-years button:focus-visible, .cal-title:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 .cal-years { position: relative; height: 260px; overflow-y: auto; display: grid; grid-template-columns: repeat(3, 1fr); grid-auto-rows: 44px; align-content: start; align-items: center; justify-items: center; }
 .cal-years button { width: 76px; height: 34px; border: 0; border-radius: 17px; background: transparent; color: var(--ink); font-size: 14px; font-variant-numeric: tabular-nums; }
-.cal-years button[aria-pressed="true"] { background: var(--green); color: var(--on-accent); font-weight: 600; }
+.cal-years button[aria-pressed="true"] { background: var(--primary-bg); color: #fff; font-weight: 600; }
 .cal-foot { display: flex; justify-content: flex-end; align-items: center; height: 34px; }
 .cal-foot .link-btn { padding: 6px 12px; border-radius: 16px; }

@@ -8,7 +8,7 @@ const NAME = "found";
 /** Text is searched in these pieces, the same ones the server splits a report into. */
 const BLOCK = "p, li, h1, h2, h3, h4, h5, h6, tr, .lead-label, .src-path";
 /** Shown only in print, or not part of the report's text. */
-const SKIPPED = ".print-toc, .print-followups, #report-fact-seats, button";
+const SKIPPED = ".print-toc, .print-followups, .print-only, #report-fact-seats, button";
 
 interface Block {
   el: Element;
@@ -36,7 +36,7 @@ function blocksOf(root: Element): Block[] {
 }
 
 /** Letters and digits only: Markdown marks, spaces and punctuation differ between the source and the page. */
-const bare = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+export const bare = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 
 function rangeOf(block: Block, from: number, to: number): Range {
   const at = (pos: number, end: boolean) => block.nodes.findLast((n) => (end ? n.start < pos : n.start <= pos))!;
@@ -51,12 +51,12 @@ function rangeOf(block: Block, from: number, to: number): Range {
 export function showFound(root: HTMLElement, find: Find): void {
   const m = matcher(find.q);
   if (!m) return;
-  const blocks = blocksOf(root);
+  const blocks = [...root.querySelectorAll(".report, .pos-list")].flatMap(blocksOf);
   const matched = blocks.filter((b) => m.matches(b.text));
   if ("highlights" in CSS) CSS.highlights.set(NAME, new Highlight(...matched.flatMap((b) => m.ranges(b.text).map(([from, to]) => rangeOf(b, from, to)))));
   const at = bare(find.at);
   const target = (at && (matched.find((b) => bare(b.text).includes(at)) ?? blocks.find((b) => bare(b.text).includes(at)))) || matched[0];
-  const pane = root.closest(".pane-body");
+  const pane = target?.el.closest(".pane-body, .info-body");
   if (!target || !pane) return;
   const box = target.el.getBoundingClientRect();
   const view = pane.getBoundingClientRect();

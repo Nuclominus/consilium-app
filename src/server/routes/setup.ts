@@ -91,7 +91,7 @@ export async function handleSetup(ctx: ServerContext, { req, res, url }: RouteRe
   if (req.method === "POST") {
     const body = SetupSchema.safeParse(await readJson(req));
     if (!body.success) throw new HttpError(400, z.prettifyError(body.error));
-    const { onboarded, sessionsDir, allowAgents } = body.data;
+    const { onboarded, sessionsDir, allowAgents, forecast } = body.data;
     if (sessionsDir !== undefined) {
       if (!opts.sessionsDirChangeable) throw new HttpError(403, "the sessions folder is fixed for this server");
       if (!path.isAbsolute(sessionsDir)) throw new HttpError(400, "sessions folder must be an absolute path");
@@ -102,7 +102,7 @@ export async function handleSetup(ctx: ServerContext, { req, res, url }: RouteRe
       ctx.uploadsReady = ctx.uploads.reset();
     }
     const saved = await writeSettings(
-      { ...(onboarded !== undefined ? { onboarded } : {}), ...(sessionsDir ? { sessionsDir } : {}), ...(allowAgents !== undefined ? { allowAgents } : {}) },
+      { ...(onboarded !== undefined ? { onboarded } : {}), ...(sessionsDir ? { sessionsDir } : {}), ...(allowAgents !== undefined ? { allowAgents } : {}), ...(opts.devTools && forecast !== undefined ? { forecast } : {}) },
       settingsFile,
     );
     return sendJson(res, 200, { onboarded: saved.onboarded === true, sessionsDir: sessions.sessionsDir, allowAgents: saved.allowAgents === true });

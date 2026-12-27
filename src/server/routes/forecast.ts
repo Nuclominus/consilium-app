@@ -6,11 +6,12 @@ import { HttpError, readJson, sendJson } from "../http.js";
 import type { PlannedLaunches } from "../planned.js";
 import { PlannedSchema } from "../schemas.js";
 
-/** GET /api/forecast: past runs to judge a new one by, and the providers that have no subscription limit. */
-export async function handleForecast(ctx: ServerContext, pastRuns: PastRuns, { req, res, parts }: RouteRequest): Promise<void> {
+/** GET /api/forecast: how long past runs took; ?limits=1 adds what they used and the providers that have no subscription limit. */
+export async function handleForecast(ctx: ServerContext, pastRuns: PastRuns, { req, res, url, parts }: RouteRequest): Promise<void> {
   if (parts.length !== 2 || req.method !== "GET") throw new HttpError(404, "not found");
+  if (url.searchParams.get("limits") !== "1") return sendJson(res, 200, { runs: await pastRuns.list(false) });
   const modes = await Promise.all(ALL_PROVIDERS.map((p) => ctx.store.mode(p)));
-  return sendJson(res, 200, { runs: await pastRuns.list(), apiKey: ALL_PROVIDERS.filter((_, i) => modes[i] === "api") });
+  return sendJson(res, 200, { runs: await pastRuns.list(true), apiKey: ALL_PROVIDERS.filter((_, i) => modes[i] === "api") });
 }
 
 /** GET /api/planned; POST /api/planned {at, request}; DELETE /api/planned/:id */

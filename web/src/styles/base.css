@@ -1,24 +1,25 @@
 /*
- * Light theme "Ocean glow" and dark theme "Night ocean" (agent-chat mockups, approved 2026-12-09).
+ * Light and dark themes of the "round table" look (variant E mockups, approved 2026-12-26).
  * Names stay from the first design (--green is the accent, --ink the text) so older views keep working.
  */
 :root {
-  --ground: #f1f5f9;
-  --side: #e5edf5;
-  --side-bg: rgba(229, 237, 245, .75);
-  --app-bg: radial-gradient(900px 420px at 60% -8%, #cfe7ee 0%, rgba(207, 231, 238, 0) 70%), radial-gradient(700px 400px at 100% 100%, #dcebfa 0%, rgba(220, 235, 250, 0) 70%), #f3f6f9;
+  --ground: #eaf1f7;
+  --side: #e2eef7;
+  --side-bg: rgba(226, 238, 247, .74);
+  --app-bg: radial-gradient(760px 460px at 59% 6%, #b4dfe6 0%, rgba(180, 223, 230, 0) 72%), radial-gradient(620px 460px at 102% 102%, #bcd6fb 0%, rgba(188, 214, 251, 0) 72%), radial-gradient(520px 420px at -4% 96%, #e2d5f6 0%, rgba(226, 213, 246, 0) 72%), var(--base);
+  --base: #eff5f9;
   --card: #ffffff;
-  --pane: #ffffff;
-  --mod: #0e7a72;
+  --pane: #f4f8fb;
+  --mod: #0f7068;
   --ink: #0f1d2e;
   --ink-2: #33465c;
-  --muted: #55677d;
-  --line: #d8e1ec;
-  --line-2: #d2dce8;
-  --chip: #e5edf5;
-  --green: #0c746c;
+  --muted: #516479;
+  --line: rgba(30, 64, 100, .13);
+  --line-2: rgba(30, 64, 100, .18);
+  --chip: #e4edf5;
+  --green: #0b6a63;
   --green-dark: #0a5a54;
-  --accent-soft: #daf1ee;
+  --accent-soft: #d8f0ec;
   --blue: #3b6fd8;
   --orange: #c8642a;
   --purple: #7a4fb8;
@@ -32,10 +33,10 @@
   --field: #fff;
   --ghost: transparent;
   --ghost-hover: var(--chip);
-  --titlebar: rgba(229, 237, 245, .9);
-  --user-bubble: #e1eaf3;
-  --shadow: 0 6px 24px rgba(15, 29, 46, .06);
-  --shadow-pop: 0 12px 40px rgba(15, 29, 46, .14);
+  --titlebar: rgba(226, 238, 247, .92);
+  --user-bubble: linear-gradient(135deg, #12324f 0%, #0e7a72 100%);
+  --shadow: 0 1px 2px rgba(15, 40, 70, .07), 0 14px 32px rgba(15, 50, 85, .10);
+  --shadow-pop: 0 24px 64px rgba(5, 25, 50, .24);
   --warn-bg: #fbeee4;
   --warn-line: #f0d3bd;
   --warn-ink: #8a4219;
@@ -51,18 +52,45 @@
   --mark-warn: #a14d14;
   --empty-cell: #f1f5f9;
   --seat-1: #3b6fd8;
-  --seat-2: #b9581f;
+  --seat-2: #b9551d;
   --seat-3: #7a4fb8;
-  --seat-4: #1b8080;
-  --seat-5: #b0457a;
-  --seat-6: #6a7a1f;
+  --seat-4: #b83a7a;
+  --seat-5: #45802f;
+  --seat-6: #1b7da3;
+  --seat-7: #8a6410;
+  --seat-8: #c04540;
+  /* Avatars: white icons stay readable on these in both themes. */
+  --seat-1-bg: linear-gradient(145deg, #5a8cf0, #2f5fc4);
+  --seat-2-bg: linear-gradient(145deg, #c9662b, #a24511);
+  --seat-3-bg: linear-gradient(145deg, #9468d4, #6a3fa8);
+  --seat-4-bg: linear-gradient(145deg, #d95c98, #a9326c);
+  --seat-5-bg: linear-gradient(145deg, #5c9d41, #3a7526);
+  --seat-6-bg: linear-gradient(145deg, #2f9fc4, #176f92);
+  --seat-7-bg: linear-gradient(145deg, #b98a1c, #856008);
+  --seat-8-bg: linear-gradient(145deg, #dc5a55, #a83530);
+  --mod-bg: linear-gradient(145deg, #178a80, #0b655e);
+  --card-bg: linear-gradient(180deg, #fff 0%, #fbfdfe 100%);
+  --card-line: rgba(30, 64, 100, .12);
+  --ctl: #fff;
+  --ctl-line: rgba(30, 64, 100, .16);
+  --ctl-shadow: 0 1px 2px rgba(15, 40, 70, .10);
+  --capsule-shadow: 0 1px 2px rgba(15, 40, 70, .08), 0 6px 18px rgba(15, 50, 85, .12);
+  --sel-shadow: 0 1px 2px rgba(15, 40, 70, .16), 0 3px 8px rgba(15, 40, 70, .10);
+  --primary-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), 0 6px 16px rgba(13, 90, 92, .34);
+  --soft-ctl: rgba(255, 255, 255, .72);
+  --row-active: rgba(255, 255, 255, .8);
+  --row-active-line: rgba(14, 122, 114, .32);
+  --focus-line: #0e7a72;
+  --popover: #fff;
+  --orbit: rgba(14, 90, 120, .13);
+  --track: #dbe7f0;
   --chart-1: #0e7a72;
   --chart-2: #3b6fd8;
   --chart-3: #c8642a;
   --chart-4: #7a4fb8;
-  --chart-5: #b0457a;
-  --chart-6: #6a7a1f;
-  --th-bg: #f1f5f9;
+  --chart-5: #b83a7a;
+  --chart-6: #45802f;
+  --th-bg: transparent;
   color-scheme: light;
   --font: Onest, system-ui, sans-serif;
   --display: Unbounded, Onest, sans-serif;
@@ -71,43 +99,46 @@
   --fast: 160ms;
   --mid: 260ms;
   --slow: 420ms;
+  /* The tab pill, the views it switches and the side panels move together. */
+  --slide: 220ms;
 }
 
 /* Print and PDF export always use the light tokens, whatever theme the window shows. */
 @media screen {
   :root[data-theme="dark"] {
-    --ground: #1b2838;
-    --side: #1e2b3d;
-    --side-bg: rgba(16, 24, 36, .7);
-    --app-bg: radial-gradient(900px 420px at 60% -8%, rgba(46, 120, 170, .38) 0%, rgba(46, 120, 170, 0) 70%), radial-gradient(700px 400px at 100% 100%, rgba(20, 150, 140, .22) 0%, rgba(20, 150, 140, 0) 70%), #0b121c;
-    --card: #152031;
-    --pane: #152031;
-    --mod: #157d74;
-    --ink: #e6edf5;
-    --ink-2: #c0ccda;
-    --muted: #93a3b6;
-    --line: #24344a;
-    --line-2: #2a3a50;
-    --chip: #1e2b3d;
+    --ground: #1f2e43;
+    --side: #16243a;
+    --side-bg: rgba(13, 24, 40, .72);
+    --app-bg: radial-gradient(760px 460px at 59% 6%, rgba(38, 122, 150, .5) 0%, rgba(38, 122, 150, 0) 72%), radial-gradient(620px 460px at 102% 102%, rgba(22, 150, 138, .38) 0%, rgba(22, 150, 138, 0) 72%), radial-gradient(520px 420px at -4% 96%, rgba(98, 72, 170, .34) 0%, rgba(98, 72, 170, 0) 72%), var(--base);
+    --base: #0a121e;
+    --card: #1a283d;
+    --pane: #101b2b;
+    --mod: #0f7068;
+    --ink: #eaf1f8;
+    --ink-2: #c3cfdd;
+    --muted: #9db0c4;
+    --line: rgba(148, 180, 214, .16);
+    --line-2: rgba(160, 195, 230, .22);
+    --chip: #26374f;
     --green: #5fd4c4;
     --green-dark: #9ee6dc;
-    --accent-soft: #12343a;
+    --accent-soft: #203b48;
     --blue: #6f9bff;
     --orange: #f0965a;
     --purple: #b48cf0;
     --danger: #f08a7e;
     --primary: #2a6fb0;
-    --primary-bg: linear-gradient(135deg, #2a6fb0 0%, #0f8077 100%);
+    --primary-bg: linear-gradient(135deg, #2a6fb0 0%, #14857c 100%);
     --on-primary: #fff;
     --on-accent: #0b121c;
     --disabled: #2f3d52;
-    --field: #152031;
+    --field: #101c2d;
     --ghost: transparent;
-    --ghost-hover: #1e2b3d;
-    --titlebar: rgba(11, 18, 28, .9);
-    --user-bubble: #1f3350;
-    --shadow: 0 6px 24px rgba(0, 0, 0, .25);
-    --shadow-pop: 0 12px 40px rgba(0, 0, 0, .45);
+    --ghost-hover: #2a3c55;
+    --titlebar: rgba(13, 24, 40, .92);
+    --user-bubble: linear-gradient(135deg, #2a6fb0 0%, #14857c 100%);
+    --shadow: inset 0 1px 0 rgba(255, 255, 255, .07), 0 2px 4px rgba(0, 0, 0, .25), 0 16px 36px rgba(0, 0, 0, .32);
+    --shadow-pop: 0 24px 64px rgba(0, 0, 0, .5);
     --warn-bg: #3a2516;
     --warn-line: #5a3a22;
     --warn-ink: #f4b98c;
@@ -121,20 +152,35 @@
     --banner-bg: #3a2516;
     --banner-ink: #f4d2b4;
     --mark-warn: #f4b98c;
-    --empty-cell: #1b2838;
-    --seat-1: #3b6fd8;
-    --seat-2: #b9581f;
-    --seat-3: #7a4fb8;
-    --seat-4: #1b8080;
-    --seat-5: #b0457a;
-    --seat-6: #6a7a1f;
+    --empty-cell: #1f2e43;
+    --seat-1: #6f9bff;
+    --seat-2: #f0965a;
+    --seat-3: #b48cf0;
+    --seat-4: #ee7fb5;
+    --seat-5: #86c46a;
+    --seat-6: #5cbfe0;
+    --seat-7: #dbb04a;
+    --seat-8: #f2817b;
+    --card-bg: linear-gradient(180deg, #1c2b40 0%, #16233a 100%);
+    --card-line: rgba(160, 195, 230, .17);
+    --ctl: #22334b;
+    --ctl-line: rgba(160, 195, 230, .2);
+    --ctl-shadow: 0 1px 2px rgba(0, 0, 0, .3);
+    --capsule-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 6px 18px rgba(0, 0, 0, .34);
+    --soft-ctl: rgba(28, 43, 64, .7);
+    --row-active: rgba(95, 212, 196, .15);
+    --row-active-line: rgba(95, 212, 196, .34);
+    --focus-line: #4fb8ae;
+    --popover: #1a2940;
+    --orbit: rgba(140, 200, 220, .15);
+    --track: #2b3d56;
     --chart-1: #2fb3a6;
     --chart-2: #6f98ec;
     --chart-3: #e08a52;
     --chart-4: #a582d8;
-    --chart-5: #d974a6;
-    --chart-6: #a7b84a;
-    --th-bg: rgba(255, 255, 255, .04);
+    --chart-5: #ee7fb5;
+    --chart-6: #86c46a;
+    --th-bg: transparent;
     color-scheme: dark;
   }
 }
@@ -142,18 +188,18 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 
 * { box-sizing: border-box; }
 html, body { margin: 0; color: var(--ink); font-family: var(--font); font-size: 15px; }
-html { background: var(--ground); }
+html { background: var(--base); }
 body { background: var(--app-bg); background-attachment: fixed; min-height: 100vh; }
 a { color: var(--green); }
 a:hover { color: var(--green-dark); }
 button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.92em; background: var(--chip); border-radius: 6px; padding: 1px 5px; }
-:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+:focus-visible { outline: 3px solid var(--focus-line); outline-offset: 2px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .muted { color: var(--muted); }
 .error { background: var(--bad-bg); color: var(--danger); border-radius: 12px; padding: 12px 16px; }
 .section-label { font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
-.card { background: var(--card); border: 1px solid var(--line-2); border-radius: 16px; padding: 20px 22px; }
-.card h2 { margin: 0 0 12px; font-family: var(--display); font-size: 16px; font-weight: 500; }
+.card { background: var(--card-bg); border: 1px solid var(--card-line); border-radius: 20px; padding: 20px 22px; box-shadow: var(--shadow); }
+.card h2 { margin: 0 0 12px; font-family: var(--display); font-size: 16px; font-weight: 600; }
 .empty { padding: 48px 40px; color: var(--muted); }

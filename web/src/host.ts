@@ -11,7 +11,33 @@ export interface UpdateState {
   failed?: boolean;
 }
 
+/** One line of a native menu; without `id` it does nothing. */
+export interface NativeMenuItem {
+  id?: string;
+  label?: string;
+  type?: "separator";
+  enabled?: boolean;
+  checked?: boolean;
+  /** Tooltip. */
+  hint?: string;
+  submenu?: NativeMenuItem[];
+}
+
 export interface ConsiliumHost {
+  /** Shows a macOS menu at a point of the page; the picked item's id, or null. */
+  popupMenu?: (items: NativeMenuItem[], at: { x: number; y: number }) => Promise<string | null>;
+  /** Opens the settings window (one for the whole app), on a section if given. */
+  openSettings?: (section?: string) => Promise<void>;
+  /** From the settings window: opens a page in the main window. */
+  openPage?: (path: string) => Promise<void>;
+  /** From the settings window: something the main window shows has changed on the server. */
+  settingsChanged?: () => void;
+  /** The settings window changed something this page shows; returns an unsubscribe function. */
+  onSettingsChanged?: (listener: () => void) => () => void;
+  /** Shows the sessions folder in Finder. */
+  revealSessionsDir?: () => Promise<boolean>;
+  /** Asks for updates now; the app shows the answer. Absent where it cannot update itself. */
+  checkForUpdates?: () => Promise<boolean>;
   /** Native file/folder picker; returns absolute paths. */
   pickPaths?: (opts: { files: boolean; folders: boolean }) => Promise<string[]>;
   /** Path of a dropped File (Electron), so it is read in place instead of uploaded. */
@@ -51,6 +77,8 @@ export interface ConsiliumHost {
   platform?: string;
   /** The macOS version, for the bug report. */
   systemVersion?: string;
+  /** The page zoom of the desktop window. */
+  zoom?: () => number;
 }
 
 declare global {

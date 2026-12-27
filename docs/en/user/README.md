@@ -29,6 +29,7 @@ The agents run on your subscriptions (or on an API key), and everything happens 
 | [8. Calls from other agents](08-agents-mcp.md) | How Claude Code, Codex or Antigravity CLI start a consilium themselves |
 | [9. Privacy and security](09-privacy.md) | What agents can and cannot do, where your data lives |
 | [10. Decisions](10-decisions.md) | What you decided after the reports, reminders and whether it came true |
+| [11. Settings](11-settings.md) | Theme, language, agents, the sessions folder, limits, calls by agents |
 
 The screenshots in these sections were taken in demo mode, so the answer texts in them are placeholders.
 

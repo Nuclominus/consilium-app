@@ -1,5 +1,5 @@
 /* Motion: state changes ease instead of jumping */
-.btn, .pill, .chip, .session-link, .side-link, .side-icon, .rail-btn, .menu-item, .scen-item, .icon-btn, .send-btn, .panel-pill, .scenario-pill, .result-card, .starters button, .ctx-chip, .seg > * {
+.btn, .pill, .chip, .session-link, .side-link, .side-icon, .rail-btn, .menu-item, .scen-item, .icon-btn, .send-btn, .panel-pill, .scenario-pill, .result-card, .starters button, .ctx-chip, .seg > a, .seg > button {
   transition: background-color var(--mid) var(--ease), color var(--mid) var(--ease), border-color var(--mid) var(--ease),
     box-shadow var(--mid) var(--ease), opacity var(--mid) var(--ease), transform var(--mid) var(--ease), filter var(--mid) var(--ease);
 }
@@ -24,9 +24,6 @@ html[data-vt="page"]::view-transition-new(root) { animation: var(--mid) var(--ea
 ::view-transition-group(sidebar) { animation: none; }
 /* The settings menu stays open over the sidebar while the theme changes: without its own
    name the sidebar's snapshot is painted above it and the menu blinks out. */
-::view-transition-old(settings-menu) { animation: none; opacity: 0; }
-::view-transition-new(settings-menu) { animation: none; }
-::view-transition-group(settings-menu) { animation: none; }
 
 /* Named only while a space switch runs: a permanent name would lift these parts above the menus
    in every other transition (a panel change drew its menu under the composer). */
@@ -52,15 +49,17 @@ html[data-vt="space"] .starters { view-transition-name: starters; }
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }
 
-/* macOS app window: hidden title bar, so a strip across the top drags the window; traffic lights sit in it. */
-:root { --tb: 0px; }
-html.desktop-mac { --tb: 40px; }
 /*
- * macOS window: a 40px title strip across the whole top. It has its own tinted background and a
- * bottom border, so the draggable area is visible; the sidebar and the page start under it.
- * The dossier window draws its own title bar and opts out.
+ * macOS window: no title bar. Its traffic lights sit over the sidebar, and a strip along the top drags
+ * the window: controls inside it opt out, and a session's own bar takes its place there.
+ * The dossier window draws its own.
  */
-html.desktop-mac body:not(:has(.dossier-page)) { padding-top: var(--tb); }
-html.desktop-mac body::before { content: ""; position: fixed; inset: 0 0 auto 0; height: var(--tb); background: transparent; -webkit-app-region: drag; z-index: 100; }
-html.desktop-mac body:not(:has(.dossier-page))::before { background: var(--titlebar); backdrop-filter: blur(12px); border-bottom: 1px solid var(--line-2); box-sizing: border-box; transition: background-color var(--mid) var(--ease), border-color var(--mid) var(--ease); }
-html.desktop-mac .app { height: calc(100vh - var(--tb)); }
+:root { --tb: 0px; }
+/* The buttons keep their size when the page is zoomed (View › Zoom Out), so the room for them follows the zoom. */
+html.desktop-mac { --tb: calc(40px / var(--zoom, 1)); --rail-w: max(64px, calc(84px / var(--zoom, 1))); }
+html.desktop-mac body:not(:has(.dossier-page))::before { content: ""; position: fixed; inset: 0 0 auto 0; height: var(--tb); -webkit-app-region: drag; pointer-events: none; }
+html.desktop-mac .session-bar { -webkit-app-region: drag; }
+html.desktop-mac :is(a, button, input, textarea, select, label, summary, [role="menu"], [role="dialog"], [role="listbox"], .menu, .modal-back, .side-resizer) { -webkit-app-region: no-drag; }
+html.desktop-mac .sidebar { padding-top: var(--tb); }
+html.desktop-mac .main:not(:has(> .session, > .home)) { padding-top: max(var(--tb), 42px); }
+html.desktop-mac .ob { padding-top: var(--tb); }

@@ -1,5 +1,5 @@
 /* Session context menu: "⋯" on hover or a right click; fixed to the window, since the list scrolls. */
-.session-row { position: relative; display: flex; align-items: stretch; border-radius: 8px; }
+.session-row { position: relative; display: flex; align-items: stretch; border-radius: 12px; }
 .session-row .session-link { flex: 1; min-width: 0; padding-right: 34px; }
 .session-row .branches-fold { position: absolute; left: 1px; top: 4px; margin: 0; z-index: 1; }
 .session-row.has-branches .session-link { padding-left: 27px; }

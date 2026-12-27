@@ -7,7 +7,17 @@ function put(key: string, value: string | null): void {
   if (value === null) saved?.delete(key);
   else saved?.set(key, value);
 }
-host.onViewSetting?.(put);
+
+const watchers = new Map<string, () => void>();
+host.onViewSetting?.((key, value) => {
+  put(key, value);
+  watchers.get(key)?.();
+});
+
+/** Calls back when another window saves this setting. */
+export function watchSetting(key: string, changed: () => void): void {
+  watchers.set(key, changed);
+}
 
 export function readSetting(key: string): string | null {
   if (saved) return saved.get(key) ?? null;

@@ -1,21 +1,32 @@
 import { Skel } from "./Skeleton";
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { RefObject } from "preact";
 import { api } from "../api";
+import { useKept } from "../kept";
+import { AutoHeight } from "./AutoHeight";
+import { Back } from "./Back";
+import { Seg } from "./Seg";
+import { bare, clearFound, showFound } from "../find";
 import { host } from "../host";
-import { buildView, chatTitle, formatDuration, initials, PROVIDER_NAMES, seatColor, seatTitle, type SessionView } from "../model";
+import { buildView, chatTitle, formatDuration, PROVIDER_NAMES, seatTitle, type SessionView } from "../model";
 import { type Find, href, navigate } from "../router";
+import { download, nativeMenus, popup } from "../nativeMenu";
+import { layoutFor, PANEL_KEY, readPanel, writePanel, type PanelState } from "../sessionPanel";
 import { spaceColor } from "../spaces";
+import { useReport } from "../useReport";
+import { readSetting, saveSetting } from "../viewSettings";
 import { isLive, type Decision, type LoggedEvent, type Meta, type SessionDetail, type SessionSummary, type Space } from "../types";
 import { ContextChips, dropHandlers, useContextItems } from "./ContextPicker";
 import { PlusMenu } from "./PlusMenu";
 import { depthLabel, PreviousChips, roundsLabel, SeatStack, type PreviousSession } from "./sessionOptions";
 import { Icon } from "./icons";
+import { SeatAvatar } from "./SeatAvatar";
 import { MapView } from "./MapView";
 import { useMenus } from "./menu";
+import { SessionMenu } from "./SessionMenu";
+import { SessionPanel } from "./SessionPanel";
 import { ApprovedContext, ContextReviewCard, LibrarianCards } from "./ProjectContext";
 import { reportMarkdown } from "../reportHtml";
-import { Fold } from "./Fold";
 import { ReportDecisions } from "./ReportDecisions";
 import { ReportView } from "./ReportView";
 import { ProgressRow, StreamView } from "./StreamView";
@@ -24,6 +35,8 @@ import { t, tn } from "../i18n";
 import { pt } from "../i18n/presets";
 
 type Tab = "stream" | "report" | "map";
+
+const NO_STANCES: Record<string, string> = {};
 
 /** The field under a finished consilium: the next question, or a question to one participant. */
 interface ComposerState {
@@ -36,7 +49,24 @@ interface ComposerState {
   focus: number;
 }
 
-export function SessionPage({ id, tab, find, meta, spaces, sessions, decisions, onDecisionsChanged, onChanged }: { id: string; tab: Tab; /** Where a search result leads. */ find?: Find; meta: Meta | null; spaces: Space[]; sessions: SessionSummary[]; decisions: Decision[]; onDecisionsChanged: () => void; onChanged: () => void }) {
+interface PageProps {
+  id: string;
+  tab: Tab;
+  /** Where a search result leads. */
+  find?: Find;
+  meta: Meta | null;
+  spaces: Space[];
+  sessions: SessionSummary[];
+  decisions: Decision[];
+  onDecisionsChanged: () => void;
+  onChanged: () => void;
+  /** The session was pinned, renamed, moved or deleted (`removed`: its id) from its own menu. */
+  onSessionsChanged: (removed?: string) => void;
+  /** "New question with this report". */
+  onFollowUp: (s: SessionSummary) => void;
+}
+
+export function SessionPage({ id, tab, find, meta, spaces, sessions, decisions, onDecisionsChanged, onChanged, onSessionsChanged, onFollowUp }: PageProps) {
   const [detail, setDetail] = useState<SessionDetail | null>(null);
   const [events, setEvents] = useState<LoggedEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -60,26 +90,74 @@ export function SessionPage({ id, tab, find, meta, spaces, sessions, decisions, 
       },
     );
   };
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+  const [menuError, setMenuError] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const closeMenu = useCallback(() => setMenuAt(null), []);
   const [composer, setComposer] = useState<ComposerState>({ mode: "new", seat: "", focus: 0 });
   useEffect(() => setComposer({ mode: "new", seat: "", focus: 0 }), [id]);
-  // With the report or map open the chat is hidden; this slides it back in as a drawer over the pane.
-  const [drawer, setDrawer] = useState(false);
-  useEffect(() => setDrawer(false), [id, tab]);
+  /** The course of the rounds, beside the report or the map. */
+  const [drawer, setDrawer] = useKept("rounds", false);
+  // Its messages are drawn only while it is open, or still sliding away.
+  const drawerFull = usePresence(drawer);
+  const [panel, setPanel] = useState(() => readPanel(readSetting(PANEL_KEY)));
+  const [peek, setPeek] = useState(false);
+  const page = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = page.current;
+    if (!el) return;
+    setWidth(el.clientWidth);
+    const watch = new ResizeObserver(() => setWidth(el.clientWidth));
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [!detail]);
+  const savePanel = (next: PanelState) => {
+    setPanel(next);
+    saveSetting(PANEL_KEY, writePanel(next));
+  };
+  // A tab is drawn when it is first opened and stays as it was left while another one is open.
+  const opened = useRef(new Set<Tab>());
+  opened.current.add(tab);
+  const lastTab = useRef(tab);
+  const cameFrom = TAB_ORDER.indexOf(tab) === TAB_ORDER.indexOf(lastTab.current) ? undefined : TAB_ORDER.indexOf(tab) > TAB_ORDER.indexOf(lastTab.current) ? "right" : "left";
+  useLayoutEffect(() => {
+    if (lastTab.current === tab) return;
+    lastTab.current = tab;
+    // The whole view moves in: its cards do not also arrive one by one the first time it is drawn.
+    for (const el of page.current?.querySelectorAll<HTMLElement>('.view[data-off="false"] .enter') ?? []) el.style.animation = "none";
+  }, [tab]);
+  /** Where a view waits, or comes from: the side its tab lies on. */
+  const viewProps = (x: Tab) => ({ inert: tab !== x, "data-off": tab !== x, "data-side": tab === x ? cameFrom : TAB_ORDER.indexOf(x) < TAB_ORDER.indexOf(tab) ? "left" : "right" });
+  // The panel slides only once the page is there, not as part of opening it.
   useEffect(() => {
-    if (!drawer) return;
+    if (!detail) return;
+    const timer = setTimeout(() => page.current?.toggleAttribute("data-settled", true), 300);
+    return () => clearTimeout(timer);
+  }, [!detail]);
+  const goTab = (next: Tab) => navigate(href({ page: "session", id, tab: next }));
+  useEffect(() => {
+    setPeek(false);
+    // Over the page it would cover the tab just opened.
+    if (width && layoutFor(width, { chat: true, panel: false, peek: false }).chat === "over") setDrawer(false);
+  }, [tab]);
+  useEffect(() => {
+    if (!drawer && !peek) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setDrawer(false);
+      if (e.key !== "Escape") return;
+      setDrawer(false);
+      setPeek(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawer]);
+  }, [drawer, peek]);
 
-  // "Ask about this" in the search: the chat opens over the found place, addressed to that participant.
+  // "Ask about this" in the search: the chat opens, addressed to that participant.
   const askSeat = detail?.askable?.find((x) => x === find?.ask);
   useEffect(() => {
     if (!askSeat) return;
     setComposer((c) => ({ ...c, mode: "ask", seat: askSeat, focus: c.focus + 1 }));
-    setDrawer(true);
+    goTab("stream");
   }, [askSeat, find]);
 
   const load = () =>
@@ -146,52 +224,61 @@ export function SessionPage({ id, tab, find, meta, spaces, sessions, decisions, 
 
   const view = useMemo(() => buildView(events), [events]);
   const scenario = meta?.scenarios.find((s) => s.id === (detail?.scenario ?? detail?.panel.scenario));
-  const stanceTitles = scenario?.stances ?? {};
+  const stanceTitles = scenario?.stances ?? NO_STANCES;
+  const live = !!detail && isLive(detail.status) && !view.finished;
+  const canAsk = !live && !!detail?.askable?.length && !detail.regenerating;
+  const split = tab !== "stream";
+  const layout = layoutFor(width, { chat: split && drawer, panel: panel.open, peek });
+  const infoShown = usePresence(layout.panel !== "none");
+  /** Stays set in the chat too, so that the page beside the rounds does not widen while it leaves. */
+  const rounds = layoutFor(width, { chat: drawer, panel: false, peek: false }).chat;
+  const report = useReport(detail, view, stanceTitles, canAsk, opened.current.has("report") || infoShown || !!find);
+  // The found place is in a position, and the panel holds those.
+  const foundInPanel = !!find?.at && report.positions.some((p) => bare(p.html.replace(/<[^>]*>/g, "")).includes(bare(find.at)));
+  useEffect(() => {
+    if (!foundInPanel) return;
+    setPanel({ open: true, tab: "positions" });
+    setPeek(true);
+  }, [foundInPanel, find]);
+  const positionsShown = foundInPanel && layout.panel !== "none" && panel.tab === "positions";
+  useEffect(() => {
+    if (!find || !report.html || !page.current) return;
+    showFound(page.current, find);
+    return clearFound;
+  }, [find, report.html, positionsShown]);
 
-  if (error) return <div class="empty error enter">{t("Session not found: {error}", { error })}</div>;
-  // A finished session opens straight on its report (the sidebar links there): the placeholder keeps the
-  // chat hidden as well, so it does not flash in and slide away once the session loads.
-  if (!detail && tab !== "stream")
+  if (error)
     return (
-      <div class="session split">
-        <section class="chat" inert aria-hidden="true" />
-        <section class="pane" aria-busy="true" aria-label={t("Loading the session")}>
-          <header class="pane-head">
-            <Skel w={72} h={32} r={9} />
-            <Skel w="34%" h={20} r={8} />
-            <span class="grow" />
-            <Skel w={190} h={32} r={10} />
-          </header>
-          <div class="pane-body">
-            <div class="session-skel">
-              <Skel w={220} h={12} />
-              <Skel w="58%" h={28} r={8} />
-              <div class="bubble">
-                {[0, 1, 2].map((k) => (
-                  <Skel key={k} w={k === 2 ? "64%" : "100%"} h={13} />
-                ))}
-              </div>
-              {[0, 1].map((i) => (
-                <div class="bubble" key={i}>
-                  <Skel w={160} h={14} />
-                  <Skel w="100%" h={12} />
-                  <Skel w="72%" h={12} />
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-      </div>
+      <>
+        <div class="page-back">
+          <Back sessions={sessions} named />
+        </div>
+        <div class="empty error enter">{t("Session not found: {error}", { error })}</div>
+      </>
     );
+  // A finished session opens straight on its report (the sidebar links there): the placeholder has the
+  // shape of what comes, so nothing flashes in and slides away once the session loads.
   if (!detail)
     return (
-      <div class="session">
-        <section class="chat" aria-busy="true" aria-label={t("Loading the session")}>
-          <header class="session-head">
-            <Skel w="52%" h={24} r={8} />
-            <Skel w={120} h={26} r={13} />
-          </header>
+      <div class="session" aria-busy="true" aria-label={t("Loading the session")}>
+        <header class="session-bar">
+          <div class="bar-start">
+            <Back sessions={sessions} />
+            <Skel w="60%" h={16} r={6} />
+          </div>
+          <Skel w={238} h={38} r={20} />
+          <span class="bar-end">
+            <Skel w={tab === "stream" ? 80 : 190} h={38} r={20} />
+          </span>
+        </header>
+        <div class="session-main">
           <div class="session-skel">
+            {tab !== "stream" && (
+              <>
+                <Skel w={220} h={12} />
+                <Skel w="58%" h={28} r={8} />
+              </>
+            )}
             {[3, 2, 3].map((n, i) => (
               <div class="bubble" key={i}>
                 <Skel w={140} h={13} />
@@ -201,11 +288,10 @@ export function SessionPage({ id, tab, find, meta, spaces, sessions, decisions, 
               </div>
             ))}
           </div>
-        </section>
+        </div>
       </div>
     );
 
-  const live = isLive(detail.status) && !view.finished;
   const phase = live && view.context && (view.context.phase === "preparing" || view.context.phase === "review") ? view.context.phase : null;
   const running = live && !phase;
   const colorOf = (space: string) => spaceColor(spaces, space);
@@ -219,48 +305,26 @@ export function SessionPage({ id, tab, find, meta, spaces, sessions, decisions, 
   ) : null;
   const failed = !!view.failed || detail.status === "failed";
   const stoppedNoReport = detail.status === "stopped" && !view.report;
-  const totalMs = detail.finishedAt ? new Date(detail.finishedAt).getTime() - new Date(detail.startedAt).getTime() : null;
   const ready = ctx?.spaces.filter((l) => l.stage === "ready" || l.stage === "failed").length ?? 0;
-  const status = phase === "preparing" ? (
-    <span class="chip">
-      <span class="live" aria-hidden="true" />
-      {ctx!.spaces.length > 1 ? t("Librarians are preparing the context · {ready} of {total}", { ready, total: ctx!.spaces.length }) : t("The librarian is preparing the context")}
-    </span>
-  ) : phase === "review" ? (
-    <span class="chip warn">{t("Context ready · approve")}</span>
-  ) : running && !detail.elsewhere && view.modelQuestions.size ? (
-    <span class="chip warn">{t("Choose another model")}</span>
-  ) : running ? (
-    <span class="chip">
-      <span class="live" aria-hidden="true" />
-      {view.stopped ? (view.synthesizing ? t("Stopped · the moderator is writing the summary") : t("Stopping…")) : view.synthesizing ? t("The moderator is writing the summary") : view.currentRound < 0 ? t("Deep Research · before round 1") : `${t("Round {n} of {total}", { n: view.currentRound + 1, total: detail.panel.rounds.critique + 1 })} · ${view.currentRound === 0 ? t("independent positions") : t("critique")}`}
-    </span>
-  ) : detail.status === "interrupted" || (detail.resumable && !running) ? (
-    <span class="chip warn">{t("Interrupted")}</span>
-  ) : stoppedNoReport ? (
-    <span class="chip">{t("Stopped")}</span>
-  ) : failed ? (
-    <span class="chip bad">{t("No summary")}</span>
-  ) : (
-    <span class="chip">{t("Finished")}{totalMs !== null ? ` · ${formatDuration(totalMs)}` : ""}</span>
-  );
-  const researchChip = detail.panel.participants.some((p) => p.deep_research) && (
-    <span class="chip research">
-      <Icon name="research" size={15} stroke={2} />
-      {t("Deep Research")}
-    </span>
-  );
-  const seriesChip = detail.series && (
-    <a class="chip series-chip" href={href({ page: "series", id: detail.series.id })} title={t("Open the series")}>
-      <Icon name="repeat" size={15} stroke={2} />
-      {t("Series")}
-    </a>
-  );
-  const split = tab !== "stream";
-  const canAsk = !live && !!detail.askable?.length && !detail.regenerating;
+  const [tone, status] = ((): ["live" | "warn" | "bad" | "", string] => {
+    if (phase === "preparing") return ["live", ctx!.spaces.length > 1 ? t("Librarians are preparing the context · {ready} of {total}", { ready, total: ctx!.spaces.length }) : t("The librarian is preparing the context")];
+    if (phase === "review") return ["warn", t("Context ready · approve")];
+    if (running && !detail.elsewhere && view.modelQuestions.size) return ["warn", t("Choose another model")];
+    if (running) {
+      if (view.stopped) return ["live", view.synthesizing ? t("Stopped · the moderator is writing the summary") : t("Stopping…")];
+      if (view.synthesizing) return ["live", t("The moderator is writing the summary")];
+      if (view.currentRound < 0) return ["live", t("Deep Research · before round 1")];
+      return ["live", `${t("Round {n} of {total}", { n: view.currentRound + 1, total: detail.panel.rounds.critique + 1 })} · ${view.currentRound === 0 ? t("independent positions") : t("critique")}`];
+    }
+    if (detail.status === "interrupted" || detail.resumable) return ["warn", t("Interrupted")];
+    if (stoppedNoReport) return ["", t("Stopped")];
+    if (failed) return ["bad", t("No summary")];
+    return ["", `${t("Finished")}${report.totalMs !== null ? ` · ${formatDuration(report.totalMs)}` : ""}`];
+  })();
   const askFrom = (seat: string) => {
     setComposer((c) => ({ ...c, mode: "ask", seat, focus: c.focus + 1 }));
-    if (split) setDrawer(true);
+    goTab("stream");
+    setPeek(false);
   };
   const ask = async (seat: string, question: string) => {
     await api.ask(id, seat, question);
@@ -268,41 +332,113 @@ export function SessionPage({ id, tab, find, meta, spaces, sessions, decisions, 
   };
   const branchRound = composer.afterRound ?? detail.analysis.rounds.at(-1);
   const branchFrom = (afterRound: number) => setComposer((c) => ({ ...c, mode: "branch", afterRound, focus: c.focus + 1 }));
-  const title = chatTitle({ ...detail, title: view.title ?? detail.title });
+  const summary = sessions.find((s) => s.id === id);
+  const title = chatTitle({ ...detail, title: summary?.title ?? view.title ?? detail.title });
   const tabLink = (t: Tab) => href({ page: "session", id, tab: t });
 
+  const togglePanel = () => {
+    if (layout.panel === "over") setPeek(false);
+    else if (layout.panel === "column") savePanel({ ...panel, open: false });
+    else {
+      const fits = layoutFor(width, { chat: split && drawer, panel: true, peek: false }).panel === "column";
+      if (fits) savePanel({ ...panel, open: true });
+      else setPeek(true);
+    }
+  };
+
   return (
-    <div class={`session${split ? " split" : ""}${split && drawer ? " drawer-open" : ""}`}>
-      <section
-        class="chat"
-        aria-label={t("Consilium progress")}
-        inert={split && !drawer}
-        onClick={(e) => {
-          // A link inside the drawer (the report card, a follow-up) leads to the pane or away: close the drawer.
-          if (drawer && (e.target as HTMLElement).closest("a[href]")) setDrawer(false);
-        }}
-      >
-        <header class="session-head">
-          <h1 title={detail.question}>{title}</h1>
-          {status}
-          {researchChip}
-          {seriesChip}
-          {split && (
-            <button type="button" class="side-icon" onClick={() => setDrawer(false)} aria-label={t("Hide the chat")} title={t("Hide the chat")}>
-              <Icon name="sidebar" />
-            </button>
+    <div class={`session${split ? " split" : ""}`} data-rounds={rounds} data-panel={layout.panel} ref={page}>
+      <header class="session-bar">
+        <div class="bar-start">
+        <Back sessions={sessions} />
+        <div class="bar-title">
+          {renaming ? (
+            <TitleField
+              title={title}
+              onDone={(next) => {
+                setRenaming(false);
+                if (next) void api.updateSession(id, { title: next }).then(() => (onChanged(), load()), (e: Error) => setMenuError(e.message));
+              }}
+            />
+          ) : (
+            <h1 title={detail.question}>{title}</h1>
           )}
-          {!split && (
-            <nav class="seg" aria-label={t("Session sections")}>
-              <a href={tabLink("stream")} aria-current="page">
-                {t("Progress")}
+          <div class="bar-status">
+            <span class={`bar-state ${tone}`} role="status" title={status}>
+              <i aria-hidden="true" />
+              {menuError ?? status}
+            </span>
+            {detail.panel.participants.some((p) => p.deep_research) && (
+              <span class="bar-mark research" title={t("Deep Research")}>
+                <Icon name="research" size={14} stroke={2} />
+                <span class="lbl">{t("Deep Research")}</span>
+              </span>
+            )}
+            {detail.series && (
+              <a class="bar-mark" href={href({ page: "series", id: detail.series.id })} title={t("Open the series")}>
+                <Icon name="repeat" size={14} stroke={2} />
+                <span class="lbl">{t("Series")}</span>
               </a>
-              <a href={tabLink("report")}>{t("Report")}</a>
-              <a href={tabLink("map")}>{t("Positions map")}</a>
-            </nav>
-          )}
-        </header>
-        <StreamView id={id} tab={tab} detail={detail} view={view} running={running} compact={split} stanceTitles={stanceTitles} before={before} waiting={!!phase} onResume={resume} resuming={resuming} resumeError={resumeError} onAskAgain={canAsk && !detail.asking ? (f) => void ask(f.seat, f.question).catch(() => setGeneration((g) => g + 1)) : undefined} onBranch={canAsk ? branchFrom : undefined} branchFrom={canAsk && composer.mode === "branch" ? branchRound : undefined} />
+            )}
+          </div>
+        </div>
+        </div>
+        <Seg as="nav" capsule class="bar-tabs" aria-label={t("Session sections")}>
+          {TABS.map((x) => (
+            <a key={x.id} href={tabLink(x.id)} aria-current={tab === x.id ? "page" : undefined}>
+              {x.label()}
+            </a>
+          ))}
+        </Seg>
+        <div class="bar-end">
+          <div class="bar-tools">
+            {tab === "report" && meta?.devTools && !running && (detail.research?.length || detail.panel.participants.some((p) => p.deep_research)) ? (
+              <RegenerateReport id={id} detail={detail} onStarted={() => setDetail((d) => (d ? { ...d, regenerating: true, regenerateError: undefined } : d))} />
+            ) : null}
+            {split && (
+              <button type="button" class="bar-btn" onClick={() => setDrawer((v) => !v)} aria-expanded={drawer} aria-controls="session-rounds" aria-label={t("Progress")} title={drawer ? t("Hide the progress") : t("Show the progress")}>
+                <Icon name="rounds" size={17} />
+                <span class="lbl">{t("Progress")}</span>
+              </button>
+            )}
+            {tab === "report" && <ReportActions id={id} detail={detail} view={view} running={running} />}
+            <button type="button" class="bar-btn" onClick={togglePanel} aria-expanded={layout.panel !== "none"} aria-controls="session-panel" aria-label={t("Session panel")} title={layout.panel === "none" ? t("Show the panel") : t("Hide the panel")}>
+              <Icon name="panelRight" size={17} />
+            </button>
+            <button
+              type="button"
+              class="bar-btn"
+              aria-haspopup="menu"
+              aria-expanded={!!menuAt}
+              aria-label={t("Session actions")}
+              title={t("Session actions")}
+              disabled={!summary}
+              onClick={(e) => {
+                const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                setMenuError(null);
+                setMenuAt((at) => (at ? null : { x: r.left, y: r.bottom + 6 }));
+              }}
+            >
+              <Icon name="more" size={18} stroke={3} />
+            </button>
+          </div>
+        </div>
+        {menuAt && summary && (
+          <SessionMenu
+            session={summary}
+            at={menuAt}
+            spaces={spaces}
+            devTools={meta?.devTools}
+            onClose={closeMenu}
+            onChanged={onSessionsChanged}
+            onAction={(a) => (a === "rename" ? setRenaming(true) : onFollowUp(summary))}
+          />
+        )}
+      </header>
+      <div class="session-main">
+      <div class="stage">
+      <section class="chat view" aria-label={t("Chat")} {...viewProps("stream")}>
+        {opened.current.has("stream") && <StreamView id={id} tab={tab} detail={detail} view={view} running={running} compact={false} stanceTitles={stanceTitles} before={before} waiting={!!phase} onResume={resume} resuming={resuming} resumeError={resumeError} onAskAgain={canAsk && !detail.asking ? (f) => void ask(f.seat, f.question).catch(() => setGeneration((g) => g + 1)) : undefined} onBranch={canAsk ? branchFrom : undefined} branchFrom={canAsk && composer.mode === "branch" ? branchRound : undefined} />}
         <div class="chat-foot">
           <div>
             {running && !detail.elsewhere && <ProgressRow view={view} startedAt={detail.startedAt} stanceTitles={stanceTitles} />}
@@ -315,60 +451,98 @@ export function SessionPage({ id, tab, find, meta, spaces, sessions, decisions, 
                 </span>
               </div>
             ) : running ? (
-              <NoteComposer id={id} view={view} participants={view.seats.length || detail.panel.participants.length} line={`${pt(scenario?.title) ?? detail.panel.scenario} · ${detail.panel.depth && detail.panel.depth !== "standard" && !detail.panel.participants.some((p) => p.deep_research) ? `${depthLabel(detail.panel.depth).toLowerCase()} · ` : ""}${detail.panel.participants.some((p) => p.deep_research) ? `${t("Deep Research")} · ` : ""}${roundsLabel(detail.panel.rounds.critique)}`} />
+              <NoteComposer id={id} view={view} seats={view.seats.length ? view.seats : detail.panel.participants} line={`${pt(scenario?.title) ?? detail.panel.scenario} · ${detail.panel.depth && detail.panel.depth !== "standard" && !detail.panel.participants.some((p) => p.deep_research) ? `${depthLabel(detail.panel.depth).toLowerCase()} · ` : ""}${detail.panel.participants.some((p) => p.deep_research) ? `${t("Deep Research")} · ` : ""}${roundsLabel(detail.panel.rounds.critique)}`} />
             ) : (
-              <FollowUp detail={detail} meta={meta} compact={split} onStarted={onChanged} view={view} stanceTitles={stanceTitles} state={canAsk ? composer : { ...composer, mode: "new" }} setState={canAsk ? setComposer : undefined} onAsk={ask} />
+              <FollowUp detail={detail} meta={meta} onStarted={onChanged} view={view} stanceTitles={stanceTitles} state={canAsk ? composer : { ...composer, mode: "new" }} setState={canAsk ? setComposer : undefined} onAsk={ask} />
             )}
           </div>
         </div>
       </section>
-      {split && (
-        <section class="pane" aria-label={t("Result")} key="pane">
-          <div class="pane-scrim" aria-hidden="true" onClick={() => setDrawer(false)} />
-          <header class="pane-head">
-            <button type="button" class="pane-chat" onClick={() => setDrawer((v) => !v)} aria-expanded={drawer} title={t("Show the chat")}>
-              <Icon name="sidebar" size={17} />
-              <span class="lbl">{t("Chat")}</span>
-            </button>
-            <span class="pane-div" aria-hidden="true" />
-            <h1 class="pane-title" title={detail.question}>
-              {title}
-            </h1>
-            <span class="pane-status">
-              {status}
-              {researchChip}
-              {seriesChip}
-            </span>
-            <span class="grow" />
-            <nav class="seg" aria-label={t("Result")}>
-              <a href={tabLink("report")} aria-current={tab === "report" ? "page" : undefined}>
-                {t("Report")}
-              </a>
-              <a href={tabLink("map")} aria-current={tab === "map" ? "page" : undefined}>
-                {t("Positions map")}
-              </a>
-            </nav>
-            {tab === "report" && meta?.devTools && !running && (detail.research?.length || detail.panel.participants.some((p) => p.deep_research)) ? (
-              <RegenerateReport id={id} detail={detail} onStarted={() => setDetail((d) => (d ? { ...d, regenerating: true, regenerateError: undefined } : d))} />
-            ) : null}
-            {tab === "report" && <ReportActions id={id} detail={detail} view={view} running={running} />}
-            <a class="side-icon" href={tabLink("stream")} aria-label={t("Close the pane")} title={t("Close the pane")}>
-              <Icon name="close" />
-            </a>
-          </header>
-          <div class={`pane-body${detail.regenerating ? " regenerating" : ""}`}>
-            {tab === "report" ? <ReportView find={find} detail={detail} view={view} branches={sessions.filter((s) => s.parent?.id === id)} running={running} scenarioTitle={scenario?.title} stanceTitles={stanceTitles} mapHref={tabLink("map")} decisions={!live && view.report ? <ReportDecisions id={id} decisions={decisions} sessions={sessions} meta={meta} onChanged={onDecisionsChanged} /> : null} onAsk={canAsk ? askFrom : undefined} /> : <MapView detail={detail} view={view} stanceTitles={stanceTitles} />}
+      <section
+        class="rounds"
+        id="session-rounds"
+        aria-label={t("Consilium progress")}
+        inert={!split || !drawer}
+        onClick={(e) => layout.chat === "over" && (e.target as HTMLElement).closest("a[href]") && setDrawer(false)}
+      >
+        <header class="chat-head">
+          <h2>{t("Progress")}</h2>
+          <button type="button" class="side-icon" onClick={() => setDrawer(false)} aria-label={t("Hide the progress")} title={t("Hide the progress")}>
+            <Icon name="close" />
+          </button>
+        </header>
+        {drawerFull && <StreamView id={id} tab={tab} detail={detail} view={view} running={running} compact stanceTitles={stanceTitles} waiting={!!phase} />}
+      </section>
+      {PANES.filter((x) => opened.current.has(x)).map((x) => (
+        <section class="pane view" key={x} aria-label={x === "report" ? t("Report") : t("Positions map")} {...viewProps(x)}>
+          <div class={`pane-body ${x}-body${detail.regenerating ? " regenerating" : ""}`}>
+            {x === "report" ? <ReportView detail={detail} report={report} sourcesOpen={!!find} view={view} branches={sessions.filter((s) => s.parent?.id === id)} running={running} scenarioTitle={scenario?.title} stanceTitles={stanceTitles} decisions={!live && view.report ? <ReportDecisions id={id} decisions={decisions} sessions={sessions} meta={meta} onChanged={onDecisionsChanged} /> : null} onAsk={canAsk ? askFrom : undefined} /> : <MapView detail={detail} view={view} stanceTitles={stanceTitles} />}
           </div>
         </section>
+      ))}
+      {split && layout.chat === "over" && <div class="pane-scrim" aria-hidden="true" onClick={() => setDrawer(false)} />}
+      </div>
+      {infoShown && (
+        <aside class="info" inert={layout.panel === "none"} id="session-panel" aria-label={t("Session panel")}>
+          <SessionPanel detail={detail} view={view} report={report} stanceTitles={stanceTitles} running={live} tab={panel.tab} onTab={(next) => savePanel({ ...panel, tab: next })} contents={tab === "report"} find={find} mapHref={tab === "map" ? undefined : tabLink("map")} onAsk={canAsk ? askFrom : undefined} />
+        </aside>
       )}
+      </div>
     </div>
   );
 }
 
-/**
- * The report's one "Export" button: download the report as .md or save it as a PDF, from a menu.
- * The button's label briefly says how the PDF went ("PDF saved").
- */
+/** How long the views and the side panels move: --slide in base.css, and a frame or two more. */
+const SLIDE_MS = 260;
+
+/** True while something is open, and until it has slid away. */
+function usePresence(open: boolean): boolean {
+  const [here, setHere] = useState(open);
+  if (open && !here) setHere(true);
+  useEffect(() => {
+    if (open) return;
+    const timer = setTimeout(() => setHere(false), SLIDE_MS);
+    return () => clearTimeout(timer);
+  }, [open]);
+  return open || here;
+}
+
+const TAB_ORDER: Tab[] = ["stream", "report", "map"];
+const PANES = ["report", "map"] as const;
+const TABS: { id: Tab; label: () => string }[] = [
+  { id: "stream", label: () => t("Chat") },
+  { id: "report", label: () => t("Report") },
+  { id: "map", label: () => t("Positions map") },
+];
+
+/** The title turns into a field in place: Enter or leaving it saves, Escape cancels. */
+function TitleField({ title, onDone }: { title: string; onDone: (title: string | null) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const done = useRef(false);
+  useEffect(() => input.current?.select(), []);
+  const finish = (save: boolean) => {
+    if (done.current) return;
+    done.current = true;
+    const next = input.current?.value.trim() ?? "";
+    onDone(save && next && next !== title ? next : null);
+  };
+  return (
+    <input
+      ref={input}
+      class="bar-rename"
+      autofocus
+      defaultValue={title}
+      maxLength={120}
+      aria-label={t("New session name")}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && !e.isComposing) finish(true);
+        if (e.key === "Escape") finish(false);
+      }}
+      onBlur={() => finish(true)}
+    />
+  );
+}
+
 /** Dev builds: has the moderator write the report again from the saved discussion and dossiers. */
 function RegenerateReport({ id, detail, onStarted }: { id: string; detail: SessionDetail; onStarted: () => void }) {
   const [error, setError] = useState<string | null>(null);
@@ -378,7 +552,7 @@ function RegenerateReport({ id, detail, onStarted }: { id: string; detail: Sessi
   return (
     <button
       type="button"
-      class={`side-icon regen-btn${busy ? " busy" : ""}${failure && !busy ? " failed" : ""}`}
+      class={`bar-btn regen-btn${busy ? " busy" : ""}${failure && !busy ? " failed" : ""}`}
       aria-label={label}
       title={label}
       disabled={busy}
@@ -392,6 +566,10 @@ function RegenerateReport({ id, detail, onStarted }: { id: string; detail: Sessi
   );
 }
 
+/**
+ * The report's one "Export" button: download the report as .md or save it as a PDF, from a menu.
+ * Beside the icon it briefly says how the PDF went ("PDF saved").
+ */
 function ReportActions({ id, detail, view, running }: { id: string; detail: SessionDetail; view: ReturnType<typeof buildView>; running: boolean }) {
   const menus = useMenus<"export">();
   const [state, setState] = useState<"idle" | "busy" | "saved" | "failed">("idle");
@@ -415,21 +593,30 @@ function ReportActions({ id, detail, view, running }: { id: string; detail: Sess
       flash("failed");
     }
   };
-  const label = state === "busy" ? t("Preparing PDF…") : state === "saved" ? t("PDF saved") : state === "failed" ? t("Failed") : t("Export");
+  const label = state === "busy" ? t("Preparing PDF…") : state === "saved" ? t("PDF saved") : state === "failed" ? t("Failed") : null;
   const pick = (fn: () => void) => () => {
     menus.set(null);
     fn();
   };
+  const open = async (button: HTMLElement) => {
+    if (!nativeMenus) return menus.toggle("export");
+    menus.set("export");
+    const picked = await popup(
+      [...(detail.reportMd ? [{ id: "md", label: t("Export .md") }] : []), { id: "pdf", label: t("Export PDF"), hint: t("Save the report as PDF") }, { id: "zip", label: t("Export .zip"), hint: t("The whole consilium folder: transcripts, materials, research") }],
+      button,
+    );
+    menus.set(null);
+    if (picked === "md") download(api.reportUrl(id));
+    if (picked === "pdf") void pdf();
+    if (picked === "zip") download(api.archiveUrl(id));
+  };
   return (
     <div class="export-wrap" ref={menus.root as RefObject<HTMLDivElement>}>
-      <button type="button" class="btn ghost small" aria-haspopup="menu" aria-expanded={menus.open === "export"} disabled={state === "busy"} onClick={() => menus.toggle("export")}>
-        <span class="ico-m">
-          <Icon name="download" size={16} />
-        </span>
-        <span class="lbl">{label}</span>
-        <Icon name="chevronDown" size={14} stroke={2} />
+      <button type="button" class="bar-btn" aria-haspopup="menu" aria-expanded={menus.open === "export"} aria-label={t("Export")} title={t("Export")} disabled={state === "busy"} onClick={(e) => void open(e.currentTarget as HTMLElement)}>
+        <Icon name="share" size={17} />
+        <span role="status">{label}</span>
       </button>
-      {menus.open === "export" && (
+      {menus.open === "export" && !nativeMenus && (
         <div class="menu export-menu" role="menu" aria-label={t("Export")}>
           {detail.reportMd && !running && (
             <a class="menu-item" role="menuitem" href={api.reportUrl(id)} download onClick={() => menus.set(null)}>
@@ -480,7 +667,7 @@ function WaitingFoot({ id, phase }: { id: string; phase: "preparing" | "review" 
 }
 
 /** While the consilium runs: a note for everyone, sent before the next critique round. */
-function NoteComposer({ id, view, participants, line }: { id: string; view: ReturnType<typeof buildView>; participants: number; line: string }) {
+function NoteComposer({ id, view, seats, line }: { id: string; view: ReturnType<typeof buildView>; seats: { color?: number }[]; line: string }) {
   const [text, setText] = useState("");
   const [state, setState] = useState<"idle" | "sending" | "queued" | string>("idle");
   const [stopping, setStopping] = useState<"summarize" | "cancel" | null>(null);
@@ -532,8 +719,8 @@ function NoteComposer({ id, view, participants, line }: { id: string; view: Retu
       />
       <div class="composer-bar">
         <span class="panel-pill static">
-          <SeatStack count={participants} />
-          {tn(participants, "{n} participant", "{n} participants")}
+          <SeatStack seats={seats} />
+          {tn(seats.length, "{n} participant", "{n} participants")}
         </span>
         <span class="grow" />
         <span class="composer-hint" role="status">
@@ -572,76 +759,6 @@ function turnCost(detail: SessionDetail, view: SessionView, seat: string): strin
   return points < 1 ? t("less than 1% of the {name} 5-hour limit", { name }) : t("about {p}% of the {name} 5-hour limit", { p: Math.round(points), name });
 }
 
-/** A question to one participant or the moderator: who, the text, and what the turn costs. */
-function AskFields({ detail, view, stanceTitles, state, setState, onAsk }: { detail: SessionDetail; view: SessionView; stanceTitles: Record<string, string>; state: ComposerState; setState: (s: ComposerState) => void; onAsk: (seat: string, question: string) => Promise<void> }) {
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const field = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    if (state.focus && state.mode === "ask") field.current?.focus({ preventScroll: true });
-  }, [state.focus, state.mode]);
-  const people = (detail.askable ?? []).map((id) => {
-    const i = view.seats.findIndex((s) => s.id === id);
-    const s = view.seats[i];
-    return s ? { id, title: seatTitle(s, stanceTitles), avatar: initials(pt(s.role.title)), color: seatColor(i) } : { id, title: t("Moderator"), avatar: t("M"), color: null };
-  });
-  const who = people.find((p) => p.id === state.seat) ?? people[0];
-  const waiting = !!detail.asking;
-  const send = async () => {
-    if (!who || !text.trim() || busy || waiting) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await onAsk(who.id, text.trim());
-      setText("");
-    } catch (e) {
-      setError((e as Error).message);
-    }
-    setBusy(false);
-  };
-  if (!who) return null;
-  return (
-    <div class="ask-fields">
-      <div class="ask-who" role="group" aria-label={t("Who to ask")}>
-        {people.map((p) => (
-          <button key={p.id} type="button" class="ask-pill" aria-pressed={p.id === who.id} onClick={() => setState({ ...state, seat: p.id, focus: state.focus + 1 })}>
-            <span class={`avatar xs${p.color ? "" : " mod"}`} aria-hidden="true" style={p.color ? `background:${p.color}` : undefined}>
-              {p.avatar}
-            </span>
-            {p.title}
-          </button>
-        ))}
-      </div>
-      <label for="ask" class="sr-only">
-        {t("Question to a participant")}
-      </label>
-      <textarea
-        id="ask"
-        ref={field}
-        rows={1}
-        value={text}
-        placeholder={t("Ask about their position…")}
-        onInput={(e) => (setText((e.target as HTMLTextAreaElement).value), setError(null))}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-            e.preventDefault();
-            void send();
-          }
-        }}
-      />
-      <div class="composer-bar">
-        <span class={`composer-hint grow${error ? " error" : ""}`} role="status">
-          {error ? t("Failed: {error}", { error }) : waiting ? t("Wait for the answer to ask the next question") : `${t("One turn: {name}", { name: who.title })} · ${turnCost(detail, view, who.id)}`}
-        </span>
-        <button type="button" class="send-btn" aria-label={t("Ask: {name}", { name: who.title })} disabled={!text.trim() || busy || waiting} onClick={() => void send()}>
-          {busy || waiting ? <span class="dots" style="--c:currentColor"><i /><i /><i /></span> : <Icon name="send" stroke={2.2} />}
-        </button>
-      </div>
-    </div>
-  );
-}
-
 const BRANCH_ROUNDS = [1, 2, 3];
 
 /** What the branch costs: a turn of every participant in each round, then the moderator's checks and report. */
@@ -663,93 +780,9 @@ function branchCost(detail: SessionDetail, view: SessionView, rounds: number): s
   return t("About {list} of the 5-hour limit", { list });
 }
 
-interface BranchFieldsProps {
-  detail: SessionDetail;
-  view: SessionView;
-  state: ComposerState;
-  setState: (s: ComposerState) => void;
-  rounds: number;
-  menuOpen: boolean;
-  onMenu: () => void;
-  onStarted: () => void;
-}
-
-/** "What if": the round to branch after, the new condition, and what it costs. */
-function BranchFields({ detail, view, state, setState, rounds, menuOpen, onMenu, onStarted }: BranchFieldsProps) {
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const field = useRef<HTMLTextAreaElement>(null);
-  const active = state.mode === "branch";
-  useEffect(() => {
-    if (state.focus && active) field.current?.focus({ preventScroll: true });
-  }, [state.focus, active]);
-  const available = detail.analysis.rounds;
-  const from = state.afterRound ?? available.at(-1);
-  if (from === undefined) return null;
-  const send = async () => {
-    if (!text.trim() || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const { id } = await api.branch(detail.id, { afterRound: from, note: text.trim(), rounds });
-      onStarted();
-      navigate(href({ page: "session", id, tab: "stream" }));
-    } catch (e) {
-      setError((e as Error).message);
-      setBusy(false);
-    }
-  };
-  return (
-    <div class="ask-fields">
-      <div class="ask-who branch-rounds" role="group" aria-label={t("Branch after")}>
-        <span class="composer-hint" aria-hidden="true">
-          {t("Branch after")}
-        </span>
-        {available.map((r) => (
-          <button key={r} type="button" class="ask-pill" aria-pressed={r === from} onClick={() => setState({ ...state, afterRound: r, focus: state.focus + 1 })}>
-            {t("Round {n}", { n: r + 1 })}
-          </button>
-        ))}
-      </div>
-      <label for="branch-note" class="sr-only">
-        {t("What changes")}
-      </label>
-      <textarea
-        id="branch-note"
-        ref={field}
-        rows={1}
-        maxLength={4000}
-        value={text}
-        placeholder={t("What if… A new condition or fact")}
-        onInput={(e) => (setText((e.target as HTMLTextAreaElement).value), setError(null))}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-            e.preventDefault();
-            void send();
-          }
-        }}
-      />
-      <div class="composer-bar">
-        <button type="button" class="ask-btn rounds-btn" aria-haspopup="menu" aria-expanded={menuOpen} onClick={onMenu}>
-          {tn(rounds, "{n} more critique round", "{n} more critique rounds")}
-          <Icon name="chevronDown" size={12} stroke={2} />
-        </button>
-        <span class={`composer-hint grow${error ? " error" : ""}`} role="status">
-          {error ? t("Failed: {error}", { error }) : branchCost(detail, view, rounds)}
-        </span>
-        <button type="button" class="send-btn" aria-label={t("Start the branch")} title={t("Start the branch")} disabled={!text.trim() || busy} onClick={() => void send()}>
-          {busy ? <span class="dots" style="--c:currentColor"><i /><i /><i /></span> : <Icon name="send" stroke={2.2} />}
-        </button>
-      </div>
-    </div>
-  );
-}
-
 interface FollowUpProps {
   detail: SessionDetail;
   meta: Meta | null;
-  compact: boolean;
   onStarted: () => void;
   view: SessionView;
   stanceTitles: Record<string, string>;
@@ -760,16 +793,32 @@ interface FollowUpProps {
 }
 
 /** After the summary: the next question to the same panel, a question to one of its participants, or a "what if" branch. */
-function FollowUp({ detail, meta, compact, onStarted, view, stanceTitles, state, setState, onAsk }: FollowUpProps) {
+function FollowUp({ detail, meta, onStarted, view, stanceTitles, state, setState, onAsk }: FollowUpProps) {
   const { mode } = state;
   const [rounds, setRounds] = useState(1);
-  const [text, setText] = useState("");
+  const [text, setText] = useKept("question", "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [drag, setDrag] = useState(false);
   const ctx = useContextItems();
   const menus = useMenus<"plus" | "rounds">();
-  useEffect(() => menus.set(null), [mode]);
+  useEffect(() => {
+    menus.set(null);
+    setError(null);
+  }, [mode]);
+  const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (state.focus) field.current?.focus({ preventScroll: true });
+  }, [state.focus, mode]);
+  const people = (detail.askable ?? []).map((id) => {
+    const s = view.seats.find((x) => x.id === id);
+    return { id, title: s ? seatTitle(s, stanceTitles) : t("Moderator"), role: s?.role ?? ("moderator" as const), color: s?.color };
+  });
+  const who = people.find((p) => p.id === state.seat) ?? people[0];
+  const available = detail.analysis.rounds;
+  const from = state.afterRound ?? available.at(-1);
+  const waiting = mode === "ask" && !!detail.asking;
+  const blocked = !text.trim() || busy || (mode === "new" ? ctx.busy : mode === "ask" ? !who || waiting : from === undefined);
   const panel = meta?.panels.find((p) => p.name === detail.panelName || p.id === detail.panelName);
   // The answer to this question is the natural context for the next one.
   const [previous, setPrevious] = useState<PreviousSession[]>([]);
@@ -780,9 +829,35 @@ function FollowUp({ detail, meta, compact, onStarted, view, stanceTitles, state,
     setPrevious((l) => (l.some((p) => p.id === detail.id) ? l : [{ id: detail.id, question: detail.question, ...(detail.title ? { title: detail.title } : {}) }, ...l]));
   }, [detail.reportMd]);
 
+  const askWho = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await onAsk(who!.id, text.trim());
+      setText("");
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(false);
+  };
+  const startBranch = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const { id } = await api.branch(detail.id, { afterRound: from!, note: text.trim(), rounds });
+      setText("");
+      onStarted();
+      navigate(href({ page: "session", id, tab: "stream" }));
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
   const send = async (e?: Event) => {
     e?.preventDefault();
-    if (!text.trim() || busy || ctx.busy) return;
+    if (blocked) return;
+    if (mode === "ask") return askWho();
+    if (mode === "branch") return startBranch();
     if (!panel) return setError(t("This panel is no longer among the presets. Ask the question from the home screen."));
     setBusy(true);
     setError(null);
@@ -791,7 +866,7 @@ function FollowUp({ detail, meta, compact, onStarted, view, stanceTitles, state,
       const { id } = await api.start({
         question: text.trim(),
         panel: panel.id,
-        participants: detail.panel.participants.map(({ id, provider, role, model, stance, deep_research }) => ({ id, provider, role, ...(model ? { model } : {}), ...(stance ? { stance } : {}), ...(deep_research ? { deep_research } : {}) })),
+        participants: detail.panel.participants.map(({ id, provider, role, model, stance, deep_research, color }) => ({ id, provider, role, ...(color !== undefined ? { color } : {}), ...(model ? { model } : {}), ...(stance ? { stance } : {}), ...(deep_research ? { deep_research } : {}) })),
         ...(detail.panel.scenario !== panel.scenario ? { scenario: detail.panel.scenario } : {}),
         // A branch may have run more critique rounds than a new consilium allows.
         rounds: Math.min(5, detail.panel.rounds.critique),
@@ -802,6 +877,7 @@ function FollowUp({ detail, meta, compact, onStarted, view, stanceTitles, state,
         ...(previous.length ? { previous: previous.map((p) => p.id) } : {}),
         ...ctx.request(),
       });
+      setText("");
       onStarted();
       navigate(href({ page: "session", id, tab: "stream" }));
     } catch (err) {
@@ -810,43 +886,75 @@ function FollowUp({ detail, meta, compact, onStarted, view, stanceTitles, state,
     }
   };
 
+  const MODES: { id: ComposerState["mode"]; label: string }[] = [
+    { id: "new", label: t("New consilium") },
+    { id: "ask", label: t("Ask a participant") },
+    { id: "branch", label: t("What if") },
+  ];
+  const words = {
+    new: { label: t("Next question"), placeholder: t("Ask the next question with the same lineup…"), send: t("Convene the consilium") },
+    ask: { label: t("Question to a participant"), placeholder: t("Ask about their position…"), send: t("Ask: {name}", { name: who?.title ?? "" }) },
+    branch: { label: t("What changes"), placeholder: t("What if… A new condition or fact"), send: t("Start the branch") },
+  }[mode];
+  const hint = mode === "ask" ? (waiting ? t("Wait for the answer to ask the next question") : who ? `${t("One turn: {name}", { name: who.title })} · ${turnCost(detail, view, who.id)}` : "") : mode === "branch" ? branchCost(detail, view, rounds) : "";
+
   return (
     <form class="composer-wrap" style="width:100%" ref={menus.root as RefObject<HTMLFormElement>} onSubmit={(e) => void send(e)}>
       <div class={`composer compact${setState ? " modes" : ""}${drag ? " drag" : ""}`} {...(mode !== "new" ? {} : dropHandlers(ctx, setDrag))}>
         {setState && (
           <div class="composer-modes">
-            <span class="seg" role="group" aria-label={t("What to ask")}>
-              <button type="button" aria-pressed={mode === "new"} onClick={() => setState({ ...state, mode: "new" })}>
-                {t("New consilium")}
-              </button>
-              <button type="button" aria-pressed={mode === "ask"} onClick={() => setState({ ...state, mode: "ask", focus: state.focus + 1 })}>
-                {t("Ask a participant")}
-              </button>
-              <button type="button" aria-pressed={mode === "branch"} onClick={() => setState({ ...state, mode: "branch", focus: state.focus + 1 })}>
-                {t("What if")}
-              </button>
-            </span>
+            <Seg as="span" role="group" aria-label={t("What to ask")}>
+              {MODES.map((m) => (
+                <button key={m.id} type="button" aria-pressed={mode === m.id} onClick={() => setState({ ...state, mode: m.id, focus: state.focus + 1 })}>
+                  {m.label}
+                </button>
+              ))}
+            </Seg>
             <span class={`composer-hint mode-note${mode !== "new" ? " on" : ""}`} aria-hidden={mode === "new"}>
               {mode === "branch" ? t("This chat stays as is") : t("The report stays as is")}
             </span>
           </div>
         )}
-        <Fold open={mode === "new"}>
-        <div class="composer-body">
-        {(ctx.items.length > 0 || previous.length > 0) && (
-          <div class="ctx-chips">
-            <PreviousChips items={previous} current={detail.id} onRemove={(pid) => setPrevious((l) => l.filter((p) => p.id !== pid))} />
-            <ContextChips ctx={ctx} />
-          </div>
-        )}
+        <AutoHeight>
+          {mode === "new" && (ctx.items.length > 0 || previous.length > 0) && (
+            <div class="ctx-chips composer-extra" key="new">
+              <PreviousChips items={previous} current={detail.id} onRemove={(pid) => setPrevious((l) => l.filter((p) => p.id !== pid))} />
+              <ContextChips ctx={ctx} />
+            </div>
+          )}
+          {mode === "ask" && (
+            <div class="ask-who composer-extra" key="ask" role="group" aria-label={t("Who to ask")}>
+              {people.map((p) => (
+                <button key={p.id} type="button" class="ask-pill" aria-pressed={p.id === who?.id} onClick={() => setState?.({ ...state, seat: p.id, focus: state.focus + 1 })}>
+                  <SeatAvatar role={p.role} color={p.color} size={22} />
+                  {p.title}
+                </button>
+              ))}
+            </div>
+          )}
+          {mode === "branch" && (
+            <div class="ask-who branch-rounds composer-extra" key="branch" role="group" aria-label={t("Branch after")}>
+              <span class="composer-hint" aria-hidden="true">
+                {t("Branch after")}
+              </span>
+              {available.map((r) => (
+                <button key={r} type="button" class="ask-pill" aria-pressed={r === from} onClick={() => setState?.({ ...state, afterRound: r, focus: state.focus + 1 })}>
+                  {t("Round {n}", { n: r + 1 })}
+                </button>
+              ))}
+            </div>
+          )}
+        </AutoHeight>
         <label for="fq" class="sr-only">
-          {t("Next question")}
+          {words.label}
         </label>
         <textarea
           id="fq"
+          ref={field}
           rows={1}
+          {...(mode === "new" ? {} : { maxLength: 4000 })}
           value={text}
-          placeholder={compact ? t("Next question with the same lineup…") : t("Ask the next question with the same lineup…")}
+          placeholder={words.placeholder}
           onInput={(e) => (setText((e.target as HTMLTextAreaElement).value), setError(null))}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -856,30 +964,30 @@ function FollowUp({ detail, meta, compact, onStarted, view, stanceTitles, state,
           }}
         />
         <div class="composer-bar">
-          <button type="button" class="icon-btn" aria-label={t("Add context")} aria-expanded={menus.open === "plus"} onClick={() => menus.toggle("plus")}>
-            <Icon name="plus" stroke={2} />
-          </button>
-          <span class="grow" />
-          <span class="panel-pill static" title={pt(detail.panelName)}>
-            <SeatStack count={detail.panel.participants.length} />
-            {t("Same lineup")}
+          {mode === "new" && (
+            <button key="plus" type="button" class="icon-btn" aria-label={t("Add context")} aria-expanded={menus.open === "plus"} onClick={() => menus.toggle("plus")}>
+              <Icon name="plus" stroke={2} />
+            </button>
+          )}
+          {mode === "branch" && (
+            <button key="rounds" type="button" class="ask-btn rounds-btn" aria-haspopup="menu" aria-expanded={menus.open === "rounds"} onClick={() => menus.toggle("rounds")}>
+              {tn(rounds, "{n} more critique round", "{n} more critique rounds")}
+              <Icon name="chevronDown" size={12} stroke={2} />
+            </button>
+          )}
+          <span key="hint" class={`composer-hint grow${error && mode !== "new" ? " error" : ""}`} role="status">
+            {error && mode !== "new" ? t("Failed: {error}", { error }) : hint}
           </span>
-          <button type="submit" class="send-btn" aria-label={t("Convene the consilium")} disabled={!text.trim() || busy || ctx.busy}>
-            {busy ? <span class="dots" style="--c:currentColor"><i /><i /><i /></span> : <Icon name="send" stroke={2.2} />}
+          {mode === "new" && (
+            <span key="lineup" class="panel-pill static" title={pt(detail.panelName)}>
+              <SeatStack seats={detail.panel.participants} />
+              {t("Same lineup")}
+            </span>
+          )}
+          <button key="send" type="submit" class="send-btn" aria-label={words.send} title={words.send} disabled={blocked}>
+            {busy || waiting ? <span class="dots" style="--c:currentColor"><i /><i /><i /></span> : <Icon name="send" stroke={2.2} />}
           </button>
         </div>
-        </div>
-        </Fold>
-        {setState && (
-          <Fold open={mode === "ask"}>
-            <AskFields detail={detail} view={view} stanceTitles={stanceTitles} state={state} setState={setState} onAsk={onAsk} />
-          </Fold>
-        )}
-        {setState && (
-          <Fold open={mode === "branch"}>
-            <BranchFields detail={detail} view={view} state={state} setState={setState} rounds={rounds} menuOpen={menus.open === "rounds"} onMenu={() => menus.toggle("rounds")} onStarted={onStarted} />
-          </Fold>
-        )}
       </div>
       {menus.open === "rounds" && (
         <div class="menu up rounds-menu" role="menu" aria-label={t("Critique rounds")}>

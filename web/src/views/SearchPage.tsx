@@ -4,10 +4,11 @@ import { api } from "../api";
 import { placeOf } from "../find";
 import { locale, t, tn } from "../i18n";
 import { pt } from "../i18n/presets";
-import { chatTitle, initials, PROVIDER_NAMES, seatColor } from "../model";
+import { chatTitle, PROVIDER_NAMES } from "../model";
 import { href, type Route, type SearchKind } from "../router";
 import type { FoundSession, SearchHit, SearchResult } from "../types";
 import { Icon } from "./icons";
+import { SeatAvatar } from "./SeatAvatar";
 import { sessionHref } from "./Sidebar";
 import { Skel } from "./Skeleton";
 
@@ -70,7 +71,7 @@ export function SearchPage({ route }: { route: Extract<Route, { page: "search" }
 
   // The address keeps the search, so going back from a report returns to it.
   useEffect(() => {
-    history.replaceState(null, "", href({ page: "search", q: q.trim(), kind, id: picked }));
+    history.replaceState(history.state, "", href({ page: "search", q: q.trim(), kind, id: picked }));
   }, [q, kind, picked]);
 
   const query = q.trim();
@@ -213,8 +214,8 @@ function Preview({ f, hits, q }: { f: FoundSession; hits: SearchHit[]; q: string
             {mine.slice(0, SHOWN).map((h, i) => (
               <a key={i} class="found-place" href={placeHref(f, h, q)} title={f.session.hasReport ? t("Open at this place") : t("Open the session")}>
                 {h.seat && (
-                  <span class="avatar sm" style={`background:${seatColor(h.seat.index)}`} title={pt(h.seat.title)}>
-                    {initials(pt(h.seat.title) ?? "")}
+                  <span title={pt(h.seat.title)}>
+                    <SeatAvatar role={{ id: h.seat.role, title: h.seat.title, icon: h.seat.icon }} color={h.seat.color} size={28} />
                   </span>
                 )}
                 <span>

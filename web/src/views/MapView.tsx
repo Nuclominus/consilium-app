@@ -1,12 +1,14 @@
 import { Fragment } from "preact";
-import { initials, seatColor, seatTitle, type SessionView } from "../model";
+import { providerLine, seatColor, seatTitle, type SessionView } from "../model";
+import { roleIcon } from "../roleIcons";
 import type { SessionDetail } from "../types";
 import { t } from "../i18n";
-import { pt } from "../i18n/presets";
+import { Dot } from "./ReportFacts";
+import { RoundTable } from "./RoundTable";
+import { SeatAvatar } from "./SeatAvatar";
+import { Trail } from "./Trail";
 
 const pct = (c: number) => `${Math.round(c * 100)}%`;
-/** Keeps the dots inside the rounded track. */
-const at = (c: number) => `${4 + c * 92}%`;
 
 export function MapView({ detail, view, stanceTitles }: { detail: SessionDetail; view: SessionView; stanceTitles: Record<string, string> }) {
   const a = detail.analysis;
@@ -19,106 +21,92 @@ export function MapView({ detail, view, stanceTitles }: { detail: SessionDetail;
   const moved = a.mostMoved;
   const roundName = (r: number) => (r === 0 ? t("Opening") : t("Critique {n}", { n: r }));
 
+  const consensus = a.consensus ?? [];
+
   return (
     <div class="map enter">
-      <div class="legend" aria-label={t("Participants")}>
-        {seats.map((s, i) => (
-          <span key={s.id}>
-            <i style={`background:${seatColor(i)}`} />
-            {seatTitle(s, stanceTitles)}
-          </span>
-        ))}
-        <span class="grow" />
-        <span class="muted">{t("hollow circle: opening · filled: final")}</span>
-      </div>
-
-      <section class="map-card">
-        <div class="head">
-          <h2>{t("How confidence changed")}</h2>
-          <span class="muted" style="font-size:12px">
-            0% · 50% · 100%
-          </span>
-        </div>
-        {seats.map((s, i) => {
-          const points = (a.confidence[s.id] ?? []).map((c, ri) => ({ c, round: a.rounds[ri]! })).filter((p): p is { c: number; round: number } => p.c !== null && p.c !== undefined);
-          if (points.length === 0) return null;
-          const color = seatColor(i);
-          const lo = Math.min(...points.map((p) => p.c));
-          const hi = Math.max(...points.map((p) => p.c));
-          const first = points[0]!;
-          const last = points.at(-1)!;
-          return (
-            <div class="trail-row" key={s.id}>
-              <span class="name" title={seatTitle(s, stanceTitles)}>
-                {seatTitle(s, stanceTitles)}
+      <h2>{t("Participants")}</h2>
+      <section class="map-card map-seats">
+        <RoundTable size={104} panel={detail.id} seats={seats.map((s) => ({ id: s.id, color: s.color, icon: roleIcon(s.role), label: title(s.id) }))} />
+        <ul>
+          {seats.map((s) => (
+            <li key={s.id}>
+              <SeatAvatar role={s.role} color={s.color} size={34} ring confidence={(a.confidence[s.id] ?? []).filter((c) => typeof c === "number").at(-1) ?? 0} />
+              <span class="col-text">
+                <b class="one-line">{title(s.id)}</b>
+                <span class="one-line">{providerLine(s.provider, s.usedModel ?? s.model)}</span>
               </span>
-              <span class="trail" role="img" aria-label={`${seatTitle(s, stanceTitles)}: ${points.map((p) => `${roundName(p.round)} ${pct(p.c)}`).join(", ")}`}>
-                <span class="line" style={`left:${at(lo)};width:${(hi - lo) * 92}%;background:${color}`} />
-                {points.map((p, k) => (
-                  <span
-                    key={p.round}
-                    class={`pt${k === 0 ? " first" : ""}${k === points.length - 1 && points.length > 1 ? " last" : ""}`}
-                    style={`left:${at(p.c)};border-color:${color};${k === points.length - 1 && points.length > 1 ? `background:${color}` : ""}`}
-                    title={`${roundName(p.round)}: ${pct(p.c)}`}
-                  />
-                ))}
-              </span>
-              <span class="val">{points.length > 1 ? `${pct(first.c)} → ${pct(last.c)}` : pct(first.c)}</span>
-            </div>
-          );
-        })}
-        {moved && Math.abs(moved.delta) >= 0.05 && (
-          <span class="muted" style="font-size:13px">
-            {t("{name} moved the most: {delta} pp of confidence.", { name: title(moved.seat), delta: `${moved.delta > 0 ? "+" : ""}${Math.round(moved.delta * 100)}` })}
-          </span>
-        )}
-      </section>
-
-      {a.consensus && a.consensus.length > 0 && (
-        <section class="map-card">
-          <div class="head">
-            <h2>{t("Consensus by round")}</h2>
-            <span class="muted" style="font-size:12px">
-              {t("average confidence × how little positions moved")}
-            </span>
-          </div>
-          {a.consensus.map((c) => (
-            <div class="trail-row" key={c.round}>
-              <span class="name">{roundName(c.round)}</span>
-              <span class="trail" role="img" aria-label={`${roundName(c.round)}: ${pct(c.score)}`}>
-                <span class="bar" style={`width:${Math.max(c.score * 100, 2)}%`} />
-              </span>
-              <span class="val" title={t("average confidence {c}, changed conclusion: {n} of {total}, refined: {r}", { c: pct(c.avgConfidence), n: c.changed, total: c.total, r: c.refined ?? 0 })}>
-                {pct(c.score)}
-              </span>
-            </div>
+            </li>
           ))}
-          <span class="muted" style="font-size:12px;line-height:1.4">
-            {t("A hint for the moderator, not a vote: it rises when participants are sure and stop changing their minds.")}
-          </span>
-        </section>
-      )}
+        </ul>
+      </section>
 
       <div class="map-grid">
         <section class="map-card">
-          <h2>{t("Who agrees with whom")}</h2>
+          <h2>{t("How confidence changed")}</h2>
+          {seats.map((s) => {
+            const points = (a.confidence[s.id] ?? []).map((c, ri) => ({ c, round: a.rounds[ri]! })).filter((p): p is { c: number; round: number } => p.c !== null && p.c !== undefined);
+            if (points.length === 0) return null;
+            const label = points.map((p) => `${roundName(p.round)} ${pct(p.c)}`);
+            return (
+              <div class="rail-trail" key={s.id}>
+                <div class="rail-trail-head">
+                  <Dot color={seatColor(s.color)} />
+                  <span class="name">{title(s.id)}</span>
+                  <span class="val">{points.length > 1 ? `${pct(points[0]!.c)} → ${pct(points.at(-1)!.c)}` : pct(points[0]!.c)}</span>
+                </div>
+                <Trail color={seatColor(s.color)} points={points.map((p) => p.c)} label={`${title(s.id)}: ${label.join(", ")}`} titles={label} />
+              </div>
+            );
+          })}
+          <span class="map-note">
+            {t("hollow circle: opening · filled: final")}
+            {moved && Math.abs(moved.delta) >= 0.05 && (
+              <>
+                <br />
+                {t("{name} moved the most: {delta} pp of confidence.", { name: title(moved.seat), delta: `${moved.delta > 0 ? "+" : ""}${Math.round(moved.delta * 100)}` })}
+              </>
+            )}
+          </span>
+        </section>
+
+        {consensus.length > 0 && (
+          <section class="map-card">
+            <h2 title={t("average confidence × how little positions moved")}>{t("Consensus by round")}</h2>
+            <div class="columns">
+              {consensus.map((c, i) => (
+                <div class={`column${i === consensus.length - 1 ? " last" : ""}`} key={c.round} title={t("average confidence {c}, changed conclusion: {n} of {total}, refined: {r}", { c: pct(c.avgConfidence), n: c.changed, total: c.total, r: c.refined ?? 0 })}>
+                  <b>{pct(c.score)}</b>
+                  <i style={`height:${Math.max(c.score * 124, 6)}px`} />
+                  <span>{roundName(c.round)}</span>
+                </div>
+              ))}
+            </div>
+            <span class="map-note">{t("A hint for the moderator, not a vote: it rises when participants are sure and stop changing their minds.")}</span>
+          </section>
+        )}
+      </div>
+
+        <h2>{t("Who agrees with whom")}</h2>
+        <section class="map-card">
           {a.rounds.length < 2 ? (
             <p class="muted" style="margin:0;font-size:13px">
               {t("Appears after the first critique round.")}
             </p>
           ) : (
             <>
-              <div class="matrix" style={`grid-template-columns: minmax(64px, 1.3fr) repeat(${seats.length}, minmax(0, 1fr))`} role="table" aria-label={t("Participants' agreement")}>
+              <div class="matrix" style={`grid-template-columns: minmax(90px, 1.1fr) repeat(${seats.length}, minmax(0, 1fr))`} role="table" aria-label={t("Participants' agreement")}>
                 <span role="columnheader" />
-                {seats.map((s, i) => (
-                  <span key={s.id} class="col" role="columnheader" style={`--seat:${seatColor(i)}`} title={seatTitle(s, stanceTitles)}>
-                    {initials(pt(s.role.title))}
+                {seats.map((s) => (
+                  <span key={s.id} class="col" role="columnheader" aria-label={seatTitle(s, stanceTitles)} title={seatTitle(s, stanceTitles)}>
+                    {seatTitle(s, stanceTitles)}
                   </span>
                 ))}
                 {seats.map((row) => (
                   <Fragment key={row.id}>
                     <span class="head" role="rowheader" title={seatTitle(row, stanceTitles)}>
-                      {pt(row.role.title)}
+                      <SeatAvatar role={row.role} color={row.color} size={24} />
+                      <span class="one-line">{seatTitle(row, stanceTitles)}</span>
                     </span>
                     {seats.map((col) => {
                       if (col.id === row.id)
@@ -134,7 +122,8 @@ export function MapView({ detail, view, stanceTitles }: { detail: SessionDetail;
                         <span
                           key={col.id}
                           role="cell"
-                          style={share === null ? "background:var(--ground);color:var(--muted)" : `background:${mix(share)};color:${share > 0.6 ? "var(--on-accent)" : "var(--ink)"}`}
+                          class={share === null ? "none" : undefined}
+                          style={share === null ? undefined : `background:${mix(share)}`}
                           title={cell ? t("accepted {a}, rejected {d}", { a: cell.agree, d: cell.disagree }) : t("did not mention")}
                         >
                           {share === null ? "·" : `${cell!.agree}/${total}`}
@@ -151,17 +140,15 @@ export function MapView({ detail, view, stanceTitles }: { detail: SessionDetail;
           )}
         </section>
 
+        <h2>{t("Theses by round")}</h2>
         <section class="map-card">
-          <h2>{t("Theses by round")}</h2>
-          {seats.map((s, i) => {
+          {seats.map((s) => {
             const theses = a.theses[s.id] ?? [];
             const first = theses[0];
             const last = theses.length > 1 ? theses.at(-1) : undefined;
             return (
               <div key={s.id} class="thesis-row">
-                <span class="avatar sm" aria-hidden="true" style={`background:${seatColor(i)}`}>
-                  {initials(pt(s.role.title))}
-                </span>
+                <SeatAvatar role={s.role} color={s.color} size={30} />
                 <div>
                   {first && (
                     <span>
@@ -183,12 +170,11 @@ export function MapView({ detail, view, stanceTitles }: { detail: SessionDetail;
             );
           })}
         </section>
-      </div>
     </div>
   );
 }
 
-/** Pale for disagreement to the accent for agreement. */
+/** From the warm tint of disagreement to the teal of agreement. */
 function mix(share: number): string {
-  return `color-mix(in srgb, var(--green) ${Math.round(share * 100)}%, var(--accent-soft))`;
+  return `color-mix(in srgb, var(--agree) ${Math.round(share * 100)}%, var(--disagree))`;
 }

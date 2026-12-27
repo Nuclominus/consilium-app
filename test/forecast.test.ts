@@ -2,15 +2,22 @@ import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConnectionStore } from "../src/agents/connections.js";
 import { BUILTIN_DIR } from "../src/config/load.js";
 import { pastRun } from "../src/server/forecast.js";
 import { PlannedLaunches } from "../src/server/planned.js";
 import { createConsiliumServer } from "../src/server/server.js";
 import type { SessionRecord } from "../src/session/store.js";
-import { forecastLaunch, type LaunchPlan, type PastRun, type ProviderLimits, replacementFor } from "../src/usage/forecast.js";
+import { forecastLaunch, forecastTime, type LaunchPlan, type PastRun, type ProviderLimits, replacementFor } from "../src/usage/forecast.js";
 import { fakeFactory } from "./fakes/fake-agent.js";
+
+/** Every JSON file the server reads through the shared reader. */
+const filesRead = vi.hoisted((): string[] => []);
+vi.mock("../src/storage/json-file.js", async (original) => {
+  const real = await original<typeof import("../src/storage/json-file.js")>();
+  return { ...real, readJsonFile: (file: string) => (filesRead.push(path.basename(file)), real.readJsonFile(file)) };
+});
 
 const MIN = 60_000;
 const NOW = Date.parse("2026-12-24T12:00:00Z");
@@ -215,9 +222,46 @@ describe("the dev gate", () => {
     await add("cut-limits", JSON.stringify(record({ startedAt: "2026-12-21T10:00:00.000Z", finishedAt: "2026-12-21T10:00:12.000Z" })), '{"spent": [');
     await add("cut", '{"question": "Q', "{}");
     await connections.setMode("gemini", "api");
-    const got = (await (await fetch(`${base}/api/forecast`)).json()) as { runs: PastRun[]; apiKey: string[] };
+    const got = (await (await fetch(`${base}/api/forecast?limits=1`)).json()) as { runs: PastRun[]; apiKey: string[] };
     expect(got.apiKey).toEqual(["gemini"]);
     expect(got.runs.map((r) => r.use.gpt!.fiveHour)).toEqual([undefined, 7]);
+  });
+
+  it("reads and sends no limits until the forecast asks for them", async () => {
+    const { base, sessionsDir } = await serve(true);
+    for (const [i, day] of ["19", "20", "21"].entries()) {
+      const dir = path.join(sessionsDir, `run-${i}`);
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, "transcript.json"), JSON.stringify(record({ startedAt: `2026-12-${day}T10:00:00.000Z`, finishedAt: `2026-12-${day}T10:00:12.000Z` })));
+      await writeFile(path.join(dir, "report.md"), "R");
+      await writeFile(path.join(dir, "limits.json"), JSON.stringify({ spent: [{ provider: "gpt", fiveHour: { points: 7 } }] }));
+    }
+    filesRead.length = 0;
+    const times = (await (await fetch(`${base}/api/forecast`)).json()) as { runs: PastRun[]; apiKey?: string[] };
+    expect(times.apiKey).toBeUndefined();
+    expect(times.runs.map((r) => r.use)).toEqual([{}, {}, {}]);
+    expect(filesRead).not.toContain("limits.json");
+
+    const full = (await (await fetch(`${base}/api/forecast?limits=1`)).json()) as { runs: PastRun[] };
+    expect(full.runs.map((r) => r.use.gpt!.fiveHour)).toEqual([7, 7, 7]);
+    expect(filesRead.filter((f) => f === "limits.json")).toHaveLength(3);
+    const now = { ...plan, rounds: 1, seats: { claude: 1, gpt: 1 } };
+    expect(forecastTime(now, times.runs)).toEqual({ basis: "similar", runs: 3, time: { low: 12_000, high: 12_000 } });
+    expect(forecastLaunch(now, full.runs, [], [], NOW)).toMatchObject(forecastTime(now, times.runs));
+  });
+
+  it("keeps the forecast off until it is turned on, and remembers the choice", async () => {
+    const { base, send } = await serve(true);
+    const forecast = async (at: string) => ((await (await fetch(`${at}/api/meta`)).json()) as { forecast?: boolean }).forecast;
+    expect(await forecast(base)).toBe(false);
+    await send("POST", "/api/setup", { forecast: true });
+    expect(await forecast(base)).toBe(true);
+    await send("POST", "/api/setup", { allowAgents: false });
+    expect(await forecast(base)).toBe(true);
+
+    const release = await serve(false);
+    await release.send("POST", "/api/setup", { forecast: true });
+    expect(await forecast(release.base)).toBeUndefined();
   });
 
   it("plans, lists and cancels a launch, and refuses one in the past", async () => {
