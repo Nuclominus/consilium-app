@@ -5,3 +5,5 @@ sessions/
 .DS_Store
 release/
 release-dev/
+native/build/
+native/bin/

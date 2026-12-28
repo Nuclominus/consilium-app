@@ -11,6 +11,7 @@ import { Icon } from "./icons";
 import { SeatAvatar } from "./SeatAvatar";
 import { sessionHref } from "./Sidebar";
 import { Skel } from "./Skeleton";
+import { MicButton } from "./Dictation";
 
 /** Typing pauses this long before the search starts. */
 const PAUSE_MS = 180;
@@ -127,10 +128,10 @@ export function SearchPage({ route }: { route: Extract<Route, { page: "search" }
     <div class="search">
       <div class="search-in">
         <h1>{t("Search reports")}</h1>
-        <label class="search-field">
+        <label class="search-field" data-voice-box>
           <Icon name="search" size={20} />
-          <span class="sr-only">{t("Search")}</span>
-          <input ref={field} type="search" value={q} placeholder={t("A word or a phrase from a question or a report")} autocomplete="off" spellcheck={false} onInput={(e) => setQ((e.target as HTMLInputElement).value)} />
+          <input ref={field} type="search" data-voice="search" aria-label={t("Search")} value={q} placeholder={t("A word or a phrase from a question or a report")} autocomplete="off" spellcheck={false} onInput={(e) => setQ((e.target as HTMLInputElement).value)} />
+          <MicButton side />
         </label>
         {error && <div class="error" role="alert">{t("Could not search: {error}", { error })}</div>}
         {!valid ? (

@@ -18,6 +18,8 @@ export const entryOf = (state: unknown): EntryState | null => {
 
 export const firstEntry = (): EntryState => ({ key: newKey(), depth: 0 });
 export const nextEntry = (now: EntryState, address: string): EntryState => ({ key: newKey(), depth: now.depth + 1, from: address });
+/** Another page in the place of this one: the same way back, nothing kept from the page it replaces. */
+export const insteadOf = (now: EntryState): EntryState => ({ ...now, key: newKey() });
 
 /** Entries whose state is kept; far more than anyone walks back through. */
 const MAX_ENTRIES = 60;

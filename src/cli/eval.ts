@@ -2,6 +2,7 @@ import { createInterface } from "node:readline/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { demoFactory } from "../agents/demo-agent.js";
 import { createAgent } from "../agents/factory.js";
+import { DepthSchema } from "../config/schema.js";
 import type { EvalView } from "../eval/runner.js";
 import { ColumnChoiceSchema, type ColumnChoice } from "../eval/types.js";
 import { createConsiliumServer } from "../server/server.js";
@@ -25,13 +26,14 @@ const duration = (ms: number) => {
   return min < 60 ? `${min} хв` : `${Math.floor(min / 60)} год ${min % 60} хв`;
 };
 
-export async function evalCommand(set: string, o: { panels?: string; agents?: string; resume?: string; out: string; yes: boolean; demo: boolean }): Promise<void> {
+export async function evalCommand(set: string, o: { panels?: string; agents?: string; resume?: string; depth?: string; out: string; yes: boolean; demo: boolean }): Promise<void> {
   // The server object wires sessions, limits and the ledger together; it never listens here.
   const { evals } = createConsiliumServer({ sessionsDir: o.out, createAgent: o.demo ? demoFactory(300) : createAgent, liveLimits: !o.demo, ...(o.demo ? { ledger: null } : {}) });
   let run: EvalView;
   if (o.resume) run = await evals.resume(o.resume);
   else {
     const columns = choices(o.panels, o.agents);
+    const depth = DepthSchema.parse(o.depth ?? "fast");
     if (!columns.length) throw new Error("вкажіть --panels і/або --agents, наприклад --panels expert --agents claude,gpt");
     const f = await evals.forecast(set, columns);
     console.log(`Запусків: ${f.runs}, приблизно ${duration(f.ms)}${f.basedOn ? "" : " (минулих консиліумів немає, оцінка груба)"}`);
@@ -42,7 +44,7 @@ export async function evalCommand(set: string, o: { panels?: string; agents?: st
       rl.close();
       if (!["y", "yes", "т", "так"].includes(a)) return console.log("Скасовано.");
     }
-    run = await evals.start(set, columns);
+    run = await evals.start(set, columns, depth);
   }
   const id = run.id;
   console.log(`Прогін ${id}. Ctrl+C: пауза після поточної відповіді.`);

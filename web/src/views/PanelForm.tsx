@@ -14,6 +14,7 @@ import { DEPTH_HINTS, DEPTHS } from "./sessionOptions";
 import { Icon } from "./icons";
 import { SeatAvatar } from "./SeatAvatar";
 import { Seg } from "./Seg";
+import { VoiceField } from "./Dictation";
 
 /** "Claude · sonnet"; without a model of its own, the one the agent starts with. */
 function AgentName({ provider, model }: { provider: ProviderId; model?: string }) {
@@ -195,17 +196,21 @@ export function PanelForm({
     >
       <label class="field">
         <span class="field-label">{t("Panel name")}</span>
-        <input
-          value={draft.name}
-          maxLength={80}
-          autoFocus={!own}
-          placeholder={t("For example, Product review")}
-          aria-invalid={touched && !!problem}
-          onInput={(e) => {
-            setTouched(true);
-            update({ ...draft, name: (e.target as HTMLInputElement).value });
-          }}
-        />
+        <VoiceField>
+          <input
+            data-voice="text"
+            aria-label={t("Panel name")}
+            value={draft.name}
+            maxLength={80}
+            autoFocus={!own}
+            placeholder={t("For example, Product review")}
+            aria-invalid={touched && !!problem}
+            onInput={(e) => {
+              setTouched(true);
+              update({ ...draft, name: (e.target as HTMLInputElement).value });
+            }}
+          />
+        </VoiceField>
         {touched && problem && <span class="hint bad enter">{problem === "empty" ? t("Give the panel a name") : t("A panel with this name already exists")}</span>}
       </label>
       <div class="field">

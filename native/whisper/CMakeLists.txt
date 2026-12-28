@@ -1,0 +1,16 @@
+cmake_minimum_required(VERSION 3.21)
+project(consilium-whisper LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(WHISPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(WHISPER_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(WHISPER_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+# "Native" would build for the processor of the build machine, and older Macs could not run it.
+set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+set(GGML_CPU_ARM_ARCH armv8.2-a+fp16+dotprod CACHE STRING "" FORCE)
+set(GGML_METAL_EMBED_LIBRARY ON CACHE BOOL "" FORCE)
+# Its Accelerate calls need macOS 13.3, and the app runs on 13.0. The work is on the GPU anyway.
+set(GGML_BLAS OFF CACHE BOOL "" FORCE)
+add_subdirectory(${WHISPER_SOURCE} whisper)
+add_executable(consilium-whisper main.cpp)
+target_link_libraries(consilium-whisper PRIVATE whisper)

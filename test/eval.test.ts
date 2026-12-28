@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { BUILTIN_DIR, loadEvalSet } from "../src/config/load.js";
 import { EvalQuestionSchema, EvalSetSchema, PanelSchema } from "../src/config/schema.js";
-import { extractAnswer, matchesExactly, matchesNumber, parseVerdict, readNumbers, shortAnswer } from "../src/eval/grade.js";
+import { extractAnswer, parseChecklist, matchesExactly, matchesNumber, parseVerdict, readNumbers, shortAnswer } from "../src/eval/grade.js";
 import { EvalManager } from "../src/eval/runner.js";
 import { forecast, scores } from "../src/eval/score.js";
 import type { EvalRun } from "../src/eval/types.js";
@@ -141,6 +141,35 @@ describe("evaluation run", () => {
     expect((await sessions.get(run.cells[0]!.sessionId!))?.evalRun).toBe(id);
     expect(await readFile(path.join(root, "sessions", "evals", id, "report.md"), "utf8")).toContain("100% (2/2)");
     expect((await evals.list())[0]).toMatchObject({ id, done: 4, total: 4, best: 100 });
+  });
+
+  it("grades a checklist by its points, on the answer line only, at the chosen depth", async () => {
+    const verdicts = [[true, true, false], [true, false, false], [true, true, true]];
+    const t = await setup({
+      solo: () => "Long reasoning.\nANSWER: Rent it, unless demand doubles.",
+      judge: () => {
+        const [a, b, bad] = verdicts.shift()!;
+        return `\`\`\`json\n${JSON.stringify({ must: [a, b], must_not: [bad], reason: "r" })}\n\`\`\``;
+      },
+    });
+    const q = (id: string) => `  - { id: ${id}, question: "Rent or buy?", answer: Rent, check: judge, must: [Says rent, Names the condition], must_not: [Says buy] }\n`;
+    await writeFile(path.join(t.configDirs.user, "evals", "list.yaml"), `name: List\nlanguage: en\nquestions:\n${q("a")}${q("b")}${q("c")}`);
+    const { id } = await t.evals.start("list", [{ agent: "claude" }], "standard");
+    await t.evals.settled();
+    const run = (await t.evals.get(id))!;
+    expect(run.depth).toBe("standard");
+    expect(run.cells.map((c) => c.status)).toEqual(["correct", "wrong", "wrong"]);
+    expect(run.cells[1]).toMatchObject({ must: [true, false], must_not: [false] });
+    expect(t.f.agents.get("solo")!.prompts.join()).toContain("at most about 400 words");
+    expect(t.f.agents.get("solo")!.prompts.join()).not.toContain("Names the condition");
+    expect(t.f.agents.get("judge")!.prompts.join()).toContain("Names the condition");
+    expect(t.f.agents.get("judge")!.prompts.join()).not.toContain("Long reasoning");
+  });
+
+  it("rejects a checklist verdict of the wrong size", () => {
+    const q = { id: "a", question: "?", answer: "x", accept: [], check: "judge" as const, tolerance: 0, must: ["one", "two"] };
+    expect(parseChecklist(q, '{"must": [true], "must_not": []}')).toBeNull();
+    expect(parseChecklist(q, '```json\n{"must": [true, true], "must_not": []}\n```')).toMatchObject({ correct: true });
   });
 
   it("pauses after the current answer and continues, also after a restart", async () => {

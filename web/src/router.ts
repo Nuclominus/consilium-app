@@ -2,7 +2,7 @@ import { useEffect, useState } from "preact/hooks";
 import { host } from "./host";
 import { currentEntry, leavePage, restoreScroll, watchScroll } from "./kept";
 import { withTransition } from "./motion";
-import { nextEntry } from "./trail";
+import { firstEntry, insteadOf, nextEntry } from "./trail";
 
 /** The place in a report that a search result leads to. */
 export interface Find {
@@ -19,7 +19,7 @@ export type SearchKind = "conclusion" | "position" | "dispute" | "source" | "que
 const SEARCH_KINDS: readonly string[] = ["conclusion", "position", "dispute", "source", "question"] satisfies SearchKind[];
 
 /** Sections of the settings window. */
-export const SETTINGS_SECTIONS = ["general", "agents", "sessions", "limits", "access"] as const;
+export const SETTINGS_SECTIONS = ["general", "agents", "voice", "sessions", "limits", "access"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export type Route =
@@ -92,9 +92,14 @@ const here = (): string => location.pathname + location.search;
 export function navigate(to: string, { replace = false } = {}): void {
   if (to === here()) return;
   const target = new URL(to, location.href);
-  const inPlace = sameSession(parse(location.pathname, location.search), parse(target.pathname, target.search));
+  const from = parse(location.pathname, location.search);
+  const next = parse(target.pathname, target.search);
+  const inPlace = sameSession(from, next);
   const entry = currentEntry();
-  if (replace || inPlace) history.replaceState(entry, "", to);
+  // The main screen is the root: nothing is behind it, and going from session to session does not move away from it.
+  if (next.page === "new") history[replace ? "replaceState" : "pushState"](firstEntry(), "", to);
+  else if (inPlace || replace) history.replaceState(entry, "", to);
+  else if (from.page === "session" && next.page === "session") history.replaceState(insteadOf(entry), "", to);
   else history.pushState(nextEntry(entry, here()), "", to);
   const show = () => dispatchEvent(new PopStateEvent("popstate"));
   if (inPlace) return void show();

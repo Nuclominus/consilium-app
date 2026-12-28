@@ -1,0 +1,29 @@
+/* Dictation: the microphone button and the indicator by the field */
+.mic-btn.on, .mic-btn.on:hover { background: var(--primary-bg) border-box; border-color: transparent; color: var(--on-primary); border-radius: 50%; }
+.mic-btn.off { color: var(--muted); }
+.mic-btn:disabled { cursor: default; box-shadow: none; opacity: .6; }
+.send-btn.mic-btn.on, .send-btn.mic-btn.on:hover { box-shadow: 0 0 0 5px color-mix(in srgb, var(--focus-line) 28%, transparent); }
+.send-btn.mic-btn.off { background: var(--chip); box-shadow: none; }
+.send-btn.mic-btn:disabled { opacity: .45; }
+.mic-btn .dots i { width: 5px; height: 5px; }
+.search-field .mic-btn { margin-right: -8px; }
+.voice-field { position: relative; display: flex; flex-direction: column; min-width: 0; }
+.voice-field > .mic-btn { position: absolute; right: 5px; top: 50%; margin-top: -16px; }
+.voice-field > textarea ~ .mic-btn { top: auto; right: 14px; bottom: 11px; margin: 0; }
+.voice-field.on > input { padding-right: 42px !important; }
+.voice-field.on > textarea { padding-right: 52px !important; }
+.composer[data-dictating], .search-field[data-dictating], .voice-field[data-dictating] > :is(input, textarea) { border-color: var(--focus-line) !important; box-shadow: 0 0 0 4px color-mix(in srgb, var(--focus-line) 14%, transparent), var(--shadow); }
+.voice-float { position: fixed; inset: auto; margin: 0; width: max-content; max-width: min(460px, calc(100vw - 16px)); display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 38px; padding: 6px 16px; border: 1px solid var(--line-2); border-radius: 19px; background: var(--popover); color: var(--ink); box-shadow: var(--shadow-pop); font-size: 14px; line-height: 1.4; overflow: visible; animation: fade var(--fast) var(--ease); }
+.voice-float.note:has(button) { flex-wrap: nowrap; gap: 14px; padding: 8px 8px 8px 16px; border-radius: 20px; }
+.voice-float.note .btn { flex: none; }
+.voice-float.bad { background: linear-gradient(var(--bad-bg), var(--bad-bg)), var(--base); color: var(--danger); }
+.voice-rec { width: 9px; height: 9px; border-radius: 50%; background: var(--danger); }
+.voice-level { display: inline-flex; align-items: center; gap: 3px; height: 20px; color: var(--green); }
+.voice-level i { width: 3px; border-radius: 2px; background: currentColor; transition: height 120ms linear; }
+.voice-time { min-width: 28px; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.voice-key { font-size: 13px; color: var(--muted); white-space: nowrap; }
+@media (max-width: 420px) { .voice-float.note:has(button) { flex-wrap: wrap; } }
+@media (prefers-reduced-motion: reduce) {
+  .voice-float, .voice-float .dots i, .mic-btn .dots i { animation: none !important; }
+  .voice-level i { height: 14px !important; opacity: var(--loud); }
+}

@@ -170,6 +170,7 @@ export function MentionInput({
   return (
     <div
       id="q"
+      data-voice="text"
       ref={el}
       class="q-input empty"
       contentEditable

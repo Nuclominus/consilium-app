@@ -24,6 +24,13 @@ label.set-row { cursor: pointer; }
 .set-limit .meter { flex: 0 1 220px; height: 7px; border-radius: 4px; }
 .set-limit .val { width: 84px; text-align: right; font-weight: 400; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .set-limit .seat-dot { display: inline-block; margin-right: 5px; }
+.voice-model input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--focus-line); }
+.voice-model .hint.bad { color: var(--danger); }
+.voice-model .meter { display: block; flex: none; height: 6px; margin-top: 6px; }
+.voice-model .meter > div { background: var(--green); }
+.voice-terms form input { flex: 1 1 0; min-width: 0; height: 36px; box-sizing: border-box; border: 1px solid var(--line-2); border-radius: 10px; padding: 0 12px; background: var(--field); color: var(--ink); font: inherit; font-size: 14px; font-weight: 400; }
+.voice-terms form .btn { flex: none; }
+@media (max-width: 720px) { .voice-terms form { flex-wrap: wrap; } .voice-terms form input { flex-basis: 100%; } }
 .set-foot { display: flex; align-items: center; gap: 16px; }
 .set-foot .hint { flex: 1; }
 .set-foot .btn { flex: none; }

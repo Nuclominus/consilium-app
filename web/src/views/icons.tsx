@@ -55,6 +55,8 @@ const PATHS = {
   calendar: "M4 6h16v14H4zM4 10.5h16M8.5 3.5v4M15.5 3.5v4",
   /** The decision journal: a ticked sheet. */
   decision: "M6 4h12v16H6zM9 12.5l2.2 2.2L15.2 10",
+  microphone: "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3",
+  microphoneOff: "M9 9v3a3 3 0 0 0 4.6 2.5M15 11V6a3 3 0 0 0-5.7-1.3M5.5 11.5a6.5 6.5 0 0 0 10.6 5M18.500 11.500a6.5 6.5 0 0 1-.6 2.700M12 18v3M4 4l16 16",
   bug: "M8 10a4 4 0 0 1 8 0v5a4 4 0 0 1-8 0zM9 7.5a3 3 0 0 1 6 0M12 11v8M8 11 4.5 9M16 11l3.5-2M8 14H4M16 14h4M8.3 16.5 5 19M15.7 16.5 19 19",
 } as const;
 

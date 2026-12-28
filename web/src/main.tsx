@@ -6,6 +6,7 @@ import { initLang } from "./i18n";
 import { initTheme } from "./theme";
 import { parse } from "./router";
 import { DossierPage } from "./views/DossierPage";
+import { DictationLayer } from "./views/Dictation";
 import { SettingsPage } from "./views/SettingsPage";
 
 initTheme();
@@ -22,6 +23,9 @@ if (host.platform === "darwin") {
 // A dossier or settings window needs none of the app's own loading (sessions, spaces, decisions).
 const route = parse(location.pathname);
 render(
-  route.page === "dossier" ? <DossierPage id={route.id} name={route.name} /> : route.page === "settings" && host.openSettings ? <SettingsPage section={route.section} /> : <App />,
+  <>
+    {route.page === "dossier" ? <DossierPage id={route.id} name={route.name} /> : route.page === "settings" && host.openSettings ? <SettingsPage section={route.section} /> : <App />}
+    <DictationLayer />
+  </>,
   document.getElementById("app")!,
 );

@@ -25,8 +25,8 @@
 .panel-form .field-label { margin: 0; font-size: 13px; }
 .panel-form .hint { margin: 0; font-size: 12.5px; line-height: 1.45; }
 .panel-form .hint.bad { color: var(--danger); }
-.panel-form label.field > input { border: 1px solid var(--line-2); border-radius: 10px; padding: 9px 12px; background: var(--field); color: var(--ink); font-size: 14px; }
-.panel-form label.field > input[aria-invalid="true"] { border-color: var(--danger); }
+.panel-form label.field input { border: 1px solid var(--line-2); border-radius: 10px; padding: 9px 12px; background: var(--field); color: var(--ink); font-size: 14px; }
+.panel-form label.field input[aria-invalid="true"] { border-color: var(--danger); }
 .panel-seats { display: flex; flex-direction: column; }
 .panel-seats > .seat-line { padding: 8px 0; min-height: 52px; border-radius: 0; }
 .panel-seats > .seat-line + .seat-line { border-top: 1px solid var(--line); }

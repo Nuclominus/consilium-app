@@ -65,6 +65,24 @@ contextBridge.exposeInMainWorld("consiliumHost", {
     ipcRenderer.on("consilium:update", handler);
     return () => ipcRenderer.removeListener("consilium:update", handler);
   },
+  /** Dictation: the speech models, and the microphone for one page at a time (desktop/voice.mjs). */
+  voice: {
+    status: () => ipcRenderer.invoke("consilium:voice-status"),
+    onStatus: (listener) => {
+      const handler = (_event, status) => status && listener(status);
+      ipcRenderer.on("consilium:voice-status", handler);
+      return () => ipcRenderer.removeListener("consilium:voice-status", handler);
+    },
+    download: (id) => ipcRenderer.invoke("consilium:voice-download", id),
+    cancel: (id) => ipcRenderer.invoke("consilium:voice-cancel", id),
+    remove: (id) => ipcRenderer.invoke("consilium:voice-remove", id),
+    choose: (id) => ipcRenderer.invoke("consilium:voice-choose", id),
+    setTerms: (terms) => ipcRenderer.invoke("consilium:voice-terms", terms),
+    begin: () => ipcRenderer.invoke("consilium:voice-begin"),
+    transcribe: (samples, search) => ipcRenderer.invoke("consilium:voice-transcribe", samples, search === true),
+    end: () => ipcRenderer.send("consilium:voice-end"),
+    openMicrophoneSettings: () => ipcRenderer.invoke("consilium:voice-microphone-settings"),
+  },
   /** "Open at login": true, false, "blocked" (not allowed in System Settings) or null when this build cannot. */
   openAtLogin: () => ipcRenderer.invoke("consilium:open-at-login"),
   setOpenAtLogin: (on) => ipcRenderer.invoke("consilium:set-open-at-login", on === true),

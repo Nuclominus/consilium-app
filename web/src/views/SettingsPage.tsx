@@ -12,11 +12,14 @@ import { Icon, type IconName } from "./icons";
 import { AgentAccess, Connections, UnreadableConnections, useSessionsFolder } from "./Onboarding";
 import { Skel } from "./Skeleton";
 import { Seg } from "./Seg";
+import { VoiceSettings } from "./VoiceSettings";
+import { useVoiceStatus } from "../voice/status";
 
 /** Literal strings so the i18n key check can see them. */
 const SECTIONS: { id: SettingsSection; icon: IconName; label: () => string }[] = [
   { id: "general", icon: "sun", label: () => t("General") },
   { id: "agents", icon: "people", label: () => t("Agents") },
+  { id: "voice", icon: "microphone", label: () => t("Voice input") },
   { id: "sessions", icon: "folder", label: () => t("Sessions") },
   { id: "limits", icon: "clock", label: () => t("Limits") },
   { id: "access", icon: "link", label: () => t("Calls by agents") },
@@ -38,6 +41,7 @@ export function SettingsPage({ section: first = "general", onChanged }: { sectio
   const [meta, setMeta] = useState<Meta | null>(null);
   const [setup, setSetup] = useState<SetupStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const voice = useVoiceStatus();
   const [checking, setChecking] = useState(false);
   const checked = useRef(false);
   const current = SECTIONS.find((s) => s.id === section)!;
@@ -88,7 +92,7 @@ export function SettingsPage({ section: first = "general", onChanged }: { sectio
           </button>
         )}
         <nav aria-label={t("Settings")}>
-          {SECTIONS.map((s) => (
+          {SECTIONS.filter((s) => s.id !== "voice" || voice).map((s) => (
             <button key={s.id} type="button" class="settings-tab" aria-current={s.id === section ? "page" : undefined} onClick={() => setSection(s.id)}>
               <span class="settings-tile">
                 <Icon name={s.icon} size={16} />
@@ -123,6 +127,7 @@ export function SettingsPage({ section: first = "general", onChanged }: { sectio
           </>
         )}
         {section === "sessions" && setup && <Sessions setup={setup} onChange={changed} />}
+        {section === "voice" && voice && <VoiceSettings status={voice} />}
         {section === "access" && setup && <AgentAccess setup={setup} heading={false} onChange={changed} />}
       </main>
     </div>

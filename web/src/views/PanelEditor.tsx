@@ -12,6 +12,7 @@ import { findIcons, roleIcon, type RoleIconName } from "../roleIcons";
 import { ICON_WORDS } from "../i18n/iconWords";
 import { pt } from "../i18n/presets";
 import { lang, t } from "../i18n";
+import { VoiceField } from "./Dictation";
 
 export const PROVIDERS: ProviderId[] = ["claude", "gemini", "gpt"];
 export const MAX_SEATS = 6;
@@ -127,7 +128,9 @@ function IconField({ value, onChange, children }: { value: RoleIconName; onChang
       </div>
       {open && (
         <div class="icon-pick enter" id={id}>
-          <input type="search" value={query} aria-label={t("Search icons")} placeholder={t("Search: money, law, design")} onInput={(e) => setQuery((e.target as HTMLInputElement).value)} onKeyDown={(e) => e.key === "Enter" && e.preventDefault()} />
+          <VoiceField>
+            <input data-voice="search" type="search" value={query} aria-label={t("Search icons")} placeholder={t("Search: money, law, design")} onInput={(e) => setQuery((e.target as HTMLInputElement).value)} onKeyDown={(e) => e.key === "Enter" && e.preventDefault()} />
+          </VoiceField>
           <div class="icon-grid" ref={grid} role="group" aria-label={t("Icons")} onKeyDown={move}>
             {found.map((n) => (
               <button type="button" key={n} aria-pressed={n === value} tabIndex={n === stop ? 0 : -1} aria-label={ICON_WORDS[n][lang()]} title={ICON_WORDS[n][lang()]} onClick={() => onChange(n)}>
@@ -218,7 +221,9 @@ export function RoleEditor({ meta, onClose, onSaved }: { meta: Meta; onClose: ()
             }}
           >
             <IconField key={selected ?? "new"} value={roleIcon(form)} onChange={(icon) => setForm({ ...form, icon })}>
-              <input value={form.title} aria-label={t("Name")} placeholder={t("For example, Lawyer")} onInput={(e) => setForm({ ...form, title: (e.target as HTMLInputElement).value })} />
+              <VoiceField>
+                <input data-voice="text" value={form.title} aria-label={t("Name")} placeholder={t("For example, Lawyer")} onInput={(e) => setForm({ ...form, title: (e.target as HTMLInputElement).value })} />
+              </VoiceField>
             </IconField>
             {isNew && (
               <label>
@@ -230,11 +235,15 @@ export function RoleEditor({ meta, onClose, onSaved }: { meta: Meta; onClose: ()
             )}
             <label>
               <span class="field-label">{t("In short, for the menu")}</span>
-              <input value={form.summary} maxLength={120} placeholder={t("contracts, law, risks")} onInput={(e) => setForm({ ...form, summary: (e.target as HTMLInputElement).value })} />
+              <VoiceField>
+                <input data-voice="text" aria-label={t("In short, for the menu")} value={form.summary} maxLength={120} placeholder={t("contracts, law, risks")} onInput={(e) => setForm({ ...form, summary: (e.target as HTMLInputElement).value })} />
+              </VoiceField>
             </label>
             <label class="grow-field">
               <span class="field-label">{t("Instruction for the participant")}</span>
-              <textarea value={form.prompt} rows={8} placeholder={t("You are a lawyer. Assess the legal risks…")} onInput={(e) => setForm({ ...form, prompt: (e.target as HTMLTextAreaElement).value })} />
+              <VoiceField>
+                <textarea data-voice="text" aria-label={t("Instruction for the participant")} value={form.prompt} rows={8} placeholder={t("You are a lawyer. Assess the legal risks…")} onInput={(e) => setForm({ ...form, prompt: (e.target as HTMLTextAreaElement).value })} />
+              </VoiceField>
             </label>
             <div class="menu-note" style="padding:0">
               {role?.source === "builtin"

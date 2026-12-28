@@ -8,9 +8,11 @@ Download the `.dmg` from the [releases page](https://github.com/Nuclominus/consi
 
 ## Updates
 
-Consilium checks for new versions by itself: shortly after it starts, then every few hours. As soon as there is a new version, a "Version X is available" card appears at the bottom of the sidebar, above Settings. Press **Update**: the download starts, and the button shows its percentage. When the download is complete, the app installs the update and restarts on the new version by itself. Until you press "Update", nothing is downloaded or installed.
+Consilium checks for new versions by itself: a few seconds after it starts, then every few hours. As soon as there is a new version, a "Version X is available" card appears at the bottom of the sidebar, above Settings. Press **Update**: the download starts, and the button shows its percentage. When the download is complete, the app installs the update and restarts on the new version by itself. Until you press "Update", nothing is downloaded or installed.
 
 The restart comes right after the download, so send or copy a half-written question first: it is not kept. If the download fails, the card says so, and **Try again** starts it over.
+
+Normally no password is needed. If macOS asks for one to add a "helper tool", your account cannot change Consilium in Applications: for example, another user of this Mac put it there. After an install with a password the app belongs to the system, so macOS asks again next time. To stop that, quit Consilium, delete it from Applications and drag it there again from the `.dmg`. Your sessions and settings stay. On an account without administrator rights, the administrator's password is always needed.
 
 ![The update card in the sidebar, before and during the download](img/update.webp)
 

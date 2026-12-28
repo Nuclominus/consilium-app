@@ -5,6 +5,7 @@ import type { Consensus } from "../session/analysis.js";
 import { TABLES_AND_CHARTS_RULES } from "../report/chart.js";
 import { BRANCH_REPORT_FORMAT_RULES, BRANCH_REPORT_SECTIONS, RECURRING_REPORT_FORMAT_RULES, RECURRING_REPORT_SECTIONS, REPORT_FORMAT_RULES, REPORT_SECTIONS } from "../report/format.js";
 import { DEEP_RESEARCH_METHOD } from "./deep-research.js";
+import type { TurnSkill } from "./skills.js";
 
 export interface SeatView {
   /** Anonymous label, e.g. "A". */
@@ -68,8 +69,11 @@ const CRITIQUE_FORMAT = `End your answer with one fenced JSON block, exactly in 
  "changes": "what you changed since your previous position and why, or 'none'",
  "shift": "none | refined | changed",
  "agree_with": ["Participant X: point you accept"],
- "disagree_with": ["Participant Y: point you reject, and why"]}
+ "disagree_with": ["Participant Y: point you reject, and why"],
+ "withdrawn": ["your earlier argument you no longer stand behind: what refuted it"]}
 \`\`\`
+disagree_with may be an empty list. List only disagreements that would change the conclusion, a key fact or a recommendation, each with its reason or evidence. Do not object to wording.
+withdrawn may be an empty list too. Move an argument there instead of dropping it silently.
 shift: "none" if your position is the same; "refined" if your main conclusion stands and you only added detail, caveats or wording; "changed" if your main conclusion or recommendation moved.`;
 
 /**
@@ -79,13 +83,15 @@ shift: "none" if your position is the same; "refined" if your main conclusion st
 /** Turn depth in prompts: "unlimited" when someone ran Deep Research, so dossiers are discussed in full. */
 export type TurnDepth = Depth | "unlimited";
 
-function depthRule(depth: TurnDepth): string {
+export function depthRule(depth: TurnDepth): string {
   if (depth === "unlimited")
     return "- Deep Research mode: read every dossier in full and weigh all of it, not only its summary. There is no word limit before the JSON block: write as much as the evidence and the discussion need.";
   if (depth === "fast") return "- Quick mode: answer from what you know plus at most two quick web searches for the key facts. Be brief: at most about 200 words before the JSON block.";
   if (depth === "deep") return "- Deep mode: research thoroughly. Check key claims against several independent sources, look for counter-evidence and edge cases, and read the materials in full. You may write up to about 700 words before the JSON block.";
   return "- Be concise: at most about 400 words before the JSON block.";
 }
+
+const LIMITS_RULE = "- If the person who asked limits the sources or the scope (for example, only the provided materials, no web search, or one country), that limit comes before every other rule and method in this prompt.";
 
 function rules(readsViaShell: boolean, depth: TurnDepth | null = "standard"): string {
   const access = readsViaShell
@@ -95,7 +101,8 @@ function rules(readsViaShell: boolean, depth: TurnDepth | null = "standard"): st
 - You are one of several independent participants. Others are other AI agents with different roles.
 ${access}
 - Separate facts from assumptions. Use web search to verify key facts before citing them.
-- Cite a source for every important factual claim. Mark a source you did not actually open in this session as "(unverified)".${depth ? `\n${depthRule(depth)}` : ""}`;
+- Cite a source for every important factual claim. Mark a source you did not actually open in this session as "(unverified)".
+${LIMITS_RULE}${depth ? `\n${depthRule(depth)}` : ""}`;
 }
 
 function extra(text: string | undefined): string {
@@ -132,7 +139,9 @@ export function openingPrompt(args: {
   researched?: boolean;
   /** A dossier the participant wrote in a separate research session, so this session has not seen it. */
   ownDossier?: string;
+  skills?: TurnSkill[];
 }): string {
+  const skills = args.skills?.length ? `How to work on this turn. Give the results, not a report on the steps, and stay within the length limit.\n\n${args.skills.map((s) => s.text).join("\n\n")}\n\n` : "";
   const stance = args.stance ? args.scenario?.stances[args.stance] : undefined;
   const stanceBlock = stance ? `\nYour assigned stance: ${stance.title}.\n${stance.instructions.trim()}\n` : "";
   const research = args.ownDossier
@@ -152,7 +161,7 @@ ${materialsBlock(args.materials)}
 Question:
 ${args.question}
 
-${research}Give your independent position on the question.
+${research}${skills}Give your independent position on the question.
 ${POSITION_FORMAT}`;
 }
 
@@ -304,12 +313,15 @@ export function critiquePrompt(args: {
   /** The agent reads files with shell commands in a read-only sandbox (Codex). */
   readsViaShell?: boolean;
   depth?: TurnDepth;
+  /** What the moderator asked this round to settle. */
+  focus?: string[];
   /** Other participants' Deep Research dossiers, shown once, in the first critique round. */
   dossiers?: DossierView[];
 }): string {
   const stance = args.stance ? args.scenario?.stances[args.stance] : undefined;
   const reminder = stance ? `\nRemember your assigned stance: ${stance.title}.\n` : "";
-  const peers = args.peers.map((p) => `### Participant ${p.label} (role: ${p.roleTitle})\n${renderPosition(p)}`).join("\n\n");
+  const peers = args.peers.map((p) => `### Participant ${p.label} (role: ${p.roleTitle})\n${renderPosition(p, false)}`).join("\n\n");
+  const focus = args.focus?.length ? `\nThe moderator asks this round to settle first:\n${args.focus.map((f) => `- ${f}`).join("\n")}\nSay where you stand on each and what supports it. Raise other points only if they matter as much.\n` : "";
   const note = args.userNote ? `\n${args.condition ? "The person who asked the question changes the conditions. Take this as given from now on, even where it contradicts the question or earlier positions" : "The person who asked the question adds"}:\n${args.userNote}\n` : "";
   const dossiers = args.dossiers?.length
     ? `\nBefore the discussion, some participants ran a Deep Research phase. Their dossiers are shared evidence: check their sources and use them where they hold.\n\n${args.dossiers.map((d) => `### Dossier of Participant ${d.label} (role: ${d.roleTitle})\n${d.text.trim()}`).join("\n\n")}\n`
@@ -317,9 +329,9 @@ export function critiquePrompt(args: {
   return `Critique round ${args.round}. These are the latest positions of the other participants:
 
 ${peers}
-${dossiers}${note}
-Review them against your own position: what do you accept, what do you reject and why, what is missing or wrong?
-Then give your updated position. Change your mind only for good reasons. ${languageRule(args.language)}
+${dossiers}${note}${focus}
+Review them against your own position. Pick the claims that matter most for the answer and check whether their sources and numbers hold. What do you accept, what do you reject and why, what has everyone missed?
+Then give your updated position. Change your mind only for good reasons, and name the argument or source that changed it. Agreement of others is not evidence: do not move your conclusion or your confidence only because they agree or disagree. ${languageRule(args.language)}
 ${args.depth && args.depth !== "standard" ? `${depthRule(args.depth).slice(2)}\n` : ""}${reminder}${extra(args.scenario?.critique)}
 ${CRITIQUE_FORMAT}`;
 }
@@ -336,12 +348,13 @@ After critique round ${args.round}, the latest positions are:
 
 ${args.seats.map((p) => `### Participant ${p.label} (role: ${p.roleTitle})\n${renderPosition(p)}`).join("\n\n")}
 ${hint}
-Decide whether another critique round is likely to add new arguments or resolve disagreements.
-Stop if they reached consensus or keep repeating the same arguments.
+Decide whether another critique round is worth it. Continue only if an open disagreement could change the answer, and the participants can settle it with evidence, a calculation or a concrete scenario.
+Stop if what is left would not change the answer, depends only on facts the person has to provide, or repeats the same arguments.
+If you continue, put one to three neutral questions in "focus" for the participants to settle. Do not say who is right. Leave it empty if you stop.
 ${languageRule(args.language)} The reason is shown to the person who asked, so it must be in that language too.
 ${extra(args.scenario?.moderator_check)}
 Answer only with a fenced JSON block: \`\`\`json
-{"continue": true, "reason": "one sentence"}
+{"continue": true, "reason": "one sentence", "focus": ["question the next round must settle"]}
 \`\`\``;
 }
 
@@ -457,6 +470,15 @@ ${args.branch ? BRANCH_REPORT_FORMAT_RULES : args.previousRun ? RECURRING_REPORT
 ${TABLES_AND_CHARTS_RULES}
 - Tables and charts go inside the sections above (for example under the disagreements), never as sections of their own.
 
+Before you write, check your draft against the discussion:
+- Every strong argument from any round, the independent positions included, is in the report: used, or set aside with the reason under the disagreements. An argument its author withdrew is not a live one.
+- Every view you attribute to a participant is in that participant's own text, in its latest version, and not in what the others say about it. Keep its exact condition and number. If several participants raised it, name all of them; if only some did, do not call it shared. Do not attribute your own idea or explanation to a participant.
+- Agreement is not proof: say what the shared conclusion rests on, and which part of it nobody checked.
+- If a minority view with evidence could change the decision, the short answer says so.
+- Anything you add yourself that no participant raised, such as a calculation, an objection or a conclusion, is marked "(moderator, not discussed)", translated into the report's language.${args.dossiers?.length ? "" : `
+- Length: the report without its sources is about 1,100 words. As a guide: 100 for the short answer, 120 for the positions, 220 for the agreement, 460 for the disagreements, 200 for the confidence and open questions. If the draft is longer, cut in this order: anything said twice, details that change nothing in the decision, your own additions. Give a "### " sub-section only to a disagreement that could change the decision, and one line to the others. Go over the target only to keep a caveat, a condition, a strong argument or a minority view.`}
+Do not describe this check in the report.
+
 Do not invent sources or facts that are not in the discussion. Keep the "(unverified)" marks participants put on sources. ${languageRule(args.language)}
 Do not add a JSON block.`;
 }
@@ -517,6 +539,7 @@ Rules for this phase:
 - Read the provided materials in full; they count as sources (cite them by their materials/... path).
 - Look for counter-evidence and the strongest case against what you find.
 - Mark a source you did not actually open in this session as "(unverified)".
+${LIMITS_RULE}
 - The dossier has no length limit: write as much as the evidence needs. Word limits for the discussion turns do not apply here.
 - ${languageRule(args.language)}
 
@@ -555,14 +578,16 @@ export function formatFixPrompt(): string {
   return `Your previous answer did not end with a valid JSON block in the required shape. Reply with only that JSON block now.`;
 }
 
-function renderPosition(p: PeerPosition): string {
+/** Critics do not see each other's confidence: they argued about the number instead of the claim. */
+function renderPosition(p: PeerPosition, withConfidence = true): string {
   if (!p.position) return p.text.trim().slice(0, 4000);
   const x = p.position;
   const lines = [`Thesis: ${x.thesis}`];
   if (x.arguments.length) lines.push(`Arguments:\n${x.arguments.map((a) => `- ${a}`).join("\n")}`);
   if (x.sources.length) lines.push(`Sources: ${x.sources.join("; ")}`);
-  lines.push(`Confidence: ${x.confidence}`);
+  if (withConfidence) lines.push(`Confidence: ${x.confidence}`);
   if (x.open_questions.length) lines.push(`Open questions: ${x.open_questions.join("; ")}`);
   if (x.disagree_with.length) lines.push(`Disagrees with: ${x.disagree_with.join("; ")}`);
+  if (x.withdrawn?.length) lines.push(`Withdrawn: ${x.withdrawn.join("; ")}`);
   return lines.join("\n");
 }

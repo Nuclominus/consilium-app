@@ -1,0 +1,20 @@
+id: evidence-search
+phases: [opening]
+providers: [gemini]
+skip_after_research: true
+text: |
+  # Evidence search
+  1. Split the question into the 2 to 4 parts that decide the answer. For each, note what evidence would settle it, then look for that evidence.
+  2. Keep queries short and vary the wording; never repeat the same query. If you can open pages, open the ones that matter. Send independent searches and pages together in one step.
+  3. Stop as soon as the deciding parts are settled. Unless this turn says Deep mode, keep to about ten searches and opened pages in total. More sources for a settled part add cost, not certainty.
+  4. Keep at least one of these searches for the strongest evidence against your own conclusion.
+  5. Trace every number your answer rests on to its original source. Check its date, its version or region, and what exactly it measures.
+  6. A source is the address of the exact page that contains the claim, never a site's home page. If your search tool gives a long redirect address, cite that address in full, exactly as given; do not guess the real one. A claim you saw only in search results is "(unverified)". If you have no exact page, say that there is no source.
+  7. A number without an exact page must not carry your conclusion.
+  If sources conflict, say so and cite both. If you find nothing reliable on a part, say that plainly and lower your confidence; do not fill the gap with a guess.
+short: |
+  # Evidence search
+  1. Pick the one or two parts that decide the answer, and spend your at most two searches on them. Use one of the two to look for evidence against your own conclusion.
+  2. If you can open pages, open the one behind any number your answer rests on, and check its date and what exactly it measures.
+  3. A source is the exact page that contains the claim, never a home page. Cite a long redirect address from your search tool in full, as given. A claim seen only in search results is "(unverified)"; with no exact page, say there is no source and do not rest your conclusion on it.
+  4. If sources conflict, or you find nothing reliable, say so instead of guessing.

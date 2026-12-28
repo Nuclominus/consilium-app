@@ -19,8 +19,8 @@ function Ring({ l }: { l: Limit }) {
 }
 
 /** The settings have a window of their own; without the desktop app they are a page. */
-export function openSettings(): void {
-  if (host.openSettings) void host.openSettings();
+export function openSettings(section?: string): void {
+  if (host.openSettings) void host.openSettings(section);
   else navigate(href({ page: "settings" }));
 }
 
@@ -30,7 +30,7 @@ export function SidebarSettings({ limits, loading, rail }: { limits: Limit[]; lo
   const label = `${t("Settings")}. ${t("Subscription limits")}: ${limits.map((l) => l.note).join(". ")}`;
   if (rail)
     return (
-      <button type="button" class="rail-btn rail-bars" aria-label={label} title={summary} onClick={openSettings}>
+      <button type="button" class="rail-btn rail-bars" aria-label={label} title={summary} onClick={() => openSettings()}>
         {limits.map((l) => (
           <span
             key={l.provider}
@@ -40,7 +40,7 @@ export function SidebarSettings({ limits, loading, rail }: { limits: Limit[]; lo
       </button>
     );
   return (
-    <button type="button" class="side-link side-settings" aria-label={label} title={summary} onClick={openSettings}>
+    <button type="button" class="side-link side-settings" aria-label={label} title={summary} onClick={() => openSettings()}>
       <Icon name="settings" />
       <span class="grow">{t("Settings")}</span>
       <span class="limit-rings">{limits.map((l) => (loading ? <Skel key={l.provider} w={18} h={18} r={9} /> : <Ring key={l.provider} l={l} />))}</span>

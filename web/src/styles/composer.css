@@ -155,7 +155,8 @@
 .role-item[aria-pressed="true"] > svg { color: var(--green); }
 .icon-field { display: flex; flex-direction: column; gap: 8px; }
 .icon-row { display: flex; gap: 10px; }
-.icon-row > input { flex: 1; min-width: 0; height: 44px; }
+.icon-row > .voice-field { flex: 1; }
+.icon-row input { height: 44px; }
 .role-icon-btn { flex: none; width: 44px; height: 44px; padding: 0; border-radius: 14px; border: 1px solid transparent; background: var(--primary-bg) border-box; color: #fff; display: inline-flex; align-items: center; justify-content: center; }
 .icon-pick { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--line-2); border-radius: 16px; background: color-mix(in srgb, var(--ground) 60%, transparent); }
 .icon-grid { display: grid; grid-template-columns: repeat(auto-fill, 42px); gap: 6px; justify-content: space-between; max-height: 190px; overflow-y: auto; padding: 3px; }

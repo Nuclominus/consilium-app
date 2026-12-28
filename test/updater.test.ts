@@ -1,8 +1,8 @@
 import { EventEmitter } from "node:events";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fake = vi.hoisted(() => ({
-  updater: null as unknown as EventEmitter & { autoDownload?: boolean },
+  updater: null as unknown as EventEmitter & { autoDownload?: boolean; checkForUpdates: () => Promise<void> },
   native: null as unknown as EventEmitter,
   box: vi.fn(),
   notifications: [] as { title: string }[],
@@ -179,5 +179,41 @@ describe("app updater", () => {
     expect(fake.box.mock.calls[0]![0].message).toBe("Version 1.1.0 is available");
     expect(fake.notifications).toHaveLength(0);
     expect(downloadUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  describe("on its own", () => {
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+
+    it("offers a new version within seconds of the start", async () => {
+      const u = create();
+      u.start();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(u.state()).toEqual({ state: "available", version: "1.1.0" });
+    });
+
+    it("checks again soon when the network was not up yet at the start", async () => {
+      const online = fake.updater.checkForUpdates;
+      fake.updater.checkForUpdates = async () => {
+        fake.updater.emit("checking-for-update");
+        fake.updater.emit("error", new Error("offline"));
+        throw new Error("offline");
+      };
+      const u = create();
+      u.start();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(u.state()).toEqual({ state: "error" });
+      fake.updater.checkForUpdates = online;
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(u.state()).toEqual({ state: "available", version: "1.1.0" });
+    });
+
+    it("does not repeat a first check that got an answer", async () => {
+      latest = "1.0.0";
+      const check = vi.spyOn(fake.updater, "checkForUpdates");
+      create().start();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(check).toHaveBeenCalledTimes(1);
+    });
   });
 });

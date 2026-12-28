@@ -126,6 +126,39 @@ describe("the tabs of a session", () => {
   });
 });
 
+describe("switching between sessions", () => {
+  const open = async (to: string) => (router.navigate(to), await rest());
+  const other = (n: number) => `/s/${ID}-${n}/report`;
+
+  it("leaves the main screen one step back, however many were opened", async () => {
+    await open("/");
+    await open(other(1));
+    const steps = history.length;
+    const { key } = history.state;
+    await open(other(2));
+    await open(`/s/${ID}-3`);
+    expect(history.length).toBe(steps);
+    expect(history.state).toMatchObject({ depth: 1, from: "/" });
+    expect(history.state.key).not.toBe(key);
+    expect($(".session-bar .back-btn").getAttribute("aria-label")).toBe("Back: New question");
+  });
+
+  it("keeps the page the first of them was opened from", async () => {
+    await open("/search?q=go");
+    await open(other(1));
+    await open(other(2));
+    expect(history.state).toMatchObject({ depth: 2, from: "/search?q=go" });
+  });
+
+  it("does not come back through the main screen: nothing is behind it", async () => {
+    await open(other(1));
+    await open("/");
+    expect(router.canGoBack()).toBe(false);
+    await open(other(2));
+    expect(history.state).toMatchObject({ depth: 1, from: "/" });
+  });
+});
+
 describe("the field under a finished consilium", () => {
   it("stays the same field with the same text in every mode", async () => {
     await tab(0);

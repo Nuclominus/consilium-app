@@ -4,6 +4,7 @@ import type { ConsiliumAgent } from "../agents/agent.js";
 import type { AgentFactory } from "../agents/factory.js";
 import { modelRefused } from "../agents/model-error.js";
 import { PROVIDERS, type ProviderId } from "../agents/providers.js";
+import { loadSkills } from "../config/load.js";
 import type { Panel, Role, Scenario } from "../config/schema.js";
 import type { Material } from "../materials/materials.js";
 import { attachmentsFor } from "../materials/attachments.js";
@@ -24,6 +25,7 @@ import {
   type PeerPosition,
   type TurnDepth,
 } from "../prompts/builder.js";
+import { skillsFor } from "../prompts/skills.js";
 import { parseDossier, parseModeratorCheck, parsePosition, parseTitle, stripJsonBlock, type Position } from "../prompts/position.js";
 import { normalizeReport } from "../report/format.js";
 import { consensusOf } from "../session/analysis.js";
@@ -927,9 +929,10 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
     // A continued session remembers the discussion; only a new one needs the preamble.
     if (resume && rounds.length) for (const s of alive()) if (latest.has(s.id) && !continued.has(s.id)) needsPreamble.add(s.id);
     if (!rounds.some((r) => r.round === 0)) {
+      const skillSet = await loadSkills();
       emit({ type: "round_start", round: 0 });
       const r0 = await Promise.all(
-        alive().map(async (s) => [s, await askPosition(s, 0, () => openingPrompt({ question: opts.question, role: s.role, seat: { label: s.label, roleTitle: s.role.title }, materials: opts.materials, language: panel.language, scenario, stance: s.stance, readsViaShell: PROVIDERS[s.provider].sandboxedShell === true, depth: turnDepth, researched: researched.has(s.id), ownDossier: researchedApart.has(s.id) ? dossiers.find((d) => d.seat === s.id)?.text : undefined }))] as const),
+        alive().map(async (s) => [s, await askPosition(s, 0, () => openingPrompt({ question: opts.question, role: s.role, seat: { label: s.label, roleTitle: s.role.title }, materials: opts.materials, language: panel.language, scenario, stance: s.stance, readsViaShell: PROVIDERS[s.provider].sandboxedShell === true, depth: turnDepth, researched: researched.has(s.id), ownDossier: researchedApart.has(s.id) ? dossiers.find((d) => d.seat === s.id)?.text : undefined, skills: skillsFor(skillSet, { phase: "opening", provider: s.provider, role: s.role, depth: turnDepth, researched: researched.has(s.id) }) }))] as const),
       );
       for (const [s, p] of r0) if (p) latest.set(s.id, p);
       if (latest.size) rounds.push({ round: 0, positions: Object.fromEntries(latest) });
@@ -950,6 +953,8 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
       emit({ type: "round_start", round });
       if (note) emit({ type: "user_note", round, text: note });
       const snapshot = new Map(latest);
+      const lastCheck = turns.findLast((t) => t.kind === "moderator_check" && t.round === round - 1 && t.ok);
+      const focus = lastCheck ? parseModeratorCheck(lastCheck.text)?.focus : undefined;
       const results = await Promise.all(
         alive().map(async (s) => {
           const peers = alive().filter((o) => o.id !== s.id && snapshot.has(o.id)).map((o) => snapshot.get(o.id)!);
@@ -957,7 +962,7 @@ export async function runConsilium(opts: RunOptions): Promise<ConsiliumResult> {
           const prompt = () => {
             const fresh = needsPreamble.has(s.id);
             const peerDossiers = round === 1 || fresh ? dossiers.filter((d) => d.seat !== s.id).map((d) => dossierView(d, titleForPeers)).filter((d): d is DossierView => !!d) : [];
-            const critique = critiquePrompt({ round, peers, userNote: note, condition: !!condition, language: panel.language, scenario, stance: s.stance, readsViaShell: PROVIDERS[s.provider].sandboxedShell === true, depth: turnDepth, dossiers: peerDossiers });
+            const critique = critiquePrompt({ round, peers, userNote: note, condition: !!condition, language: panel.language, scenario, stance: s.stance, readsViaShell: PROVIDERS[s.provider].sandboxedShell === true, depth: turnDepth, dossiers: peerDossiers, focus });
             needsPreamble.delete(s.id);
             const preamble = fresh
               ? resumePreamble({ question: opts.question, role: s.role, seat: { label: s.label, roleTitle: s.role.title }, materials: opts.materials, language: panel.language, scenario, stance: s.stance, readsViaShell: PROVIDERS[s.provider].sandboxedShell === true, depth: turnDepth, afterRound: round - 1, own: snapshot.get(s.id)!, ownDossier: dossiers.find((d) => d.seat === s.id)?.text, notes: earlierNotes, branched: !!opts.parent })

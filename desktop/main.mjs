@@ -13,6 +13,7 @@ import { loginShellEnv } from "./login-shell.mjs";
 import { menuPoint, menuTemplate } from "./popup-menu.mjs";
 import { createUpdater } from "./updater.mjs";
 import { createViewSettings } from "./view-settings.mjs";
+import { createDesktopVoice } from "./voice.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
@@ -402,7 +403,7 @@ function openDossierWindow(id, name) {
 
 /** @type {BrowserWindow | null} */
 let settingsWindow = null;
-const SETTINGS_SECTIONS = new Set(["general", "agents", "sessions", "limits", "access"]);
+const SETTINGS_SECTIONS = new Set(["general", "agents", "voice", "sessions", "limits", "access"]);
 
 /** The settings in a window of their own: one for the whole app. */
 function openSettingsWindow(section) {
@@ -850,7 +851,21 @@ app.on("second-instance", (_e, argv) => {
   } else if (server) goTo("/");
 });
 
+/** @type {ReturnType<typeof createDesktopVoice> | null} */
+let voice = null;
+app.on("will-quit", () => voice?.close());
+
 app.whenReady().then(async () => {
+  voice = createDesktopVoice({
+    load,
+    dir: path.join(app.getPath("userData"), "voice"),
+    helpersDir: app.isPackaged ? path.join(process.resourcesPath, "voice") : path.join(root, "native", "bin"),
+    origin: () => server?.origin,
+    fromPage,
+    broadcast: (channel, ...args) => {
+      for (const w of BrowserWindow.getAllWindows()) w.webContents.send(channel, ...args);
+    },
+  });
   try {
     server = await startServer();
   } catch (err) {

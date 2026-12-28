@@ -33,6 +33,7 @@ import { ProgressRow, StreamView } from "./StreamView";
 import { shortError } from "../errors";
 import { t, tn } from "../i18n";
 import { pt } from "../i18n/presets";
+import { MicButton, useComposerVoice } from "./Dictation";
 
 type Tab = "stream" | "report" | "map";
 
@@ -699,12 +700,13 @@ function NoteComposer({ id, view, seats, line }: { id: string; view: ReturnType<
     }
   };
   return (
-    <form class="composer compact" onSubmit={(e) => void send(e)}>
+    <form class="composer compact" data-voice-box onSubmit={(e) => void send(e)}>
       <label for="note" class="sr-only">
         {t("A note for all participants")}
       </label>
       <textarea
         id="note"
+        data-voice="text"
         rows={1}
         value={text}
         placeholder={stopped ? t("The consilium is stopped") : t("Add a note; it will be taken into account in the next round…")}
@@ -722,6 +724,7 @@ function NoteComposer({ id, view, seats, line }: { id: string; view: ReturnType<
           <SeatStack seats={seats} />
           {tn(seats.length, "{n} participant", "{n} participants")}
         </span>
+        <MicButton disabled={!!stopped} />
         <span class="grow" />
         <span class="composer-hint" role="status">
           {stopped === "summarize"
@@ -819,6 +822,7 @@ function FollowUp({ detail, meta, onStarted, view, stanceTitles, state, setState
   const from = state.afterRound ?? available.at(-1);
   const waiting = mode === "ask" && !!detail.asking;
   const blocked = !text.trim() || busy || (mode === "new" ? ctx.busy : mode === "ask" ? !who || waiting : from === undefined);
+  const voice = useComposerVoice(menus.root as RefObject<HTMLElement>, !busy && !text.trim());
   const panel = meta?.panels.find((p) => p.name === detail.panelName || p.id === detail.panelName);
   // The answer to this question is the natural context for the next one.
   const [previous, setPrevious] = useState<PreviousSession[]>([]);
@@ -855,7 +859,7 @@ function FollowUp({ detail, meta, onStarted, view, stanceTitles, state, setState
   };
   const send = async (e?: Event) => {
     e?.preventDefault();
-    if (blocked) return;
+    if (blocked || voice.mustWait()) return;
     if (mode === "ask") return askWho();
     if (mode === "branch") return startBranch();
     if (!panel) return setError(t("This panel is no longer among the presets. Ask the question from the home screen."));
@@ -900,7 +904,7 @@ function FollowUp({ detail, meta, onStarted, view, stanceTitles, state, setState
 
   return (
     <form class="composer-wrap" style="width:100%" ref={menus.root as RefObject<HTMLFormElement>} onSubmit={(e) => void send(e)}>
-      <div class={`composer compact${setState ? " modes" : ""}${drag ? " drag" : ""}`} {...(mode !== "new" ? {} : dropHandlers(ctx, setDrag))}>
+      <div class={`composer compact${setState ? " modes" : ""}${drag ? " drag" : ""}`} data-voice-box {...(mode !== "new" ? {} : dropHandlers(ctx, setDrag))}>
         {setState && (
           <div class="composer-modes">
             <Seg as="span" role="group" aria-label={t("What to ask")}>
@@ -950,6 +954,7 @@ function FollowUp({ detail, meta, onStarted, view, stanceTitles, state, setState
         </label>
         <textarea
           id="fq"
+          data-voice="text"
           ref={field}
           rows={1}
           {...(mode === "new" ? {} : { maxLength: 4000 })}
@@ -975,6 +980,7 @@ function FollowUp({ detail, meta, onStarted, view, stanceTitles, state, setState
               <Icon name="chevronDown" size={12} stroke={2} />
             </button>
           )}
+          {voice.aside && <MicButton key="mic" />}
           <span key="hint" class={`composer-hint grow${error && mode !== "new" ? " error" : ""}`} role="status">
             {error && mode !== "new" ? t("Failed: {error}", { error }) : hint}
           </span>
@@ -984,9 +990,13 @@ function FollowUp({ detail, meta, onStarted, view, stanceTitles, state, setState
               {t("Same lineup")}
             </span>
           )}
-          <button key="send" type="submit" class="send-btn" aria-label={words.send} title={words.send} disabled={blocked}>
-            {busy || waiting ? <span class="dots" style="--c:currentColor"><i /><i /><i /></span> : <Icon name="send" stroke={2.2} />}
-          </button>
+          {voice.round ? (
+            <MicButton key="round-mic" round />
+          ) : (
+            <button key="send" type="submit" class="send-btn" aria-label={words.send} title={words.send} disabled={blocked || voice.dictating}>
+              {busy || waiting ? <span class="dots" style="--c:currentColor"><i /><i /><i /></span> : <Icon name="send" stroke={2.2} />}
+            </button>
+          )}
         </div>
       </div>
       {menus.open === "rounds" && (

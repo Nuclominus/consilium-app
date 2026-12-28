@@ -6,8 +6,10 @@
 /* global setTimeout, setInterval */
 import { app, autoUpdater as squirrel, dialog, Notification } from "electron";
 
-/** First check soon after start, then every few hours while the app stays open. */
-const FIRST_CHECK_MS = 20_000;
+/** First check right after start, then every few hours while the app stays open. */
+const FIRST_CHECK_MS = 1_000;
+/** Opened at login, the app can start before the network is up. */
+const RETRY_MS = 20_000;
 const CHECK_EVERY_MS = 4 * 60 * 60_000;
 
 /**
@@ -195,6 +197,7 @@ export function createUpdater(opts) {
   function start() {
     if (!opts.enabled) return;
     setTimeout(() => void check(), FIRST_CHECK_MS);
+    setTimeout(() => state.state === "error" && void check(), RETRY_MS);
     setInterval(() => void check(), CHECK_EVERY_MS);
   }
 

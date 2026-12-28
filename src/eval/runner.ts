@@ -4,12 +4,12 @@ import { addTokens, type AgentTurnResult } from "../agents/acp-agent.js";
 import type { AgentFactory } from "../agents/factory.js";
 import { PROVIDERS, type ProviderId } from "../agents/providers.js";
 import { listPresets, loadEvalSet, loadPanel, type ConfigDirs } from "../config/load.js";
-import type { EvalQuestion, EvalSet, Panel } from "../config/schema.js";
+import type { Depth, EvalQuestion, EvalSet, Panel } from "../config/schema.js";
 import type { ConsiliumResult } from "../orchestrator/orchestrator.js";
 import type { SessionManager } from "../server/sessions.js";
 import { tokensUsed } from "../server/usage.js";
 import { appendEntries } from "../usage/ledger.js";
-import { extractAnswer, judgePrompt, matchesExactly, matchesNumber, MODERATOR_ANSWER_RULE, parseVerdict, shortAnswer, soloPrompt } from "./grade.js";
+import { checklistPrompt, extractAnswer, hasChecklist, judgePrompt, matchesExactly, matchesNumber, moderatorAnswerRule, parseChecklist, parseVerdict, shortAnswer, soloPrompt, type ChecklistVerdict, type Verdict } from "./grade.js";
 import { evalReport } from "./report.js";
 import { forecast, remainingMs, scores } from "./score.js";
 import type { ColumnChoice, ColumnScore, EvalCell, EvalColumn, EvalRun, Forecast, PauseReason } from "./types.js";
@@ -120,13 +120,14 @@ export class EvalManager {
     return (await this.plan(setId, choices)).forecast;
   }
 
-  async start(setId: string, choices: ColumnChoice[]): Promise<EvalView> {
+  async start(setId: string, choices: ColumnChoice[], depth: Depth = "fast"): Promise<EvalView> {
     return this.exclusive(async () => {
       const { set, columns, forecast: f } = await this.plan(setId, choices);
       const { id, dir } = await this.createDir();
       const run: EvalRun = {
         id,
         set: { id: setId, name: set.name, language: set.language },
+        depth,
         questions: set.questions,
         columns: columns.map((c, i) => ({ ...c, expectedMs: f.columns[i]!.ms })),
         // Question by question, so that a run stopped halfway still compares the columns fairly.
@@ -319,17 +320,18 @@ export class EvalManager {
     }
     // No final line to compare: an agent reads the answer instead.
     cell.answer = final ?? given.text.replace(/\*\*/g, "").slice(0, 1000);
-    const verdict = await this.judge(run, q, given.text.slice(-6000), given.author, dir);
+    const verdict = await this.judge(run, q, hasChecklist(q) && final ? final : given.text.slice(-6000), given.author, dir);
     cell.status = verdict.correct ? "correct" : "wrong";
     cell.reason = verdict.reason;
     cell.judge = verdict.judge;
+    if (verdict.must) Object.assign(cell, { must: verdict.must, must_not: verdict.must_not });
   }
 
   private async askPanel(run: EvalRun, cell: EvalCell, column: EvalColumn, q: EvalQuestion, dir: string): Promise<{ text: string; author: string }> {
     const r = await this.opts.sessions.consult(
-      { question: q.question, panel: column.panel!, depth: "fast", language: run.set.language, evalRun: run.id },
+      { question: q.question, panel: column.panel!, depth: run.depth ?? "fast", language: run.set.language, evalRun: run.id },
       {
-        moderatorNote: MODERATOR_ANSWER_RULE,
+        moderatorNote: moderatorAnswerRule(q),
         previousId: cell.sessionId,
         onStarted: async (id) => {
           cell.sessionId = id;
@@ -355,7 +357,7 @@ export class EvalManager {
   private async askAgent(run: EvalRun, cell: EvalCell, column: EvalColumn, q: EvalQuestion, dir: string): Promise<{ text: string; author: string }> {
     const provider = column.providers[0] as ProviderId;
     if (cell.text === undefined) {
-      const { turn, model } = await this.turn(run, "solo", provider, column.model, soloPrompt(q, run.set.language), dir);
+      const { turn, model } = await this.turn(run, "solo", provider, column.model, soloPrompt(q, run.set.language, run.depth), dir);
       if (!turn.ok || !turn.text.trim()) throw turn.error?.kind === "rate_limit" ? new LimitReached() : new Error(turn.error?.message ?? "the agent gave no answer");
       cell.text = turn.text;
       cell.durationMs = turn.durationMs;
@@ -365,13 +367,13 @@ export class EvalManager {
     return { text: cell.text, author: provider };
   }
 
-  private async judge(run: EvalRun, q: EvalQuestion, answer: string, author: string, dir: string): Promise<{ correct: boolean; reason: string; judge: string }> {
+  private async judge(run: EvalRun, q: EvalQuestion, answer: string, author: string, dir: string): Promise<Verdict & Partial<ChecklistVerdict> & { judge: string }> {
     let limited = false;
     let error = "";
     for (const provider of judgesFor(author)) {
       try {
-        const { turn } = await this.turn(run, "judge", provider, undefined, judgePrompt(q, answer, run.set.language), dir);
-        const verdict = turn.ok ? parseVerdict(turn.text) : null;
+        const { turn } = await this.turn(run, "judge", provider, undefined, (hasChecklist(q) ? checklistPrompt : judgePrompt)(q, answer, run.set.language), dir);
+        const verdict = turn.ok ? (hasChecklist(q) ? parseChecklist(q, turn.text) : parseVerdict(turn.text)) : null;
         if (verdict) return { ...verdict, judge: provider };
         if (turn.error?.kind === "rate_limit") limited = true;
         error = `${provider}: ${turn.error?.message ?? "no verdict in the reply"}`;

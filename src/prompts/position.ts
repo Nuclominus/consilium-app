@@ -16,6 +16,8 @@ export const PositionSchema = z.object({
   /** Critique rounds only: points of agreement / disagreement with others. */
   agree_with: z.array(z.string()).default([]),
   disagree_with: z.array(z.string()).default([]),
+  /** Critique rounds only: own earlier arguments the participant no longer stands behind, and why. */
+  withdrawn: z.array(z.string()).optional().catch(undefined),
 });
 export type Position = z.infer<typeof PositionSchema>;
 
@@ -36,6 +38,8 @@ export function parseDossier(text: string): Dossier | null {
 export const ModeratorCheckSchema = z.object({
   continue: z.boolean(),
   reason: z.string().default(""),
+  /** Open disagreements the next critique round should settle. */
+  focus: z.array(z.string()).default([]).catch([]),
 });
 export type ModeratorCheck = z.infer<typeof ModeratorCheckSchema>;
 

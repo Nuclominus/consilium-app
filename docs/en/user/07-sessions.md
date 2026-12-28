@@ -17,7 +17,7 @@ You can change the sidebar's width by dragging its edge (up to a quarter of the 
 
 ## One step back
 
-When one page leads to another, a button with an arrow appears at the top left. On it, or in its tooltip, is the name of the page you came from: a panel, the search, a decision, a series. It takes you one step back to the same place, with the same scroll position and selection. On a Mac ⌘[ does the same, and ⌘] goes forward again. The tabs of one session do not count as steps, so Back leaves the session at once.
+When one page leads to another, a button with an arrow appears at the top left. On it, or in its tooltip, is the name of the page you came from: a panel, the search, a decision, a series. It takes you one step back to the same place, with the same scroll position and selection. On a Mac ⌘[ does the same, and ⌘] goes forward again. The tabs of one session do not count as steps, so Back leaves the session at once. Switching between sessions is not a step either: however many reports you look through in a row, Back returns you to where you opened the first one, usually the main screen with the question box. The main screen is the starting point, so it has no Back button.
 
 ## Search in reports
 

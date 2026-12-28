@@ -1,6 +1,6 @@
 {
   "name": "consilium",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "private": true,
   "description": "Рольовий консіліум агентів (Claude, Gemini, GPT) на підписках",
   "type": "module",
@@ -22,11 +22,12 @@
     "test": "vitest run",
     "check": "npm run typecheck && npm run lint && npm run test",
     "prepare": "git config core.hooksPath .githooks || true",
+    "build:voice": "node scripts/build-voice.mjs",
     "desktop": "npm run build && electron .",
-    "desktop:dist": "npm run build && electron-builder --mac --config desktop/electron-builder.cjs --publish never",
+    "desktop:dist": "npm run build && npm run build:voice && electron-builder --mac --config desktop/electron-builder.cjs --publish never",
     "changelog": "node scripts/changelog.mjs",
     "release": "node scripts/release.mjs",
-    "desktop:dist:dev": "npm run build && electron-builder --mac --config desktop/electron-builder.dev.cjs --publish never"
+    "desktop:dist:dev": "npm run build && npm run build:voice && electron-builder --mac --config desktop/electron-builder.dev.cjs --publish never"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.15.0",
@@ -78,6 +79,7 @@
     "files": [
       "dist/**",
       "!**/*.map",
+      "!dist/{cli,eval}/blind.js",
       "!**/*.{ts,mts,cts,tsbuildinfo}",
       "!node_modules/@google/genai/dist/{web,vertex_internal,tokenizer}/**",
       "!node_modules/@google/genai/dist/index.*",
@@ -88,6 +90,7 @@
       "desktop/login-shell.mjs",
       "desktop/updater.mjs",
       "desktop/view-settings.mjs",
+      "desktop/voice.mjs",
       "desktop/popup-menu.mjs",
       "presets/**",
       "bin/**",
@@ -98,6 +101,16 @@
       "en",
       "en_GB",
       "uk"
+    ],
+    "extraResources": [
+      {
+        "from": "native/bin",
+        "to": "voice"
+      },
+      {
+        "from": "desktop/lproj",
+        "to": "."
+      }
     ],
     "asarUnpack": [
       "bin/**"
@@ -121,7 +134,10 @@
       "icon": "desktop/build/icon.png",
       "identity": "-",
       "hardenedRuntime": false,
-      "gatekeeperAssess": false
+      "gatekeeperAssess": false,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "The microphone is used to dictate text. Speech is recognized on this Mac; the recording is neither sent anywhere nor saved."
+      }
     },
     "dmg": {
       "title": "Consilium"

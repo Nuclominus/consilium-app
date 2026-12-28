@@ -3,7 +3,7 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 
 /** The localStorage keys the web UI uses in a plain browser. */
-const KEYS = new Set(["consilium-theme", "consilium-lang", "consilium-sidebar", "consilium-sidebar-width", "consilium-sidebar-folded", "consilium-space", "consilium-session-panel"]);
+const KEYS = new Set(["consilium-theme", "consilium-lang", "consilium-sidebar", "consilium-sidebar-width", "consilium-sidebar-folded", "consilium-space", "consilium-session-panel", "consilium-voice-key"]);
 const MAX_LENGTH = 100_000;
 const valid = (key, value) => KEYS.has(key) && typeof value === "string" && value.length <= MAX_LENGTH;
 

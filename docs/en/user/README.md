@@ -20,7 +20,7 @@ The agents run on your subscriptions (or on an API key), and everything happens 
 | Section | What it covers |
 |---|---|
 | [1. Getting started](01-getting-started.md) | Installing, updates, change log, reporting a bug, first launch, connecting agents, language and theme |
-| [2. Asking a question](02-asking.md) | The question box, participants and roles, your own panels, scenarios, depth, rounds, files and links |
+| [2. Asking a question](02-asking.md) | The question box, dictation, participants and roles, your own panels, scenarios, depth, rounds, files and links |
 | [3. Spaces and the librarian](03-spaces.md) | Working with a project folder, mentions with @, picking the context |
 | [4. A consilium in progress](04-consilium.md) | What you see live, notes between rounds, stopping |
 | [5. Deep Research](05-deep-research.md) | Long research before round 1 and the participants' dossiers |
@@ -29,7 +29,7 @@ The agents run on your subscriptions (or on an API key), and everything happens 
 | [8. Calls from other agents](08-agents-mcp.md) | How Claude Code, Codex or Antigravity CLI start a consilium themselves |
 | [9. Privacy and security](09-privacy.md) | What agents can and cannot do, where your data lives |
 | [10. Decisions](10-decisions.md) | What you decided after the reports, reminders and whether it came true |
-| [11. Settings](11-settings.md) | Theme, language, agents, the sessions folder, limits, calls by agents |
+| [11. Settings](11-settings.md) | Theme, language, agents, voice input, the sessions folder, limits, calls by agents |
 
 The screenshots in these sections were taken in demo mode, so the answer texts in them are placeholders.
 

@@ -8,12 +8,14 @@ When the moderator finishes, the report opens. The **Progress** button at the to
 
 <img src="img/report.webp" width="640" alt="The report: the short answer with the average confidence, and the participants' positions in the right panel">
 
-1. **Short answer** in 3–5 sentences and the participants' average final confidence.
+1. **Short answer** in 3–5 sentences and the participants' average final confidence. If a minority view with evidence could change the decision, it is named here.
 2. **Participants' positions:** a card for each in the panel on the right. In the exported files they stay a section of the report.
 3. **Where participants agree.**
-4. **Disagreements:** each side's arguments and the moderator's judgment.
+4. **Disagreements:** each side's arguments and the moderator's judgment, and the strong arguments that were set aside, with the reason.
 5. **Sources:** all that participants cited, without repeats.
 6. **Confidence and open questions.** The moderator merges the participants' questions into one list without repeats. Coloured dots after a question show which participants asked it. The separate "Participants' open questions" block under the report then does not appear; it shows only in older reports where the moderator did not mark the authors.
+
+The moderator aims for about 1,100 words without the sources, except after Deep Research. It should mark what it adds itself, such as its own calculation, with "(moderator, not discussed)". Check the numbers that matter for your decision: the moderator can repeat a participant's mistake or make one of its own.
 
 The report can contain tables and charts. A chart's numbers open with "Data as a table" under it, so there is no separate table with the same numbers next to it. A participant's lines and bars have the same colour as their icon.
 

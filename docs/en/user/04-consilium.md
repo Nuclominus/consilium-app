@@ -6,13 +6,28 @@ After the start the consilium's chat opens. It shows:
 
 - **who is working right now** and what they are doing: thinking, searching the web, reading a file, writing;
 - **the participants' answers** by round. Round 1 holds the independent positions, critique rounds follow;
-- **the moderator's decision** after each round: go on or stop the discussion.
+- **the moderator's decision** after each round: go on or stop the discussion. It goes on only when an open disagreement could change the answer and the participants can settle it.
 
 The bar at the top holds the title and the status, the **Chat**, **Report** and **Positions map** tabs, and on the right the buttons of the session. The dots next to a round's name have the participants' colours: a hollow dot means that the participant has not answered in this round yet.
 
 The panel on the right shows where each participant stands now and how sure it is. The ring around an icon shows the same confidence. The "About the session" tab has the rounds, the time and the usage. The button with a panel icon hides the panel, and Consilium remembers that. In a narrow window the panel opens over the page.
 
 <img src="img/live-round.webp" width="640" alt="A critique round live: participants search the web, the note box and the stop button below">
+
+## How participants work in the first round
+
+Before the discussion each participant answers on its own. For that, Consilium gives Gemini short working methods:
+
+- **in any role** it splits the question into the parts that decide it, looks for evidence for each, traces the important numbers to their original source, and searches for evidence against its own conclusion;
+- **as the skeptic or the risk analyst** it also imagines that the likely answer failed, and names the causes that could change it.
+
+With this search method, Gemini has to name the exact page with the claim as a source, not a site's home page. If there is no such page, it says there is no source. At "Standard" depth it is asked to keep to about ten searches and opened pages, and to stop earlier once the deciding parts are clear. At "Fast" depth the methods are shorter. With Deep Research, Gemini follows the longer research method instead.
+
+Claude and GPT work their own way: they open pages themselves, and in our test their sources were already good without these methods.
+
+If you limit the sources or the scope in the question ("only the attached files", "no web search", "only Ukraine"), participants are told that your limit comes before these methods.
+
+> **Under the hood.** The methods are text files inside the app, and Consilium puts them into the message to Gemini, the same through a subscription and through an API key. Nothing is installed into the agents, and their own skills are not used. Gemini through a subscription can search but cannot open pages, so its sources are marked "(unverified)" and may look like long Google addresses that lead to the page.
 
 ## Notes between rounds
 
@@ -52,4 +67,4 @@ If a consilium ended before the discussion began (the agents could not start, or
 
 The consilium keeps running even if you switch to another chat: the session is highlighted in the sidebar, and the app sends a notification when the report is ready.
 
-> **Under the hood.** Each participant works in its own isolated session of its agent for the whole consilium. The orchestrator keeps the full transcript. In critique rounds it passes participants only the others' latest positions, and gives the moderator everything. Agents that support it (Claude, for example) get the participant's role as a system instruction for the whole session, so it does not fade in long rounds.
+> **Under the hood.** Each participant works in its own isolated session of its agent for the whole consilium. The orchestrator keeps the full transcript. In critique rounds it passes participants only the others' latest positions, and gives the moderator everything. Participants do not see how sure the others are, so they argue about the claims, not the numbers. If the moderator continues, it can name up to three questions for the next round to settle. A participant also says which of its earlier arguments it has withdrawn, and why. Agents that support it (Claude, for example) get the participant's role as a system instruction for the whole session, so it does not fade in long rounds.

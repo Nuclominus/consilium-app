@@ -11,6 +11,7 @@ import { forgetModels } from "./ModelSelect";
 import { t } from "../i18n";
 import { Back } from "./Back";
 import { Seg } from "./Seg";
+import { VoiceField } from "./Dictation";
 
 const STEPS = ["Welcome", "Agent check", "Installation", "Connection", "Sessions folder", "Agent permissions", "Calls from other agents", "Trial consilium"];
 const COLORS: Record<ProviderId, string> = { claude: "var(--blue)", gemini: "var(--orange)", gpt: "var(--purple)" };
@@ -743,13 +744,17 @@ function Trial({ agents, onStarted }: { agents: AgentStatus[]; onStarted: (id: s
         <em>{t("~5 calls · ~3 min")}</em>
       </button>
       {mode === "real" && (
-        <textarea
-          class="ob-question enter"
-          rows={2}
-          value={question}
-          placeholder={t("Your question")}
-          onInput={(e) => setQuestion((e.target as HTMLTextAreaElement).value)}
-        />
+        <VoiceField>
+          <textarea
+            data-voice="text"
+            aria-label={t("Your question")}
+            class="ob-question enter"
+            rows={2}
+            value={question}
+            placeholder={t("Your question")}
+            onInput={(e) => setQuestion((e.target as HTMLTextAreaElement).value)}
+          />
+        </VoiceField>
       )}
       {error && <div class="error">{error}</div>}
       <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">

@@ -5,7 +5,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
-import { EvalSetSchema, PanelSchema, RoleSchema, ScenarioSchema, type EvalSet, type Panel, type Role, type Scenario } from "./schema.js";
+import type { SkillSet } from "../prompts/skills.js";
+import { EvalSetSchema, PanelSchema, RoleSchema, ScenarioSchema, SkillSchema, type EvalSet, type Panel, type Role, type Scenario } from "./schema.js";
 
 /** Built-in presets shipped with the repo. */
 export const BUILTIN_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../presets");
@@ -29,7 +30,7 @@ async function loadYaml<T>(file: string, schema: z.ZodType<T>): Promise<T> {
 
 export const issuesOf = (e: z.ZodError): string => e.issues.map((i) => `  ${i.path.join(".") || "(root)"}: ${i.message}`).join("\n");
 
-type PresetKind = "roles" | "panels" | "scenarios" | "evals";
+type PresetKind = "roles" | "panels" | "scenarios" | "evals" | "skills";
 
 function locate(kind: PresetKind, name: string, dirs: ConfigDirs): string | undefined {
   for (const base of [dirs.user, dirs.builtin]) {
@@ -56,6 +57,16 @@ export async function loadEvalSet(id: string, dirs: ConfigDirs = defaultDirs): P
   const file = ROLE_ID_RE.test(id) ? locate("evals", id, dirs) : undefined;
   if (!file) throw new ConfigError(`question set '${id}' not found in ${dirs.user}/evals or ${dirs.builtin}/evals`);
   return loadYaml(file, EvalSetSchema);
+}
+
+/** The bundled skills and the original texts of the built-in roles they are written for. */
+export async function loadSkills(dirs: ConfigDirs = defaultDirs): Promise<SkillSet> {
+  const builtin = { builtin: dirs.builtin, user: dirs.builtin };
+  const [skills, roles] = await Promise.all([
+    listPresets("skills", builtin).then((ids) => Promise.all(ids.map((id) => loadYaml(path.join(dirs.builtin, "skills", `${id}.yaml`), SkillSchema)))),
+    listPresets("roles", builtin).then((ids) => Promise.all(ids.map((id) => loadRole(id, builtin)))),
+  ]);
+  return { skills, rolePrompts: new Map(roles.map((r) => [r.id, r.prompt.trim()])) };
 }
 
 /** Checks that a panel provides what its scenario needs. */

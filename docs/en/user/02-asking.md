@@ -23,6 +23,19 @@ Participants see images and PDFs right away, with the first message: Claude gets
 
 > **Under the hood.** Files go over ACP as `image` blocks and embedded resources, only to agents that announce support in `promptCapabilities`. Up to 20 files and 24 MB per participant. The list of files sent is saved in `transcript.json` (the `attached` field).
 
+## Dictation
+
+You can dictate the question. Put the caret in the box, hold the right ⌥ (Option) key and speak. When you let go, the text appears where the caret was. Consilium never sends it by itself: read the text and press the arrow.
+
+<img src="img/voice.webp" width="640" alt="The home screen while dictating: under the question box are the word Listening, the sound level and the time">
+
+- **The microphone button** does the same: click it, speak and click it again. In the question box it takes the place of the arrow while the box is empty. As soon as there is text the arrow is back, and you add more by holding the key. If the key is turned off in the settings, a separate microphone stays on the left while there is text.
+- **Esc** cancels the dictation. Recording also stops when you switch to another window, and a long one ends by itself after almost five minutes.
+- **Where it works:** the question box, every mode of the box in a chat, a note during a consilium, search, decisions, roles and the name of a panel.
+- **Typing does not change.** If you press another key together with ⌥, for example to type a special character, dictation does not start.
+
+First download a speech model once, in the ["Voice input"](11-settings.md#voice-input) section. Dictation is available only in the macOS app.
+
 ## Participants and roles
 
 The round table above the question box shows who will take part. Each participant is a bubble with the icon of its role, and the moderator is in the middle. When you add, remove or change a participant, or choose another panel, the table rearranges itself.
@@ -39,7 +52,7 @@ The button with the agents' circles opens the line-up. A consilium has 2 to 6 pa
 
 The **moderator** is set separately: it does not vote, it writes the report. If the main moderator is unavailable, a fallback takes over.
 
-You can edit roles and create your own: open the list next to a role's name and choose "Edit roles…" at the bottom. A change to a built-in role is saved as your copy, and the original can be restored.
+You can edit roles and create your own: open the list next to a role's name and choose "Edit roles…" at the bottom. A change to a built-in role is saved as your copy, and the original can be restored. An app update does not change your copies or your own roles. With Gemini, two built-in roles also get a failure analysis (see [A consilium in progress](04-consilium.md#how-participants-work-in-the-first-round)). It goes only with their original instruction: once you change it, Gemini follows your text without this analysis.
 
 In the same place you can choose an **icon** for the role. The search above the grid finds icons by a word. A role without a chosen icon gets a fitting one by itself.
 

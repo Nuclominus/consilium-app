@@ -12,6 +12,7 @@ import { Avatar, DecisionForm } from "./DecisionForm";
 import { Fold } from "./Fold";
 import { Icon } from "./icons";
 import { Skel } from "./Skeleton";
+import { VoiceField } from "./Dictation";
 
 interface Props {
   /** null until they load. */
@@ -175,7 +176,9 @@ function DueCard({ d, onChanged }: { d: Decision; onChanged: () => Promise<void>
       <Notes d={d} />
       <label class="decision-outcome">
         <span>{t("What actually happened?")}</span>
-        <textarea rows={2} value={outcome} maxLength={4000} onInput={(e) => setOutcome((e.target as HTMLTextAreaElement).value)} />
+        <VoiceField above>
+          <textarea data-voice="text" aria-label={t("What actually happened?")} rows={2} value={outcome} maxLength={4000} onInput={(e) => setOutcome((e.target as HTMLTextAreaElement).value)} />
+        </VoiceField>
       </label>
       <div class="decision-actions">
         <button type="button" class="btn small" disabled={busy} onClick={() => check("true")}>

@@ -36,6 +36,7 @@ import { ScheduleForm } from "./ScheduleForm";
 import { Icon } from "./icons";
 import { useMenus } from "./menu";
 import { depthLabel, PreviousChips, type PreviousSession, roundsLabel, SeatStack } from "./sessionOptions";
+import { MicButton, useComposerVoice } from "./Dictation";
 
 type MenuName = "plus" | "panel" | "scenario" | "repeat";
 
@@ -306,8 +307,10 @@ export function HomePage({
     setBusy(false);
   };
 
+  const voice = useComposerVoice(menus.root as RefObject<HTMLElement>, !busy && !question.trim());
   const start = async (e?: Event) => {
     e?.preventDefault();
+    if (voice.mustWait()) return;
     menus.set(null);
     if (!question.trim()) return setError(t("Write a question."));
     if (ctx.busy) return setError(t("Wait, the context is still loading."));
@@ -368,7 +371,7 @@ export function HomePage({
 
       <form class="composer-wrap" ref={menus.root as RefObject<HTMLFormElement>} onSubmit={(e) => void start(e)}>
         <div class="composer-anchor">
-        <div class={`composer${drag ? " drag" : ""}`} {...dropHandlers(ctx, setDrag)}>
+        <div class={`composer${drag ? " drag" : ""}`} data-voice-box {...dropHandlers(ctx, setDrag)}>
           {hasChips && (
             <div class="ctx-chips">
               {repeat && (
@@ -440,6 +443,7 @@ export function HomePage({
               {tn(seats.length, "{n} participant", "{n} participants")}
               <Icon name="chevronDown" size={14} stroke={2} />
             </button>
+            {voice.aside && <MicButton />}
             <span class="grow" />
             <button type="button" class="scenario-pill" aria-expanded={menus.open === "scenario"} onClick={() => menus.toggle("scenario")} title={`${pt(scenarioMeta?.title) ?? scenario} · ${researchNow.length ? t("no word limit") : depthLabel(depthNow).toLowerCase()} · ${roundsLabel(critique)}${researchNow.length ? ` · ${t("Deep Research")} ${researchNow.length}/${seats.length}` : ""}${time ? ` · ${time.range} (${time.basis})` : ""}`}>
               <b>{pt(scenarioMeta?.title) ?? scenario}</b>
@@ -458,9 +462,13 @@ export function HomePage({
                 <Icon name="gauge" stroke={2} />
               </button>
             )}
-            <button type="submit" class="send-btn" aria-label={sendLabel} title={sendLabel} disabled={busy || ctx.busy || !question.trim()}>
-              {busy ? <span class="dots" style="--c:currentColor"><i /><i /><i /></span> : <Icon name="send" stroke={2.2} />}
-            </button>
+            {voice.round ? (
+              <MicButton key="mic" round />
+            ) : (
+              <button key="send" type="submit" class="send-btn" aria-label={sendLabel} title={sendLabel} disabled={voice.dictating || busy || ctx.busy || !question.trim()}>
+                {busy ? <span class="dots" style="--c:currentColor"><i /><i /><i /></span> : <Icon name="send" stroke={2.2} />}
+              </button>
+            )}
           </div>
         </div>
         {mention && candidates.length > 0 && (

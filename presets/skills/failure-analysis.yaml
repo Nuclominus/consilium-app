@@ -1,0 +1,13 @@
+id: failure-analysis
+phases: [opening]
+providers: [gemini]
+roles: [skeptic, risk-analyst]
+text: |
+  # Failure analysis
+  1. Imagine that the most likely answer was followed and it failed, or turned out to be wrong. List the ways that could have happened.
+  2. For each, name the cause, how likely it is, what it would cost, and the earliest sign that it is happening.
+  3. Keep at most three: the ones that could change the answer. For each, give the evidence and what would prevent it. Mark the ones you only suppose.
+  If none of them is serious, say so plainly. Do not invent risks to fill the list.
+short: |
+  # Failure analysis
+  Imagine that the most likely answer was followed and it failed. Name the one or two causes that could change the answer, with how likely each is and the earliest sign of it. If none is serious, say so.

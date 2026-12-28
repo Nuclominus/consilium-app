@@ -16,6 +16,22 @@ export const RoleSchema = z.object({
 });
 export type Role = z.infer<typeof RoleSchema>;
 
+/** A working method added to a participant's turn; bundled with the app, so every agent gets the same text. */
+export const SkillSchema = z.object({
+  id: z.string().min(1),
+  phases: z.array(z.enum(["opening", "critique"])).min(1),
+  /** Ids of the built-in roles that get it; absent: everyone. */
+  roles: z.array(z.string()).min(1).optional(),
+  /** Providers that get it, over any transport; absent: all. */
+  providers: z.array(ProviderIdSchema).min(1).optional(),
+  /** Left out for a participant that already followed the Deep Research method. */
+  skip_after_research: z.boolean().default(false),
+  text: z.string().trim().min(1),
+  /** The version for the fast depth. */
+  short: z.string().trim().min(1),
+});
+export type Skill = z.infer<typeof SkillSchema>;
+
 export const ParticipantSchema = z.object({
   id: z.string().regex(/^[a-z0-9_-]+$/i, "id: letters, digits, - and _ only"),
   provider: ProviderIdSchema,
@@ -87,7 +103,11 @@ export const EvalQuestionSchema = z
     /** exact: the same words; number: within `tolerance`; judge: an agent compares the meaning. */
     check: z.enum(["exact", "number", "judge"]),
     tolerance: z.number().min(0).default(0),
+    /** A checklist for `judge`: the answer is correct when it covers every `must` point and makes no `must_not` error. */
+    must: z.array(z.string().trim().min(1)).max(15).optional(),
+    must_not: z.array(z.string().trim().min(1)).max(15).optional(),
   })
+  .refine((q) => q.check === "judge" || !(q.must?.length || q.must_not?.length), "'must' and 'must_not' need check 'judge'")
   .refine((q) => q.check !== "number" || Number.isFinite(Number(q.answer.replace(",", "."))), "check 'number' needs a number in 'answer'");
 export type EvalQuestion = z.infer<typeof EvalQuestionSchema>;
 

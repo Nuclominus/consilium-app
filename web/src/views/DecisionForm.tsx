@@ -12,6 +12,7 @@ import { Dropdown } from "./Dropdown";
 import { Icon } from "./icons";
 import { SeatAvatar } from "./SeatAvatar";
 import { Seg } from "./Seg";
+import { VoiceField } from "./Dictation";
 
 interface Props {
   /** The decision to change; absent for a new one. */
@@ -149,7 +150,9 @@ export function DecisionForm({ decision: d, session, sessions, meta, onClose, on
         <div class="space-body">
           <label class="field">
             <span class="field-label">{t("What you decided")}</span>
-            <input ref={first} value={title} maxLength={300} onInput={field(setTitle)} />
+            <VoiceField>
+              <input data-voice="text" aria-label={t("What you decided")} ref={first} value={title} maxLength={300} onInput={field(setTitle)} />
+            </VoiceField>
           </label>
           <div class="field">
             <span class="field-label">{t("After which report")}</span>
@@ -170,7 +173,9 @@ export function DecisionForm({ decision: d, session, sessions, meta, onClose, on
           {late && <span class="hint warn">{t("The check cannot be before the decision.")}</span>}
           <label class="field">
             <span class="field-label">{t("What you expect")}</span>
-            <textarea rows={3} value={expectation} maxLength={4000} placeholder={t("What should happen by the check, so that you can tell")} onInput={field(setExpectation)} />
+            <VoiceField>
+              <textarea data-voice="text" aria-label={t("What you expect")} rows={3} value={expectation} maxLength={4000} placeholder={t("What should happen by the check, so that you can tell")} onInput={field(setExpectation)} />
+            </VoiceField>
           </label>
           <div class="field">
             <span class="field-label">{t("Who objected")}</span>
@@ -187,18 +192,25 @@ export function DecisionForm({ decision: d, session, sessions, meta, onClose, on
                 ))}
               </div>
             ) : (
-              <input
-                value={who ? objectorName(who) : ""}
-                maxLength={200}
-                aria-label={t("Who objected")}
-                placeholder={t("Name or role; leave empty if nobody did")}
-                onInput={(e) => {
-                  const role = (e.target as HTMLInputElement).value;
-                  edit(setWho)(role ? { role, text: "" } : null);
-                }}
-              />
+              <VoiceField>
+                <input
+                  data-voice="text"
+                  value={who ? objectorName(who) : ""}
+                  maxLength={200}
+                  aria-label={t("Who objected")}
+                  placeholder={t("Name or role; leave empty if nobody did")}
+                  onInput={(e) => {
+                    const role = (e.target as HTMLInputElement).value;
+                    edit(setWho)(role ? { role, text: "" } : null);
+                  }}
+                />
+              </VoiceField>
             )}
-            {who && <textarea rows={3} value={text} maxLength={4000} aria-label={t("The objection")} placeholder={t("What the objection was")} onInput={field(setText)} />}
+            {who && (
+              <VoiceField>
+                <textarea data-voice="text" rows={3} value={text} maxLength={4000} aria-label={t("The objection")} placeholder={t("What the objection was")} onInput={field(setText)} />
+              </VoiceField>
+            )}
             {who && !!text && text === filled.current && <span class="hint muted">{t("This is the participant's final position. Change it if the objection was different.")}</span>}
           </div>
           {d && (
@@ -211,7 +223,9 @@ export function DecisionForm({ decision: d, session, sessions, meta, onClose, on
                   </button>
                 ))}
               </Seg>
-              <textarea rows={2} value={outcome} maxLength={4000} aria-label={t("What actually happened?")} placeholder={t("What actually happened?")} onInput={field(setOutcome)} />
+              <VoiceField>
+                <textarea data-voice="text" rows={2} value={outcome} maxLength={4000} aria-label={t("What actually happened?")} placeholder={t("What actually happened?")} onInput={field(setOutcome)} />
+              </VoiceField>
             </div>
           )}
           {error && (

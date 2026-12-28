@@ -140,6 +140,8 @@ The default moderator is Claude, the fallback is Gemini. One provider can take s
 
 Put your own roles, panels and scenarios into `~/.config/consilium/{roles,panels,scenarios}/*.yaml`: they override the built-in ones from `presets/`. A scenario is YAML with extra instructions on top of the shared engine (independent positions → critique → moderator's check → synthesis): sides (`stances`), instructions for the opening, the critique and the moderator's decision, its own report sections. A participant gets a side through the `stance` field in the panel.
 
+The working methods for the first round are in `presets/skills/*.yaml`: `phases` says when a method applies, `roles` for which built-in roles (without it, for everyone), `providers` for which of Claude, Gemini and GPT (without it, for all three), `text` is the full version and `short` the one for `fast` depth. A participant gets at most two. These files come only with the app; there is no user folder for them.
+
 Your own panels can also be created, changed and imported in the app, on the "Participant panels" page. These are the same files: the panel id (the file name) stays the same after a rename, so `--panel` keeps working, and comments in the file are kept. The `spaces` field lists the spaces where the panel is offered first. An import always creates a new panel, writes only the settings, without comments, and does not carry `spaces` or `transport` over: someone else's file does not decide how agents are started.
 
 ## Output

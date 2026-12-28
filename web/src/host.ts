@@ -23,7 +23,52 @@ export interface NativeMenuItem {
   submenu?: NativeMenuItem[];
 }
 
+/** A speech model as src/voice/voice.ts reports it; `bytes` while downloading, `reason` when it failed or cannot run here. */
+export interface VoiceModelStatus {
+  id: "parakeet" | "whisper";
+  size: number;
+  state: "none" | "unavailable" | "downloading" | "preparing" | "ready" | "failed";
+  bytes?: number;
+  reason?: "macos" | "chip" | "network" | "space" | "damaged" | "disk" | "start";
+}
+
+export interface VoiceStatus {
+  models: VoiceModelStatus[];
+  /** The model that recognizes speech; null while dictation is off. */
+  active: VoiceModelStatus["id"] | null;
+  /** The person's own terms; `heard` is how they are misheard, separated by commas. */
+  terms: VoiceTerm[];
+}
+
+export interface VoiceTerm {
+  term: string;
+  heard?: string;
+}
+
+export interface VoiceHost {
+  /** Null when this build has no speech recognition. */
+  status: () => Promise<VoiceStatus | null>;
+  onStatus: (listener: (status: VoiceStatus) => void) => () => void;
+  download: (id: VoiceModelStatus["id"]) => Promise<void>;
+  cancel: (id: VoiceModelStatus["id"]) => Promise<void>;
+  remove: (id: VoiceModelStatus["id"]) => Promise<void>;
+  choose: (id: VoiceModelStatus["id"]) => Promise<void>;
+  setTerms: (terms: VoiceTerm[]) => Promise<void>;
+  /**
+   * Takes the microphone for this page: one recording at a time in the whole app. "allowed" when macOS has
+   * just asked the person and they agreed: nothing is recorded until they start again.
+   */
+  begin: () => Promise<"ok" | "off" | "busy" | "denied" | "allowed">;
+  /** Speech (16 kHz, mono) to text; "" when nobody spoke. `search` leaves out the full stop. */
+  transcribe: (samples: Float32Array, search: boolean) => Promise<string>;
+  /** Gives the microphone back. */
+  end: () => void;
+  openMicrophoneSettings: () => Promise<void>;
+}
+
 export interface ConsiliumHost {
+  /** Dictation (desktop app on macOS). */
+  voice?: VoiceHost;
   /** Shows a macOS menu at a point of the page; the picked item's id, or null. */
   popupMenu?: (items: NativeMenuItem[], at: { x: number; y: number }) => Promise<string | null>;
   /** Opens the settings window (one for the whole app), on a section if given. */

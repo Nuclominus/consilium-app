@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { TurnTokens } from "../agents/acp-agent.js";
-import { ProviderIdSchema, type EvalQuestion } from "../config/schema.js";
+import { ProviderIdSchema, type Depth, type EvalQuestion } from "../config/schema.js";
 import type { LimitSpend } from "../server/usage.js";
 
 /** What a person picks to compare: a panel preset, or one agent answering without a consilium. */
@@ -33,6 +33,9 @@ export interface EvalCell {
   text?: string;
   /** The judge's explanation. */
   reason?: string;
+  /** Checklist verdict: which `must` points were covered and which `must_not` errors were made. */
+  must?: boolean[];
+  must_not?: boolean[];
   /** Provider of the agent that judged; absent when code compared the answers. */
   judge?: string;
   model?: string;
@@ -50,6 +53,8 @@ export type PauseReason = "person" | "limit" | "errors" | "interrupted";
 export interface EvalRun {
   id: string;
   set: { id: string; name: string; language: string };
+  /** Depth of the panels; absent in runs saved before it could be chosen, which were "fast". */
+  depth?: Depth;
   questions: EvalQuestion[];
   columns: EvalColumn[];
   cells: EvalCell[];

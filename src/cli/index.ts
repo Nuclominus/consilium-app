@@ -177,16 +177,36 @@ const devTools = process.env.CONSILIUM_DEV_TOOLS === "1";
 
 if (devTools) {
   program
+    .command("eval-blind")
+    .description("Сліпе порівняння звітів двох версій промптів зі спільним першим раундом")
+    .argument("<step>", "openings, run, judge, export або summary")
+    .requiredOption("--dir <dir>", "тека порівняння")
+    .option("--set <file>", "YAML із відкритими питаннями (крок openings)")
+    .option("--panel <name>", "панель (крок openings)", "expert")
+    .option("--as <name>", "назва версії, яку запускає ця копія коду (крок run)")
+    .option("--versions <a,b>", "дві версії для порівняння")
+    .option("--only <ids>", "лише ці питання, через кому (кроки openings, run, judge і export)")
+    .option("-y, --yes", "дозволити крок, який витрачає ліміти", false)
+    .action(async (step: string, o: { dir: string; set?: string; panel: string; as?: string; versions?: string; only?: string; yes: boolean }) => {
+      try {
+        await (await import("./blind.js")).blindCommand(step, o);
+      } catch (err) {
+        console.error(`Помилка: ${err instanceof Error ? err.message : String(err)}`);
+        process.exitCode = 1;
+      }
+    });
+  program
     .command("eval")
     .description("Оцінка: набір питань із відомими відповідями через панелі й окремих агентів")
     .argument("[set]", "набір питань: basic-uk, basic-en або власний з evals/*.yaml", "basic-uk")
     .option("-p, --panels <names>", "панелі через кому")
     .option("-a, --agents <names>", "агенти без консиліуму через кому, за потреби з моделлю: claude:sonnet,gpt")
     .option("--resume <id>", "продовжити призупинений прогін")
+    .option("-d, --depth <depth>", "глибина: fast, standard або deep", "fast")
     .option("-o, --out <dir>", "тека сесій (типово тека додатка)")
     .option("-y, --yes", "не питати підтвердження", false)
     .option("--demo", "демо-агенти замість справжніх (без витрати лімітів)", false)
-    .action(async (set: string, o: { panels?: string; agents?: string; resume?: string; out?: string; yes: boolean; demo: boolean }) => {
+    .action(async (set: string, o: { panels?: string; agents?: string; resume?: string; depth?: string; out?: string; yes: boolean; demo: boolean }) => {
       try {
         await (await import("./eval.js")).evalCommand(set, { ...o, out: path.resolve(o.out ?? (await appSessionsDir())) });
       } catch (err) {

@@ -1,5 +1,5 @@
 import { listPackage } from "@electron/asar";
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 
 const MAX_MB = 35;
@@ -15,7 +15,10 @@ export function problems(files, bytes) {
 }
 
 export default function checkPackage({ appOutDir, packager }) {
-  const asar = path.join(appOutDir, `${packager.appInfo.productFilename}.app`, "Contents", "Resources", "app.asar");
+  const resources = path.join(appOutDir, `${packager.appInfo.productFilename}.app`, "Contents", "Resources");
+  const asar = path.join(resources, "app.asar");
   const found = problems(listPackage(asar, { isPack: false }), statSync(asar).size);
+  const missing = ["consilium-parakeet", "consilium-whisper"].filter((f) => !existsSync(path.join(resources, "voice", f)));
+  if (missing.length) throw new Error(`The packaged app has no ${missing.join(" and ")}: run npm run build:voice`);
   if (found.length) throw new Error(`The packaged app holds too much: ${found.join("; ")}`);
 }

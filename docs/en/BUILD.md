@@ -26,6 +26,8 @@ npm run desktop:dist:dev  # "Consilium Dev" build in release-dev/, installs next
 npm run desktop           # run without packaging, for development
 ```
 
+The two `dist` commands also build the speech helpers for dictation (`npm run build:voice`, sources in `native/`): a Swift one for Parakeet and whisper.cpp. They need Xcode 26 or later; the first build downloads the pinned sources and takes a few minutes. With `npm run desktop` dictation appears once `npm run build:voice` has been run.
+
 "Consilium Dev" has its own name, bundle id and icon, shares settings, spaces and sessions with the release, keeps API keys separately, and adds a "Regenerate report" button for deep-research chats. See the [reference guide](GUIDE.md#the-macos-app) for details.
 
 Without the signing variables a local build is not signed by Apple, so open it the first time with right-click → Open. How to sign and notarize it is described in [signing.md](signing.md).
