@@ -6,11 +6,11 @@ import { setVoiceKey, voiceKey } from "../voice/status";
 import { Dropdown } from "./Dropdown";
 import { Icon } from "./icons";
 
-const NAMES = { parakeet: "Parakeet UK", whisper: "Whisper" };
+const NAMES = { parakeet: "Parakeet UK", tinyasr: "TinyASR" };
 const mb = (bytes: number) => Math.round(bytes / 1e6);
 
 const about = (m: VoiceModelStatus): string => {
-  if (m.id === "whisper") return t("Slower and takes more memory. Runs on every supported Mac.");
+  if (m.id === "tinyasr") return t("Small and light, runs on every supported Mac. Gets English terms wrong more often.");
   if (m.state === "unavailable") return t("Fast, made for Ukrainian and English.");
   return t("Recommended: fast, made for Ukrainian and English.");
 };
@@ -49,6 +49,7 @@ export function VoiceSettings({ status }: { status: VoiceStatus }) {
   return (
     <>
       <p class="hint">{t("Optional. To dictate, download one of the models. Speech is recognized on this Mac, and the recording is not sent anywhere.")}</p>
+      {status.retired && <Replaced status={status} bytes={status.retired.bytes} />}
       <div class="set-card" role="radiogroup" aria-label={t("Speech model")}>
         {status.models.map((m) => (
           <div class="set-row voice-model" key={m.id}>
@@ -94,13 +95,49 @@ export function VoiceSettings({ status }: { status: VoiceStatus }) {
         <a href="https://huggingface.co/ihnatov-yuri/parakeet-tdt-0.6b-v3-uk" target="_blank" rel="noreferrer">
           {t("source")}
         </a>
-        ). Whisper: OpenAI, MIT (
-        <a href="https://huggingface.co/ggerganov/whisper.cpp" target="_blank" rel="noreferrer">
+        ).{" "}
+        {t("TinyASR: Telegram, the model and the program that runs it, license")}{" "}
+        <a href="https://www.gnu.org/licenses/gpl-3.0.html" target="_blank" rel="noreferrer">
+          GPL-3.0
+        </a>{" "}
+        (
+        <a href="https://huggingface.co/TelegramMessenger/TinyASR" target="_blank" rel="noreferrer">
           {t("source")}
+        </a>
+        ,{" "}
+        <a href="https://github.com/Nuclominus/consilium-app/tree/develop/native/tinyasr" target="_blank" rel="noreferrer">
+          {t("source code")}
         </a>
         ).
       </p>
     </>
+  );
+}
+
+function Replaced({ status, bytes }: { status: VoiceStatus; bytes: number }) {
+  const voice = host.voice!;
+  const next = status.models.find((m) => m.id === "tinyasr")!;
+  return (
+    <div class="set-card">
+      <div class="set-row voice-replaced" role="note">
+        <span class="col-text">
+          <span>{t("TinyASR has replaced Whisper")}</span>
+          <span class="hint">
+            {status.active
+              ? t("Whisper no longer works in Consilium, and {model} is on now. Your terms and settings are kept.", { model: NAMES[status.active] })
+              : t("Whisper no longer works in Consilium, so dictation is off until you download another model. Your terms and settings are kept.")}
+          </span>
+        </span>
+        {!status.active && next.state === "none" && (
+          <button type="button" class="btn" onClick={() => void voice.download("tinyasr")}>
+            {t("Download TinyASR, {n} MB", { n: mb(next.size) })}
+          </button>
+        )}
+        <button type="button" class="btn ghost" onClick={() => void voice.removeRetired()}>
+          {t("Delete the Whisper file, {n} MB", { n: Math.max(1, mb(bytes)) })}
+        </button>
+      </div>
+    </div>
   );
 }
 

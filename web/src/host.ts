@@ -25,7 +25,7 @@ export interface NativeMenuItem {
 
 /** A speech model as src/voice/voice.ts reports it; `bytes` while downloading, `reason` when it failed or cannot run here. */
 export interface VoiceModelStatus {
-  id: "parakeet" | "whisper";
+  id: "parakeet" | "tinyasr";
   size: number;
   state: "none" | "unavailable" | "downloading" | "preparing" | "ready" | "failed";
   bytes?: number;
@@ -38,6 +38,8 @@ export interface VoiceStatus {
   active: VoiceModelStatus["id"] | null;
   /** The person's own terms; `heard` is how they are misheard, separated by commas. */
   terms: VoiceTerm[];
+  /** Files of Whisper, which TinyASR replaced; null when there are none. */
+  retired: { bytes: number } | null;
 }
 
 export interface VoiceTerm {
@@ -52,6 +54,7 @@ export interface VoiceHost {
   download: (id: VoiceModelStatus["id"]) => Promise<void>;
   cancel: (id: VoiceModelStatus["id"]) => Promise<void>;
   remove: (id: VoiceModelStatus["id"]) => Promise<void>;
+  removeRetired: () => Promise<void>;
   choose: (id: VoiceModelStatus["id"]) => Promise<void>;
   setTerms: (terms: VoiceTerm[]) => Promise<void>;
   /**

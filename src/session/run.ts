@@ -3,7 +3,7 @@ import path from "node:path";
 import type { AgentFactory } from "../agents/factory.js";
 import { checkScenario, ConfigError, loadPanel, loadRole, loadScenario, USER_DIR, type ConfigDirs } from "../config/load.js";
 import { PanelSchema, type Depth, type Panel, type ParticipantSpec, type Role, type Scenario } from "../config/schema.js";
-import { prepareMaterials, type Material } from "../materials/materials.js";
+import { chatGuard, type LeftOut, prepareMaterials, previousSource, type Material } from "../materials/materials.js";
 import { ownTurns, runConsilium, type BranchOrigin, type ConsiliumResult, type ProgressEvent, type RunOptions, type StopControl } from "../orchestrator/orchestrator.js";
 import type { ProjectIndex } from "../project/indexer.js";
 import { buildPack, type ProjectPack } from "../project/pack.js";
@@ -58,6 +58,9 @@ export interface SessionRequest {
   packs?: PackRequest[];
   /** The recurring consilium it is a run of. */
   series?: SeriesRun;
+  /** `files` came from an outside agent, also when it no longer runs this session itself (a series): see MaterialsInput. */
+  noSecrets?: boolean;
+  onLeftOut?: (files: LeftOut[]) => void;
   /** It starts by itself later: nobody may be there to answer questions. */
   unattended?: boolean;
 }
@@ -88,6 +91,7 @@ export interface PreparedSession {
   demo?: boolean;
   series?: SeriesRun;
   unattended?: boolean;
+  noSecrets?: boolean;
   parent?: BranchOrigin;
 }
 
@@ -151,14 +155,15 @@ async function usePanel(resolved: Panel, dirs?: ConfigDirs, scenarioId = resolve
 /** Copies everything the participants read into the session's folder. */
 async function fillSession(req: SessionRequest, dir: string, { panel, roles, scenario }: { panel: Panel; roles: Map<string, Role>; scenario: Scenario }): Promise<PreparedSession> {
   const { question } = req;
-  const materials = await prepareMaterials(dir, { files: req.files ?? [], urls: req.urls ?? [], uploaded: req.uploaded });
+  const noSecrets = !!(req.noSecrets || req.requestedBy);
+  const materials = await prepareMaterials(dir, { files: req.files ?? [], urls: req.urls ?? [], uploaded: req.uploaded, noSecrets, isChat: chatGuard(path.dirname(dir)), onLeftOut: req.onLeftOut });
   if (req.previous?.length) {
     const prevDir = path.join(dir, "materials", "previous-sessions");
     await mkdir(prevDir, { recursive: true });
     for (const p of req.previous) {
       const dest = path.join(prevDir, `${p.id}.md`);
       await copyFile(p.report, dest);
-      materials.push({ path: path.relative(dir, dest), source: `Попередня сесія: ${p.question}`, kind: "file", bytes: (await stat(dest)).size });
+      materials.push({ path: path.relative(dir, dest), source: previousSource(p.question), kind: "file", bytes: (await stat(dest)).size, origin: "previous" });
     }
   }
   const packs: ProjectPack[] = [];
@@ -167,7 +172,7 @@ async function fillSession(req: SessionRequest, dir: string, { panel, roles, sce
     packs.push(built.pack);
     materials.push(...built.materials);
   }
-  const prepared: PreparedSession = { id: path.basename(dir), dir, question, panel, roles, scenario, materials, packs, ...(req.space ? { space: req.space } : {}), ...(req.requestedBy ? { requestedBy: req.requestedBy } : {}), ...(req.evalRun ? { evalRun: req.evalRun } : {}), ...(req.series ? { series: req.series } : {}), ...(req.unattended ? { unattended: true } : {}) };
+  const prepared: PreparedSession = { id: path.basename(dir), dir, question, panel, roles, scenario, materials, packs, ...(req.space ? { space: req.space } : {}), ...(req.requestedBy ? { requestedBy: req.requestedBy } : {}), ...(req.evalRun ? { evalRun: req.evalRun } : {}), ...(req.series ? { series: req.series } : {}), ...(req.unattended ? { unattended: true } : {}), ...(noSecrets ? { noSecrets } : {}) };
   if (req.packs) await attachPacks(prepared, req.packs);
   return prepared;
 }
@@ -217,7 +222,7 @@ export async function readCheckpoint(dir: string): Promise<{ prepared: PreparedS
   }
 }
 
-const recordOf = (s: PreparedSession, result: ConsiliumResult): SessionRecord => ({ question: s.question, panel: s.panel, materials: s.materials, result, scenario: s.scenario?.id, ...(s.packs.length ? { packs: s.packs } : {}), ...(s.space ? { space: s.space } : {}), ...(s.requestedBy ? { requestedBy: s.requestedBy } : {}), ...(s.evalRun ? { evalRun: s.evalRun } : {}), ...(s.demo ? { demo: true } : {}), ...(s.series ? { series: s.series } : {}), ...(s.parent ? { parent: s.parent } : {}) });
+const recordOf = (s: PreparedSession, result: ConsiliumResult): SessionRecord => ({ question: s.question, panel: s.panel, materials: s.materials, result, scenario: s.scenario?.id, ...(s.noSecrets !== undefined ? { noSecrets: s.noSecrets } : {}), ...(s.packs.length ? { packs: s.packs } : {}), ...(s.space ? { space: s.space } : {}), ...(s.requestedBy ? { requestedBy: s.requestedBy } : {}), ...(s.evalRun ? { evalRun: s.evalRun } : {}), ...(s.demo ? { demo: true } : {}), ...(s.series ? { series: s.series } : {}), ...(s.parent ? { parent: s.parent } : {}) });
 
 /** Saves a session that ended before the discussion began, so it stays in the list with its reason. */
 export async function saveUnstarted(s: PreparedSession, failure: string, known: { startedAt: string; stopped?: boolean; seats?: ConsiliumResult["seats"]; dropped?: ConsiliumResult["dropped"] }): Promise<void> {

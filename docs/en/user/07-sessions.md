@@ -7,7 +7,7 @@
 <img src="img/sidebar.webp" width="250" alt="The sidebar: new question, search, recent chats and spaces">
 
 - **Spaces** with their chats: the three latest each, the rest under "Show all". Chats without a space are under "Recent". A space that has chats folds and unfolds with the arrow left of its name; a folded space shows how many chats it holds, and the chat you have open stays visible. The sidebar remembers which spaces are folded.
-- **"What if" branches** sit under the chat they came from, with a green mark and the line "Branch from round 2". Branches start folded: their number shows to the right of the chat's name, and the branch you have open stays visible. The arrow left of the name unfolds and folds them, and the sidebar remembers it. More in ["Report"](06-report.md#a-what-if-branch).
+- **"What if" branches** sit under the chat they came from, with a green mark and the line "Branch from round 2", plus "new line-up" if the participants differ. Branches start folded: their number shows to the right of the chat's name, and the branch you have open stays visible. The arrow left of the name unfolds and folds them, and the sidebar remembers it. More in ["Report"](06-report.md#a-what-if-branch).
 - **Recurring:** questions that [repeat on a schedule](#a-consilium-on-a-schedule). Each series takes one row with its number of runs, and the runs themselves open on its page.
 - **Search** under the "New question" button opens [search in reports](#search-in-reports).
 - **Decisions:** [what you decided after the reports](10-decisions.md). The number shows how many it is time to check.

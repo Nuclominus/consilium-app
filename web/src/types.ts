@@ -1,3 +1,4 @@
+import type { CheckedNumber, NumberFix } from "../../src/report/numbers.js";
 import type { Schedule } from "../../src/session/schedule.js";
 // Mirrors the server's JSON (src/server/*). Kept separate so the browser build has no Node types.
 
@@ -106,8 +107,8 @@ export interface SessionSummary {
   pinned?: boolean;
   /** At least one participant ran Deep Research before the discussion. */
   deepResearch?: boolean;
-  /** A "what if" branch: the session it came from, the last shared round (0 is the opening one) and the new condition. */
-  parent?: { id: string; afterRound: number; note: string };
+  /** A "what if" branch: the session it came from, the last shared round (0 is the opening one), the new condition (may be empty) and the new line-up. */
+  parent?: { id: string; afterRound: number; note: string; lineup?: { joined: string[]; left: { label: string; roleTitle: string; provider: ProviderId; model?: string }[]; moderatorWas?: ModelRef } };
   /** The recurring consilium it is a run of. */
   series?: { id: string; due?: string; late?: "closed" | "limit" };
 }
@@ -279,6 +280,12 @@ export interface SessionDetail extends SessionSummary {
   research?: ResearchEntry[];
   /** The moderator is writing the report again (dev builds). */
   regenerating?: boolean;
+  /** The report's key numbers, checked; absent when the moderator gave no list. */
+  numbers?: CheckedNumber[];
+  numberFixes?: NumberFix[];
+  /** The moderator is listing the numbers of a report written without a list. */
+  listingNumbers?: boolean;
+  numbersError?: string;
   /** The last check of the cited links, if the person ran one. */
   links?: LinksReport;
   /** The run did not finish and can continue from its last finished round. */

@@ -55,7 +55,7 @@ const bar = () => {
 };
 const shows = (want: unknown[]) => vi.waitFor(() => expect(bar()).toEqual(want));
 
-const status = { terms: [], active: "parakeet", models: [] };
+const status = { terms: [], active: "parakeet", models: [], retired: null };
 const voice = { status: vi.fn(), onStatus: vi.fn(), begin: vi.fn(), end: vi.fn(), transcribe: vi.fn() };
 let report: (s: typeof status | null) => void;
 let heard: (text: string) => void;

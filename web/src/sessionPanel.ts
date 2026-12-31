@@ -1,7 +1,7 @@
 /** The right panel of a session: what is remembered about it, and where it fits. */
 
 export const PANEL_KEY = "consilium-session-panel";
-export type PanelTab = "positions" | "about";
+export type PanelTab = "positions" | "numbers" | "about";
 
 export interface PanelState {
   open: boolean;
@@ -11,7 +11,8 @@ export interface PanelState {
 /** Open on the positions until the person hides it. Written as "about" or "closed:about". */
 export function readPanel(saved: string | null): PanelState {
   const [first, second] = (saved ?? "").split(":");
-  const tab = (first === "closed" ? second : first) === "about" ? "about" : "positions";
+  const saw = first === "closed" ? second : first;
+  const tab = saw === "about" || saw === "numbers" ? saw : "positions";
   return { open: first !== "closed", tab };
 }
 

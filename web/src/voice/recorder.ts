@@ -1,6 +1,8 @@
 export const SAMPLE_RATE = 16_000;
 
 export interface Recording {
+  /** What was recorded from this sample on, while the recording goes on. */
+  since: (sample: number) => Float32Array;
   finish: () => Promise<Float32Array>;
   drop: () => void;
 }
@@ -31,6 +33,7 @@ export async function record({ onLevel, onEnded }: RecordingEvents): Promise<Rec
     };
     stream.getAudioTracks()[0]?.addEventListener("ended", onEnded);
     return {
+      since: (sample) => joined(pieces, sample),
       finish: async () => {
         await new Promise<void>((resolve) => {
           flushed = resolve;
@@ -51,11 +54,11 @@ export async function record({ onLevel, onEnded }: RecordingEvents): Promise<Rec
   }
 }
 
-export function joined(pieces: Float32Array[]): Float32Array {
-  const all = new Float32Array(pieces.reduce((n, p) => n + p.length, 0));
-  let at = 0;
+export function joined(pieces: Float32Array[], from = 0): Float32Array {
+  const all = new Float32Array(Math.max(0, pieces.reduce((n, p) => n + p.length, 0) - from));
+  let at = -from;
   for (const p of pieces) {
-    all.set(p, at);
+    if (at + p.length > 0) all.set(at < 0 ? p.subarray(-at) : p, Math.max(0, at));
     at += p.length;
   }
   return all;

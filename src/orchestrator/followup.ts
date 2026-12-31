@@ -66,6 +66,8 @@ export async function askSeat(opts: {
   scenario?: Scenario;
   materials: Material[];
   result: ConsiliumResult;
+  /** Sent as it is instead of the question. */
+  prompt?: string;
   /** Questions asked before this one, oldest first. */
   earlier: FollowUp[];
   createAgent: AgentFactory;
@@ -103,7 +105,7 @@ export async function askSeat(opts: {
 
   const send = (agent: ConsiliumAgent): Promise<AgentTurnResult> => {
     const knowsReport = agent.resumed && (!seat || answered.some((f) => f.sessionId === saved && f.askedAt > regeneratedAt));
-    const prompt = followUpPrompt({
+    const prompt = opts.prompt ?? followUpPrompt({
       question: opts.ask,
       language: panel.language,
       seat: seat ? { label: seat.label, roleTitle: seat.role.title } : MODERATOR,

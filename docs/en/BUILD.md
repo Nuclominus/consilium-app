@@ -26,7 +26,7 @@ npm run desktop:dist:dev  # "Consilium Dev" build in release-dev/, installs next
 npm run desktop           # run without packaging, for development
 ```
 
-The two `dist` commands also build the speech helpers for dictation (`npm run build:voice`, sources in `native/`): a Swift one for Parakeet and whisper.cpp. They need Xcode 26 or later; the first build downloads the pinned sources and takes a few minutes. With `npm run desktop` dictation appears once `npm run build:voice` has been run.
+The two `dist` commands also build the speech helpers for dictation (`npm run build:voice`, sources in `native/`): a Swift one for Parakeet and a Rust one for TinyASR. They need Xcode 26 or later, while the script downloads the right version of Rust itself; the first build takes a few minutes. The TinyASR helper is under GPL-3.0-or-later (`native/tinyasr/NOTICE.md`), and a release publishes its complete source next to the app. With `npm run desktop` dictation appears once `npm run build:voice` has been run.
 
 "Consilium Dev" has its own name, bundle id and icon, shares settings, spaces and sessions with the release, keeps API keys separately, and adds a "Regenerate report" button for deep-research chats. See the [reference guide](GUIDE.md#the-macos-app) for details.
 

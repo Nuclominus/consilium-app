@@ -10,7 +10,7 @@ import type { PreparedSession } from "../session/run.js";
 import type { SeriesRun } from "../session/series.js";
 import type { SessionRecord } from "../session/store.js";
 
-export const parentField = (p?: BranchOrigin): { parent?: SessionParent } => (p ? { parent: { id: p.id, afterRound: p.afterRound, note: p.note } } : {});
+export const parentField = (p?: BranchOrigin): { parent?: SessionParent } => (p ? { parent: { id: p.id, afterRound: p.afterRound, note: p.note, ...(p.lineup ? { lineup: p.lineup } : {}) } } : {});
 
 export const seriesField = (s?: SeriesRun): Pick<SessionSummary, "series"> => (s ? { series: { id: s.id, ...(s.due ? { due: s.due } : {}), ...(s.late ? { late: s.late } : {}) } } : {});
 

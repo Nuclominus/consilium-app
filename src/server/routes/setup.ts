@@ -24,7 +24,6 @@ export async function handleUsage(ctx: ServerContext, { res }: RouteRequest): Pr
 
 /** POST /api/uploads; PUT|DELETE /api/uploads/:id?path=relative/path */
 export async function handleUploads(ctx: ServerContext, { req, res, url, parts }: RouteRequest): Promise<void> {
-  await ctx.uploadsReady;
   if (parts.length === 2 && req.method === "POST") return sendJson(res, 201, { id: await ctx.uploads.create() });
   const rel = url.searchParams.get("path") ?? "";
   if (parts.length === 3 && req.method === "PUT") return sendJson(res, 200, { bytes: await ctx.uploads.put(parts[2]!, rel, req) });
@@ -98,8 +97,9 @@ export async function handleSetup(ctx: ServerContext, { req, res, url }: RouteRe
       if (evals.activeId) throw new HttpError(409, "an evaluation is running; pause it before moving the sessions folder");
       await mkdir(sessionsDir, { recursive: true });
       sessions.setSessionsDir(sessionsDir);
+      void ctx.uploads.close().catch(() => {});
       ctx.uploads = new UploadStore(path.join(sessionsDir, ".uploads"));
-      ctx.uploadsReady = ctx.uploads.reset();
+      void ctx.uploads.clean().catch(() => {});
     }
     const saved = await writeSettings(
       { ...(onboarded !== undefined ? { onboarded } : {}), ...(sessionsDir ? { sessionsDir } : {}), ...(allowAgents !== undefined ? { allowAgents } : {}), ...(opts.devTools && forecast !== undefined ? { forecast } : {}) },

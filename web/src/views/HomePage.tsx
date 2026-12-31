@@ -4,6 +4,7 @@ import { api, type LaunchBody } from "../api";
 import { type LaunchChoice, launchTime, providerName, useRunTimes } from "../forecast";
 import { t, tn } from "../i18n";
 import { pt } from "../i18n/presets";
+import { launchRequest, useSingleLaunch } from "../launch";
 import { type HotLimit, hotLimits } from "../limits";
 import { withTransition } from "../motion";
 import { href, navigate } from "../router";
@@ -116,6 +117,7 @@ export function HomePage({
   const [rolesOpen, setRolesOpen] = useState(false);
   const [mention, setMention] = useState<{ query: string; active: number } | null>(null);
   const [busy, setBusy] = useState(false);
+  const single = useSingleLaunch();
   const [error, setError] = useState<string | null>(null);
   /** Limits that ask for a confirmation before Deep Research starts. */
   const [limitWarn, setLimitWarn] = useState<HotLimit[] | null>(null);
@@ -235,9 +237,12 @@ export function HomePage({
     setSaving(null);
   };
 
-  const launchBody = (withoutResearch: boolean): LaunchBody => ({
-    question: question.trim(),
+  const launchBody = (withoutResearch: boolean): LaunchBody => launchRequest({
+    question,
     panel: panel.id,
+    moderator,
+    space: space?.id ?? null,
+    previous,
     ...(scenario !== panel.scenario ? { scenario } : {}),
     ...(critique !== panel.rounds.critique ? { rounds: critique } : {}),
     ...(depthNow !== panel.depth ? { depth: depthNow } : {}),
@@ -245,16 +250,13 @@ export function HomePage({
     ...(earlyStopForced === undefined && earlyStopNow !== panel.rounds.early_stop ? { earlyStop: earlyStopNow } : {}),
     ...(withoutResearch ? { research: [] } : researchChanged ? { research: researchNow } : {}),
     ...(customLineup ? { participants: seats } : {}),
-    ...(moderator ? { moderator } : {}),
     ...(modelsForRequest() ? { models: modelsForRequest() } : {}),
-    ...(previous.length ? { previous: previous.map((p) => p.id) } : {}),
     ...(repeat ? { repeat } : {}),
     ...ctx.request(),
-    ...(space ? { space: space.id } : {}),
     ...(contextSpaces.length ? { spaces: contextSpaces.map((x) => x.id) } : {}),
   });
 
-  const launch = async (withoutResearch = false) => {
+  const launch = async (withoutResearch = false): Promise<boolean> => {
     setLimitWarn(null);
     setBusy(true);
     setError(null);
@@ -264,9 +266,11 @@ export function HomePage({
       ctx.forget();
       onStarted();
       navigate(href({ page: "session", id, tab: "stream" }));
+      return true;
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
+      return false;
     }
   };
 
@@ -288,8 +292,7 @@ export function HomePage({
     setLineup(after);
   };
   /** The launch waits on the server, and the input is free for another question. */
-  const startAt = async (at: string) => {
-    if (ctx.busy) return setError(t("Wait, the context is still loading."));
+  const plan = async (at: string): Promise<boolean> => {
     setBusy(true);
     setError(null);
     try {
@@ -305,6 +308,11 @@ export function HomePage({
       setError((err as Error).message);
     }
     setBusy(false);
+    return false;
+  };
+  const startAt = async (at: string) => {
+    if (ctx.busy) return setError(t("Wait, the context is still loading."));
+    return single(() => plan(at));
   };
 
   const voice = useComposerVoice(menus.root as RefObject<HTMLElement>, !busy && !question.trim());
@@ -314,6 +322,9 @@ export function HomePage({
     menus.set(null);
     if (!question.trim()) return setError(t("Write a question."));
     if (ctx.busy) return setError(t("Wait, the context is still loading."));
+    return single(checkAndLaunch);
+  };
+  const checkAndLaunch = async (): Promise<boolean> => {
     if (researchNow.length) {
       const providers = seats.filter((s) => researchNow.includes(s.id)).map((s) => s.provider);
       setBusy(true);
@@ -321,7 +332,10 @@ export function HomePage({
       const fresh = await Promise.race([api.usage().catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 4000))]);
       setBusy(false);
       const hot = hotLimits(fresh ?? usage, providers);
-      if (hot.length) return setLimitWarn(hot);
+      if (hot.length) {
+        setLimitWarn(hot);
+        return false;
+      }
     }
     return launch();
   };
@@ -515,6 +529,7 @@ export function HomePage({
           <PanelMenu
             meta={meta}
             panel={panel}
+            moderator={panel.moderator}
             scenario={scenario}
             seats={seats}
             hot={hotSeat === null ? null : tableSeats.findIndex((s) => s.id === hotSeat)}
@@ -593,7 +608,7 @@ export function HomePage({
           </div>
         )}
         <FoldBox open={!!limitWarn}>
-          {shownWarn.current && <LimitWarning hot={shownWarn.current} onStart={() => void launch()} onWithout={() => void launch(true)} onCancel={() => setLimitWarn(null)} />}
+          {shownWarn.current && <LimitWarning hot={shownWarn.current} onStart={() => void single(() => launch())} onWithout={() => void single(() => launch(true))} onCancel={() => setLimitWarn(null)} />}
         </FoldBox>
         {error && (
           <div class="error form-error enter" role="alert">

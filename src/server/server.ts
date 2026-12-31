@@ -4,6 +4,7 @@ import { connections as defaultConnections } from "../agents/connections.js";
 import { ConfigError } from "../config/load.js";
 import { EvalError, EvalManager } from "../eval/runner.js";
 import { SpaceError, SpaceStore } from "../project/spaces.js";
+import { RefusedFilesError } from "../materials/materials.js";
 import { type ServerContext, type ServerOptions, unreadableConnections } from "./context.js";
 import { DecisionError, DecisionManager } from "./decisions.js";
 import { checkHost, checkWriteRequest, decodePath, hasBearer, hasToken, HttpError, parseUrl, safeEqual, sendJson, TOKEN_COOKIE } from "./http.js";
@@ -42,7 +43,7 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
   const ledger = opts.ledger === undefined ? LEDGER : opts.ledger;
   const evals = new EvalManager({ sessions, createAgent: opts.createAgent, configDirs: opts.configDirs, ledger });
   const uploads = new UploadStore(path.join(opts.sessionsDir, ".uploads"));
-  const uploadsReady = uploads.reset();
+  void uploads.clean().catch(() => {});
   const settingsFile = opts.settingsFile ?? SETTINGS_FILE;
   const currentLimits = limitsReader({ sessions: () => sessions, liveLimits: opts.liveLimits });
 
@@ -55,7 +56,7 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
     devTools: opts.devTools,
   });
   const decisions = new DecisionManager({ sessions, file: opts.decisionsFile ?? path.join(opts.sessionsDir, ".decisions.json") });
-  const ctx: ServerContext = { opts, sessions, evals, series, decisions, spaces, store, settingsFile, ledger, uploads, uploadsReady, drafts: new Map(), currentLimits };
+  const ctx: ServerContext = { opts, sessions, evals, series, decisions, spaces, store, settingsFile, ledger, uploads, drafts: new Map(), currentLimits };
   // The launch forecast and what comes with it exist only in dev builds.
   const dev = opts.devTools
     ? {
@@ -66,12 +67,14 @@ export function createConsiliumServer(opts: ServerOptions): { server: http.Serve
 
   const server = http.createServer((req, res) => {
     handle(req, res).catch((err: unknown) => {
-      const status = err instanceof SessionBusyError ? 409 : err instanceof HttpError || err instanceof UploadError || err instanceof SpaceError || err instanceof EvalError || err instanceof SeriesError || err instanceof DecisionError ? err.status : err instanceof ConfigError ? 400 : 500;
+      const status = err instanceof SessionBusyError ? 409 : err instanceof HttpError || err instanceof UploadError || err instanceof SpaceError || err instanceof EvalError || err instanceof SeriesError || err instanceof DecisionError ? err.status : err instanceof ConfigError || err instanceof RefusedFilesError ? 400 : 500;
       const message = err instanceof Error ? err.message : String(err);
       if (!res.headersSent) sendJson(res, status, { error: message });
       else res.end();
     });
   });
+
+  server.on("close", () => void ctx.uploads.close().catch(() => {}));
 
   async function handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     checkHost(req, server);

@@ -28,6 +28,8 @@ label.set-row { cursor: pointer; }
 .voice-model .hint.bad { color: var(--danger); }
 .voice-model .meter { display: block; flex: none; height: 6px; margin-top: 6px; }
 .voice-model .meter > div { background: var(--green); }
+.voice-replaced { flex-wrap: wrap; gap: 10px; padding: 12px 0; }
+.voice-replaced > .col-text { flex-basis: 100%; }
 .voice-terms form input { flex: 1 1 0; min-width: 0; height: 36px; box-sizing: border-box; border: 1px solid var(--line-2); border-radius: 10px; padding: 0 12px; background: var(--field); color: var(--ink); font: inherit; font-size: 14px; font-weight: 400; }
 .voice-terms form .btn { flex: none; }
 @media (max-width: 720px) { .voice-terms form { flex-wrap: wrap; } .voice-terms form input { flex-basis: 100%; } }

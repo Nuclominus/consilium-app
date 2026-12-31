@@ -39,7 +39,7 @@ export function attachmentsFor(materials: Material[], workdir: string): Attachme
   const out: Attachment[] = [];
   let total = 0;
   for (const m of materials) {
-    if (m.kind !== "file" || out.length >= MAX_ATTACHMENTS) continue;
+    if (out.length >= MAX_ATTACHMENTS) break;
     const mimeType = MIME_TYPES[path.extname(m.path).toLowerCase()];
     if (!mimeType) continue;
     const cap = mimeType.startsWith("image/") ? MAX_IMAGE_BYTES : MAX_PDF_BYTES;

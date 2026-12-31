@@ -30,6 +30,31 @@ describe("config", () => {
     await expect(loadPanel(file, { builtin: BUILTIN_DIR, user: dir })).rejects.toThrow(/participants/);
   });
 
+  it("takes preset names, not paths, and does not quote a broken file", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "consilium-cfg-"));
+    const user = path.join(root, "user");
+    await mkdir(path.join(user, "panels"), { recursive: true });
+    const text = (role: string, scenario = "standard") =>
+      `name: X\nscenario: ${scenario}\nmoderator: { provider: claude }\nparticipants:\n  - { id: a, provider: claude, role: "${role}" }\n  - { id: b, provider: gpt, role: skeptic }\n`;
+    const outside = path.join(root, "outside.yaml");
+    await writeFile(outside, text("analyst"));
+    const dirs = { builtin: BUILTIN_DIR, user };
+    expect((await loadPanel(outside, dirs)).panel.name).toBe("X");
+    await expect(loadPanel("../../outside", dirs)).rejects.toThrow(/not found/);
+    await writeFile(outside, text("../../outside"));
+    await expect(loadPanel(outside, dirs)).rejects.toThrow(/role .* not found/);
+    await writeFile(outside, text("analyst", "../../outside"));
+    await expect(loadPanel(outside, dirs)).rejects.toThrow(/scenario .* not found/);
+    for (const line of ["token: [hidden-value", "token: *hidden-value", "token: |hidden-value", "token: !hidden-value! x: y"]) {
+      await writeFile(outside, `${line}\n`);
+      const broken = await loadPanel(outside, dirs).catch((e: Error) => e);
+      expect(broken, line).toBeInstanceOf(ConfigError);
+      expect((broken as Error).message, line).not.toContain("hidden-value");
+    }
+    await writeFile(outside, "token: [x\n");
+    await expect(loadPanel(outside, dirs)).rejects.toThrow(/not valid YAML \(\w+\) at line \d+, column \d+$/);
+  });
+
   it("rejects unknown roles and duplicate ids", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "consilium-cfg-"));
     const dup = path.join(dir, "dup.yaml");

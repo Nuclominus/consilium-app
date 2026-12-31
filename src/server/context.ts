@@ -73,7 +73,6 @@ export interface ServerContext {
   ledger: string | null;
   /** Replaced when the sessions folder moves. */
   uploads: UploadStore;
-  uploadsReady: Promise<void>;
   drafts: Map<string, ContextDraft>;
   currentLimits: (fresh?: boolean) => Promise<ProviderRateLimits[]>;
 }

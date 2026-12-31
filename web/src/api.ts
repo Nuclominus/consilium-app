@@ -1,6 +1,9 @@
 import type { AgentStatus, EvalChoice, EvalForecast, EvalInfo, EvalRun, ResearchDossier, ConnectionMode, Depth, LinksReport, LoggedEvent, Meta, Moderator, PanelDraft, PanelParticipant, ProjectPeek, ProviderModels, ReviewItem, SeriesDetail, SeriesSummary, SessionDetail, SessionSummary, SetupStatus, Space, SpacesInfo, Usage, Decision, Objection, Verdict, PlannedLaunch, SearchResult } from "./types";
 import type { PastRun } from "../../src/usage/forecast";
 import type { Schedule } from "./schedule";
+import type { LineupSeat } from "./lineup";
+import { serverError } from "./errors";
+import { t } from "./i18n";
 
 async function get<T>(url: string): Promise<T> {
   const res = await fetch(url, { headers: { accept: "application/json" } });
@@ -32,7 +35,7 @@ async function send<T>(method: "PUT" | "DELETE", url: string, body?: unknown): P
 async function errorText(res: Response): Promise<string> {
   try {
     const j = (await res.json()) as { error?: string };
-    return j.error ?? `${res.status}`;
+    return serverError(j.error ?? `${res.status}`, t);
   } catch {
     return `${res.status} ${res.statusText}`;
   }
@@ -48,6 +51,15 @@ export interface DecisionFields {
   objection?: Objection | null;
   reviewOn: string;
 }
+export interface BranchBody {
+  afterRound: number;
+  note: string;
+  rounds: number;
+  /** Another line-up; `keep` names a seat of this chat that goes on with its answers. */
+  participants?: ({ keep: string; color?: number } | LineupSeat)[];
+  moderator?: Moderator;
+}
+
 export type LaunchBody = { question: string; panel: string; scenario?: string; rounds?: number; depth?: Depth; earlyStop?: boolean; research?: string[]; anonymous?: boolean; participants?: PanelParticipant[]; moderator?: Moderator; previous?: string[]; files?: string[]; urls?: string[]; upload?: string; demo?: boolean; models?: Record<string, string>; space?: string; spaces?: string[]; repeat?: Schedule; context?: { draft: string; items: { path: string; lines?: { from: number; to: number }; reason?: string }[]; agentNotes?: boolean } };
 
 export const api = {
@@ -122,13 +134,19 @@ export const api = {
   importPanel: (yaml: string) => post<{ id: string; name: string }>("/api/panels/import", { yaml }),
   /** Dev builds: the moderator writes the saved session's report again. */
   regenerateReport: (id: string) => post<{ regenerating: boolean }>(`/api/sessions/${enc(id)}/regenerate-report`, {}),
+  /** Has the moderator list the key numbers of a report written without a list. */
+  listNumbers: (id: string) => post<{ listing: boolean }>(`/api/sessions/${enc(id)}/numbers`, {}),
+  /** Puts the result of a number's formula into the report, in the chosen places. */
+  fixNumber: (id: string, body: { number: number; text: string; to: string; places: number[] }) => post<{ changed: boolean }>(`/api/sessions/${enc(id)}/numbers/fix`, body),
+  /** Brings back the report as the moderator wrote it. */
+  restoreNumbers: (id: string) => post<{ changed: boolean }>(`/api/sessions/${enc(id)}/numbers/restore`, {}),
   /** Opens every link the participants cited and records which ones work. */
   checkLinks: (id: string) => post<LinksReport>(`/api/sessions/${enc(id)}/check-links`, {}),
   /** Continue an interrupted consilium from its last finished round. */
   chooseModel: (id: string, body: { seat: string } & ({ provider: string; model?: string } | { skip: true })) => post<{ chosen: boolean }>(`/api/sessions/${enc(id)}/model`, body),
   resume: (id: string) => post<{ resumed: boolean }>(`/api/sessions/${enc(id)}/resume`, {}),
   /** A new session that goes on from `afterRound` of this one under a new condition. */
-  branch: (id: string, body: { afterRound: number; note: string; rounds: number }) => post<{ id: string }>(`/api/sessions/${enc(id)}/branch`, body),
+  branch: (id: string, body: BranchBody) => post<{ id: string }>(`/api/sessions/${enc(id)}/branch`, body),
   note: (id: string, text: string) => post<{ queued: boolean }>(`/api/sessions/${enc(id)}/notes`, { text }),
   evals: () => get<EvalInfo>("/api/evals"),
   evalRun: (id: string) => get<EvalRun>(`/api/evals/${enc(id)}`),

@@ -86,7 +86,7 @@ describe("the tabs of a session", () => {
   });
 
   it("change the content and leave the bar, the pill and the panel's switch as they are", async () => {
-    const same = () => [$(".session-bar"), $(".bar-title h1"), $(".bar-tabs"), $(".bar-tabs .seg-pill"), $(".report-body")];
+    const same = () => [$(".session-bar"), $(".bar-name"), $(".bar-tabs"), $(".bar-tabs .seg-pill"), $(".report-body")];
     const before = same();
     expect(shown()).toBe("Report");
     for (const [i, name] of [
@@ -97,6 +97,15 @@ describe("the tabs of a session", () => {
       await tab(i);
       expect(shown()).toBe(name);
       same().forEach((el, k) => expect(el).toBe(before[k]));
+    }
+  });
+
+  it("have one top heading each", async () => {
+    const top = () => $$('.session :is(h1, [role="heading"][aria-level="1"])').filter((e) => !e.closest("[inert]")).map((e) => e.className);
+    expect(top()).toEqual(["q"]);
+    for (const i of [0, 2]) {
+      await tab(i);
+      expect(top()).toEqual(["bar-name"]);
     }
   });
 

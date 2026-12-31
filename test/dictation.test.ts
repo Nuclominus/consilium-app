@@ -7,14 +7,16 @@ import { joined, level, type RecordingEvents } from "../web/src/voice/recorder.j
 let keys: ((e: unknown) => void)[];
 let events: RecordingEvents;
 const voice = { begin: vi.fn(), transcribe: vi.fn(), end: vi.fn() };
-const recording = { finish: vi.fn(), drop: vi.fn() };
+const recording = { since: vi.fn(), finish: vi.fn(), drop: vi.fn() };
 const record = vi.fn();
 const insert = vi.fn();
+const show = vi.fn();
+const clear = vi.fn();
 let states: DictationState[];
 const field = { dataset: { voice: "text" } } as unknown as HTMLElement;
 const searchField = { dataset: { voice: "search" } } as unknown as HTMLElement;
 const create = () => {
-  const d = new Dictation({ voice, record, caretOf: () => insert });
+  const d = new Dictation({ voice, record, caretOf: () => ({ show, clear, insert }) });
   d.subscribe((s) => states.push(s));
   return d;
 };
@@ -31,6 +33,7 @@ beforeEach(() => {
   vi.stubGlobal("window", { addEventListener: (_: string, f: (e: unknown) => void) => keys.push(f), removeEventListener: (_: string, f: (e: unknown) => void) => (keys = keys.filter((k) => k !== f)) });
   voice.begin.mockResolvedValue("ok");
   voice.transcribe.mockResolvedValue("ризики міграції");
+  recording.since.mockReturnValue(new Float32Array(16_000));
   recording.finish.mockResolvedValue(new Float32Array(16_000));
   insert.mockReturnValue(true);
   record.mockImplementation(async (e: RecordingEvents) => {
@@ -130,6 +133,64 @@ describe("dictating into a field", () => {
     await long.start(field);
     await vi.advanceTimersByTimeAsync(290_000);
     expect(insert).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("showing the text while the person speaks", () => {
+  beforeEach(() => void vi.useFakeTimers());
+
+  it("shows it in the field and inserts only what the whole recording says", async () => {
+    voice.transcribe.mockResolvedValueOnce("ризики").mockResolvedValueOnce("ризики мі");
+    const d = create();
+    await d.start(field);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(show.mock.calls).toEqual([["ризики"], ["ризики мі"]]);
+    expect(insert).not.toHaveBeenCalled();
+    const whole = Float32Array.of(...new Array<number>(8000).fill(1));
+    recording.finish.mockResolvedValue(whole);
+    await d.stop();
+    expect(voice.transcribe).toHaveBeenLastCalledWith(whole, false);
+    expect(insert.mock.calls).toEqual([["ризики міграції"]]);
+    expect(clear).toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(show).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the text while the recording is recognized, and takes it away on Esc", async () => {
+    const d = create();
+    await d.start(field);
+    await vi.advanceTimersByTimeAsync(500);
+    voice.transcribe.mockReturnValue(new Promise(() => {}));
+    void d.stop();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(d.state.phase).toBe("recognizing");
+    expect(clear).not.toHaveBeenCalled();
+    esc();
+    expect(clear).toHaveBeenCalled();
+    expect(insert).not.toHaveBeenCalled();
+  });
+
+  it("drops an answer that comes after the key is up", async () => {
+    let answer: (text: string) => void = () => {};
+    voice.transcribe.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    const d = create();
+    await d.start(field);
+    await vi.advanceTimersByTimeAsync(500);
+    await d.stop();
+    answer("ризики");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(show).not.toHaveBeenCalled();
+    expect(insert).toHaveBeenCalledTimes(1);
+  });
+
+  it("dictates as before when it fails", async () => {
+    voice.transcribe.mockRejectedValueOnce(new Error("no"));
+    const d = create();
+    await d.start(field);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(voice.transcribe).toHaveBeenCalledTimes(1);
+    await d.stop();
+    expect(insert.mock.calls).toEqual([["ризики міграції"]]);
   });
 });
 
@@ -274,6 +335,9 @@ describe("putting dictated text at the caret", () => {
 
   it("joins the recorded pieces and measures loudness", () => {
     expect([...joined([Float32Array.of(1, 2), new Float32Array(0), Float32Array.of(3)])]).toEqual([1, 2, 3]);
+    expect([...joined([Float32Array.of(1, 2), Float32Array.of(3, 4)], 1)]).toEqual([2, 3, 4]);
+    expect([...joined([Float32Array.of(1, 2), Float32Array.of(3, 4)], 3)]).toEqual([4]);
+    expect(joined([Float32Array.of(1)], 5)).toHaveLength(0);
     expect(level(new Float32Array(100))).toBe(0);
     expect(level(new Float32Array(100).fill(1))).toBe(1);
     expect(level(new Float32Array(100).fill(0.03))).toBeGreaterThan(0.4);

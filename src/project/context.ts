@@ -16,6 +16,8 @@ export interface ProjectRequest {
   agentNotes?: boolean;
   /** Images and PDFs may go in, outside the text budget. */
   assets?: boolean;
+  /** Files to leave out of the index, by real path. */
+  closed?: (abs: string) => boolean;
 }
 
 /** A selection waiting for the person's review; the pack is built only when the consilium starts. */
@@ -55,7 +57,7 @@ export async function prepareContext(
   const st = await stat(req.path).catch(() => null);
   if (!st?.isDirectory()) throw new Error(`project folder not found: ${req.path}`);
   onStage?.({ stage: "indexing" });
-  const index = await indexProject(req.path);
+  const index = await indexProject(req.path, req.closed);
   const budgetKb = req.budgetKb ?? DEFAULT_BUDGET_KB;
   const mode = req.selection ?? "librarian";
   onStage?.({ stage: "selecting", files: index.files.length, mode });

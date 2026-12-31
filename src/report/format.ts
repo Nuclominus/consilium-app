@@ -25,9 +25,9 @@ const sectionList = (count: string, sections: string[]) => `Write the report in 
 
 export const REPORT_SECTIONS = sectionList("six", SECTIONS);
 
-/** The report of a "what if" branch opens with what the new condition changed. */
-export const BRANCH_REPORT_SECTIONS = sectionList("seven", [
-  `What differs from the main branch: a table with the columns "" (empty), "Main branch" and "This branch" and exactly four rows: "Recommendation", "Main argument", "Who changed their mind" (by role, after the point where the branches part; "nobody" if so) and "Confidence" (the average final confidence given above, in percent). Translate the column and row names. After the table, one or two sentences on why the new condition changed the outcome, or that it did not. The other sections are about this branch only.`,
+/** The report of a "what if" branch opens with what the new condition or the new line-up changed. */
+export const branchReportSections = (lineup: boolean) => sectionList("seven", [
+  `What differs from the main branch: a table with the columns "" (empty), "Main branch" and "This branch" and exactly ${lineup ? 'five rows: "Line-up" (the roles; in "This branch" say who left and who joined)' : "four rows:"}${lineup ? ", " : " "}"Recommendation", "Main argument", "Who changed their mind" (by role, after the point where the branches part; "nobody" if so) and "Confidence" (the average final confidence given above, in percent). Translate the column and row names. After the table, one or two sentences on why the new ${lineup ? "line-up or condition" : "condition"} changed the outcome, or that it did not. The other sections are about this branch only.`,
   ...SECTIONS,
 ]);
 

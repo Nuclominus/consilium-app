@@ -13,6 +13,14 @@
 .voice-field.on > input { padding-right: 42px !important; }
 .voice-field.on > textarea { padding-right: 52px !important; }
 .composer[data-dictating], .search-field[data-dictating], .voice-field[data-dictating] > :is(input, textarea) { border-color: var(--focus-line) !important; box-shadow: 0 0 0 4px color-mix(in srgb, var(--focus-line) 14%, transparent), var(--shadow); }
+/* What is said so far, drawn over the field: the field's own text is hidden meanwhile, its value does not change. */
+.voice-tentative { position: absolute; box-sizing: border-box; margin: 0; border: 0 solid transparent; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; pointer-events: none; }
+.voice-tentative.line { white-space: pre; }
+.voice-tentative-text { color: var(--muted); }
+[data-tentative] { caret-color: transparent !important; }
+:is(input, textarea)[data-tentative] { -webkit-text-fill-color: transparent !important; }
+:is(input, textarea)[data-tentative]::selection { background: transparent; }
+.q-input[data-tentative] { opacity: 0; }
 .voice-float { position: fixed; inset: auto; margin: 0; width: max-content; max-width: min(460px, calc(100vw - 16px)); display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 38px; padding: 6px 16px; border: 1px solid var(--line-2); border-radius: 19px; background: var(--popover); color: var(--ink); box-shadow: var(--shadow-pop); font-size: 14px; line-height: 1.4; overflow: visible; animation: fade var(--fast) var(--ease); }
 .voice-float.note:has(button) { flex-wrap: nowrap; gap: 14px; padding: 8px 8px 8px 16px; border-radius: 20px; }
 .voice-float.note .btn { flex: none; }

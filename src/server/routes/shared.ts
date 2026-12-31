@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { BranchRequest } from "../../session/branch.js";
 import type { ServerContext } from "../context.js";
 import { HttpError } from "../http.js";
 import { AskSchema } from "../schemas.js";
@@ -19,6 +20,16 @@ export async function ask(ctx: ServerContext, id: string, raw: unknown): Promise
     const s = await sessions.get(id);
     throw new HttpError(400, `no such participant: ${body.data.seat}. You can ask: ${s?.askable?.join(", ") || "nobody"}`);
   }
+  return r;
+}
+
+/** Starts a "what if" branch; `requestedBy` names the outside agent that asked for it. */
+export async function branch({ sessions }: ServerContext, id: string, request: BranchRequest, requestedBy?: string): Promise<{ id: string }> {
+  const r = await sessions.branch(id, request, requestedBy);
+  if (r === "missing") throw new HttpError(404, "no finished consilium to branch from");
+  if (r === "no_round") throw new HttpError(400, "the consilium has no such round");
+  if (r === "too_few") throw new HttpError(409, "fewer than 2 participants were left after that round");
+  if (r === "busy") throw new HttpError(409, "the session is running or its report is being written");
   return r;
 }
 

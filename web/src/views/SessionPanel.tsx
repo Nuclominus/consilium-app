@@ -10,7 +10,9 @@ import type { PanelTab } from "../sessionPanel";
 import type { SessionDetail } from "../types";
 import type { ReportData } from "../useReport";
 import { DossierRailCard, dossierRows } from "./Dossiers";
+import { openNumber } from "../numbers";
 import { Icon } from "./icons";
+import { NumbersPanel, type Props as NumbersProps } from "./NumbersPanel";
 import { Dot } from "./ReportFacts";
 import { SeatAvatar } from "./SeatAvatar";
 import { Trail } from "./Trail";
@@ -32,15 +34,20 @@ interface Props {
   find?: Find;
   mapHref?: string;
   onAsk?: (seat: string) => void;
+  /** The "Numbers" tab: absent while there is no report to check. */
+  numbers?: Pick<NumbersProps, "focus" | "editable" | "cost" | "onChanged" | "onLocate">;
+  onNumber: (number: number, fix: boolean) => void;
 }
 
 /** Beside the session: where each participant stands, and facts about the report. */
-export function SessionPanel({ detail, view, report, stanceTitles, running, tab, onTab, contents, find, mapHref, onAsk }: Props) {
+export function SessionPanel({ detail, view, report, stanceTitles, running, tab: wanted, onTab, contents, find, mapHref, onAsk, numbers, onNumber }: Props) {
   const tabs = useRef<HTMLElement>(null);
   const names: [PanelTab, string][] = [
     ["positions", t("Positions")],
-    ["about", running || !report.markdown ? t("About the session") : t("About the report")],
+    ...(numbers ? [["numbers", t("Numbers")] as [PanelTab, string]] : []),
+    ["about", running || !report.markdown ? t("About the session") : t("About")],
   ];
+  const tab = names.some(([id]) => id === wanted) ? wanted : "positions";
   return (
     <>
       <Seg
@@ -51,7 +58,8 @@ export function SessionPanel({ detail, view, report, stanceTitles, running, tab,
         root={tabs}
         onKeyDown={(e) => {
           if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-          onTab(tab === "positions" ? "about" : "positions");
+          const at = names.findIndex(([id]) => id === tab) + (e.key === "ArrowRight" ? 1 : -1);
+          onTab(names[(at + names.length) % names.length]![0]);
           requestAnimationFrame(() => tabs.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
         }}
       >
@@ -66,12 +74,14 @@ export function SessionPanel({ detail, view, report, stanceTitles, running, tab,
           view.seats.length === 0 ? (
             <p class="muted info-empty">{t("The participants appear here when the consilium starts.")}</p>
           ) : (
-            <div class="pos-list">
+            <div class="pos-list" onClick={(e) => openNumber(e, onNumber)} onKeyDown={(e) => openNumber(e, onNumber)}>
               {view.seats.map((s, i) => (
                 <PositionCard key={s.id} seat={s} title={seatTitle(s, stanceTitles)} view={view} dropped={detail.dropped.some((d) => d.seat === s.id || d.seat === s.label)} thesis={report.finals[i]?.thesis} confidence={report.finals[i]?.confidence} html={report.positions.find((p) => p.seat === s.id)?.html} find={find} onAsk={onAsk && detail.askable?.includes(s.id) ? () => onAsk(s.id) : undefined} />
               ))}
             </div>
           )
+        ) : tab === "numbers" ? (
+          <NumbersPanel detail={detail} view={view} markdown={report.markdown} stanceTitles={stanceTitles} {...numbers!} />
         ) : (
           <About detail={detail} view={view} report={report} stanceTitles={stanceTitles} toc={contents ? [...report.toc.filter((x) => !x.printOnly), ...report.facts] : []} mapHref={mapHref} />
         )}

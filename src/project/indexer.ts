@@ -1,4 +1,4 @@
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { runProcess } from "../process/runner.js";
 
@@ -55,7 +55,7 @@ export interface ProjectIndex {
 const posix = (p: string) => p.split(path.sep).join("/");
 
 const SECRET_DIRS = new Set([".ssh", ".aws", ".gnupg", ".docker", ".kube"]);
-const SECRET_FILE = /^(\.env(\..+)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|credentials(\.json)?|secrets?\.(json|ya?ml|toml)|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|.+\.(pem|key|p12|pfx|jks|keystore|kdbx|mobileprovision|p8))$/i;
+const SECRET_FILE = /^(\.env(\..+)?|\.envrc|\.npmrc|\.pypirc|\.netrc|\.git-credentials|\.?credentials(\.json)?|secrets?\.(json|ya?ml|toml)|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|.+\.(pem|key|p12|pfx|jks|keystore|kdbx|mobileprovision|p8))$/i;
 const SAFE_EXAMPLE = /\.(example|sample|template|dist)$/i;
 
 /**
@@ -65,7 +65,7 @@ const SAFE_EXAMPLE = /\.(example|sample|template|dist)$/i;
 export function isSecretPath(rel: string): boolean {
   const parts = rel.split("/");
   const name = parts.at(-1)!;
-  if (parts.some((p) => SECRET_DIRS.has(p))) return true;
+  if (parts.some((p) => SECRET_DIRS.has(p.toLowerCase()))) return true;
   return SECRET_FILE.test(name) && !SAFE_EXAMPLE.test(name);
 }
 
@@ -175,15 +175,29 @@ export function kb(bytes: number): string {
   return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
 }
 
-export async function indexProject(rootArg: string): Promise<ProjectIndex> {
+/** The disk may spell a name in another case or Unicode form than git does. */
+const sameName = (rel: string) => posix(rel).normalize("NFC").toLowerCase();
+
+/** `closed` leaves files out by their real path, as if they were not in the project. */
+export async function indexProject(rootArg: string, closed?: (abs: string) => boolean): Promise<ProjectIndex> {
   const root = path.resolve(rootArg);
   const info = await stat(root).catch(() => null);
   if (!info?.isDirectory()) throw new Error(`project folder not found: ${rootArg}`);
-  const { files: listed, truncated } = await listFiles(root);
+  const all = await listFiles(root);
+  const { truncated } = all;
+  const listed = closed ? all.files.filter((f) => !closed(path.join(root, f))) : all.files;
   const agentNotes = listed.filter(isAgentPath).filter((f) => AGENT_FILES.has(f.split("/").at(-1)!) || /\/rules\/[^/]+\.md$/.test(f));
   const files: { path: string; bytes: number }[] = [];
+  const realRoot = await realpath(root);
+  const linkable = new Set(listed.filter((f) => !isAgentPath(f)).map(sameName));
   for (const rel of listed.filter((f) => !isAgentPath(f))) {
-    const s = await stat(path.join(root, rel)).catch(() => null);
+    const abs = path.join(root, rel);
+    const target = await realpath(abs).catch(() => null);
+    if (!target) continue;
+    // A link, also one in a parent folder, may stand only for a file that is listed itself.
+    const real = sameName(path.relative(realRoot, target));
+    if (real !== sameName(rel) && !linkable.has(real)) continue;
+    const s = await stat(abs).catch(() => null);
     if (s?.isFile()) files.push({ path: rel, bytes: s.size });
   }
   const docs: DocEntry[] = [];

@@ -3,7 +3,7 @@ import { cp, mkdir, readFile, rename, rm, stat, utimes, writeFile } from "node:f
 import path from "node:path";
 import { demoFactory } from "../agents/demo-agent.js";
 import { indexProject, isAgentPath } from "../project/indexer.js";
-import { slug } from "../materials/materials.js";
+import { chatGuard, slug } from "../materials/materials.js";
 import type { ProjectPack } from "../project/pack.js";
 import type { Space } from "../project/spaces.js";
 import { diffPoints, reportParts, type ReportDiff } from "../session/diff.js";
@@ -12,6 +12,7 @@ import type { RunProgress } from "../session/progress.js";
 import { minGap, nextRun, type Schedule } from "../session/schedule.js";
 import { newSeriesId, SeriesStore, type Series, type SeriesRun } from "../session/series.js";
 import type { SessionRecord } from "../session/store.js";
+import { processAlive } from "../storage/process-alive.js";
 import { isLive, type SessionManager, type SessionStatus, type SessionSummary } from "./sessions.js";
 import { expireWindows, type ProviderRateLimits } from "./usage.js";
 
@@ -198,6 +199,7 @@ export class SeriesManager {
     const outside = (opts.roots ?? given.map((p) => p.project.root)).map((r) => path.resolve(r)).filter((r) => !spaces.has(r));
     const s: Series = {
       ...rest,
+      noSecrets: !!rest.noSecrets,
       id: opts.id ?? newSeriesId(),
       createdAt: now.toISOString(),
       contexts: opts.contexts ?? [],
@@ -280,11 +282,12 @@ export class SeriesManager {
     return (await this.store.update(s.id, (x) => ({ ...x, uploaded }))) ?? { ...s, uploaded };
   }
 
-  /** Once per start: series made by earlier versions get their own copies, and ended ones without runs drop theirs. */
+  /** Once per start: series made by earlier versions get their own copies and the mark of who named their files, and ended ones without runs drop theirs. */
   private async tidyUploads(): Promise<void> {
     const [all, sessions] = await Promise.all([this.store.list(), this.opts.sessions.list()]);
     for (const s of all) {
       const runs = runsOf(sessions, s.id);
+      await this.namedByAgent(s, runs).catch((e: unknown) => console.error("consilium schedules:", e));
       if (s.state === "stopped" && !runs.length) await rm(this.filesDir(s.id), { recursive: true, force: true });
       else await this.keepUploads(s, runs).catch((e: unknown) => console.error("consilium schedules:", e));
     }
@@ -399,6 +402,21 @@ export class SeriesManager {
     return new Date(Math.max(...hot.map((l) => (l.fiveHour!.resetsAt ? Date.parse(l.fiveHour!.resetsAt) + 60_000 : now.getTime() + UNKNOWN_RESET_MS))));
   }
 
+  /**
+   * Whether an outside agent named the files. A series saved without the answer gets it from its first
+   * session, and "yes" once that is deleted; undefined while that session has no record to read.
+   */
+  private async namedByAgent(s: Series, runs: SessionSummary[]): Promise<boolean | undefined> {
+    if (s.noSecrets !== undefined) return s.noSecrets;
+    const { sessions } = this.opts;
+    const byAgent = runs.some((r) => r.requestedBy) || (await Promise.all(runs.map((r) => sessions.filesByAgent(r.id)))).some(Boolean);
+    const first = runs.find((r) => Date.parse(r.startedAt) <= Date.parse(s.createdAt));
+    if (!byAgent && first && !(await sessions.record(first.id))) return undefined;
+    const noSecrets = byAgent || !first;
+    await this.store.update(s.id, (x) => ({ ...x, noSecrets }));
+    return noSecrets;
+  }
+
   private async launch(s: Series, run: Pick<SeriesRun, "due" | "late">): Promise<string> {
     const { sessions } = this.opts;
     const all = await sessions.list();
@@ -408,10 +426,11 @@ export class SeriesManager {
     const lastRecord = last ? await sessions.record(last.id) : null;
     const withReport = new Set(all.filter((x) => x.hasReport).map((x) => x.id));
     const previous = await sessions.previousReports([...new Set([...s.previous, ...(last ? [last.id] : [])])].filter((id) => withReport.has(id)));
+    const noSecrets = (await this.namedByAgent(s, runs)) ?? true;
     const known = await this.opts.spaces();
     // Files the person approved once are read again; until then the librarian's choice needs approval.
     const approved = lastRecord ?? (await firstRecord(sessions, runs));
-    const packs = approved ? await packsAgain(packsOf(approved), known, s.outside ?? []) : [];
+    const packs = approved ? await packsAgain(packsOf(approved), known, s.outside ?? [], noSecrets ? chatGuard(sessions.sessionsDir) : undefined) : [];
     const contexts = approved ? [] : known.filter((x) => s.contexts.includes(x.id));
     return sessions.start(
       {
@@ -420,6 +439,7 @@ export class SeriesManager {
         resolvedPanel: s.panel,
         ...(s.scenario ? { scenario: s.scenario } : {}),
         files: s.files,
+        ...(noSecrets ? { noSecrets: true } : {}),
         urls: s.urls,
         uploaded,
         previous,
@@ -460,16 +480,6 @@ export class SeriesManager {
       () => true,
       () => false,
     );
-  }
-}
-
-function processAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EPERM";
   }
 }
 
@@ -539,13 +549,13 @@ async function firstRecord(sessions: SessionManager, runs: SessionSummary[]): Pr
 const packsOf = (r: SessionRecord | null): ProjectPack[] => r?.packs ?? (r?.pack ? [r.pack] : []);
 
 /** The same files of each project, as they are now. A space the person removed since then is not read any more. */
-async function packsAgain(packs: ProjectPack[], spaces: Space[], outside: string[]): Promise<PackRequest[]> {
+async function packsAgain(packs: ProjectPack[], spaces: Space[], outside: string[], closed?: (abs: string) => boolean): Promise<PackRequest[]> {
   const again = await Promise.all(
     packs.map(async (p): Promise<PackRequest | null> => {
       const root = path.resolve(p.project.root);
       const space = spaces.find((x) => path.resolve(x.path) === root);
       if (!space && !outside.includes(root)) return null;
-      const index = await indexProject(p.project.root);
+      const index = await indexProject(p.project.root, closed);
       const notes = new Set(p.agentNotes);
       const indexed = new Set(index.files.map((f) => f.path));
       const wanted = [...p.entries.filter((e) => !notes.has(e.path)), ...p.overBudget];

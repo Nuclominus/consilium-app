@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { processAlive } from "../storage/process-alive.js";
 
 /** owner.json in a session's folder: the process that runs it now. Its modification time is the heartbeat. */
 export const OWNER_FILE = "owner.json";
@@ -145,13 +146,3 @@ async function stillBeats(file: string, last: number): Promise<boolean> {
 }
 
 const heartbeat = (file: string): Promise<number | null> => stat(file).then((s) => s.mtimeMs, () => null);
-
-function processAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EPERM";
-  }
-}

@@ -34,10 +34,43 @@ describe("technical terms in dictated text", () => {
     unchanged("Чорний піар шкодить компанії.", "Піар-менеджер найняв трьох людей.", "Потрібен піар для нового фільму.", "Піар 10 компаній за рік.", "Піар на 100 тисяч.", "піар-агенція пише код для GitHub");
   });
 
+  it("takes a pull request without the needed ending, or a certain one, for PR", () => {
+    cases({
+      "Чи є помилки в останньому піар?": "Чи є помилки в останньому PR?",
+      "Додай до піар опис": "Додай до PR опис",
+      "Відповідь на зауваження з цього піар": "Відповідь на зауваження з цього PR",
+      "Що змінилося в попередньому піарі?": "Що змінилося в попередньому PR?",
+      "Онови опис у ПР на гітхабі": "Онови опис у PR на GitHub",
+    });
+    unchanged("Ми вклали гроші в піар.", "Чорному піар не потрібен.", "Готуємося до піару фільму.", "Запроси до піар команди двох людей.", "Вона відповідає за піар і рекламу.", "Наш піар працює.", "ПР і реклама");
+  });
+
+  it("keeps the short words next to a term", () => {
+    const short = "в у з із зі до на по за від під над при про без для та й і чи не що як це то ми ви ти я так ще вже там тут сам цей 2 12 of to in on at is the and".split(" ");
+    for (const [heard, term] of [["pull request", "pull request"], ["пул реквест", "pull request"], ["ворк трі", "worktree"], ["код рев'ю", "code review"], ["тайпскрипт", "TypeScript"], ["кубернетес", "Kubernetes"], ["постгрес", "Postgres"], ["ребейз", "ребейз"]]) {
+      for (const word of short) {
+        expect(fixTerms(`Глянь ${heard} ${word} нього`)).toBe(`Глянь ${term} ${word} нього`);
+        expect(fixTerms(`Глянь ${word} ${heard} нього`)).toBe(`Глянь ${word} ${term} нього`);
+      }
+    }
+    cases({ "багато пул реквест ів": "багато pull requests" });
+  });
+
+  it("repairs what TinyASR typically writes", () => {
+    cases({
+      "Скільки for requests відкрито? Глянь VPR 42.": "Скільки pull requests відкрито? Глянь в PR 42.",
+      "Зроби ворк-тріт, потім код реві": "Зроби worktree, потім code review",
+      "фронтинг і бикенд, промкт, до консоліуму": "фронтенд і бекенд, промпт, до консиліуму",
+      "дані в Монгодібі та граф QL": "дані в MongoDB та GraphQL",
+      "Мерч у головну гілку. Після мерчу онови develop.": "Мердж у головну гілку. Після мерджу онови develop.",
+    });
+    unchanged("Замов мерч із логотипом і футболки.", "Наш мерч на GitHub купують фани.", "Ask for requests in English.");
+  });
+
   it("puts a worktree together", () => {
     cases({
       "Створи окремий ворк-трій": "Створи окремий worktree",
-      "в іншому worktрі, старий ворктрі, воктрий, Work3": "в іншому worktree, старий worktree, worktree, worktree",
+      "в іншому worktрі, старий ворктрі, воктрий, Work3, форк трій, воркторі": "в іншому worktree, старий worktree, worktree, worktree, worktree, worktree",
       "Два ворк тріз, two work trees": "Два worktrees, two worktrees",
     });
     unchanged("Три ворки, трі, вокруг");

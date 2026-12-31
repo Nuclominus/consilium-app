@@ -6,7 +6,7 @@ import { numbered } from "../seats";
 import { seatColors } from "../../../src/session/seat-colors.js";
 import { type LineupSeat, panelGroups, withoutSeat, withSeat } from "../lineup";
 import { missingAgents, useDisconnected } from "../panels";
-import type { Meta, MetaPanel, Space } from "../types";
+import type { Meta, MetaPanel, Moderator, Space } from "../types";
 import { Dropdown } from "./Dropdown";
 import { ModelSelect } from "./ModelSelect";
 import { MissingAgents } from "./PanelForm";
@@ -17,8 +17,10 @@ import { SeatAvatar } from "./SeatAvatar";
 export function PanelMenu({
   meta,
   panel,
+  moderator,
   scenario,
   seats,
+  branch,
   changed,
   models,
   onPick,
@@ -32,10 +34,19 @@ export function PanelMenu({
   onHot,
 }: {
   meta: Meta;
-  panel: MetaPanel;
+  /** The panel the line-up comes from; a branch has none, only a list to take one from. */
+  panel: MetaPanel | null;
+  moderator: Moderator;
   scenario: string;
   seats: LineupSeat[];
-  /** The line-up or the moderator is not as the panel says. */
+  /** The line-up of a "what if" branch: opens upwards and says what happens to each seat. */
+  branch?: {
+    /** By seat: true when it goes on with its answers. */
+    keeps: boolean[];
+    /** Why the branch cannot start with this line-up. */
+    problem?: string;
+  };
+  /** The line-up or the moderator is not as the panel (or the chat, for a branch) says. */
   changed: boolean;
   models: Record<string, string>;
   onPick: (id: string) => void;
@@ -43,14 +54,14 @@ export function PanelMenu({
   onReset: () => void;
   onSeats: (s: LineupSeat[]) => void;
   onModel: (key: string, v: string) => void;
-  onEditRoles: () => void;
+  onEditRoles?: () => void;
   /** Its own panels come first. */
   space: Space | null;
   /** Save the line-up as a panel. */
-  onSave: () => void;
+  onSave?: () => void;
   /** The seat under the pointer here or at the table. */
-  hot: number | null;
-  onHot: (i: number | null) => void;
+  hot?: number | null;
+  onHot?: (i: number | null) => void;
 }) {
   const off = useDisconnected();
   const stanceTitles = meta.scenarios.find((s) => s.id === scenario)?.stances ?? {};
@@ -64,30 +75,35 @@ export function PanelMenu({
     onSeats(next);
   };
   return (
-    <div class="menu" style="top:calc(100% + 6px);left:44px;width:min(500px, calc(100% - 44px))" role="dialog" aria-label={t("Participants")}>
+    <div class={`menu${branch ? " up lineup-menu" : ""}`} style={branch ? undefined : "top:calc(100% + 6px);left:44px;width:min(500px, calc(100% - 44px))"} role="dialog" aria-label={branch ? t("Line-up of the branch") : t("Participants")}>
       <div class="panel-head">
-        <div class="menu-label">{t("Panel")}</div>
-        <a href="/panels">{t("All panels")}</a>
+        <div class="menu-label">{branch ? t("Line-up of the branch") : t("Panel")}</div>
+        {!branch && <a href="/panels">{t("All panels")}</a>}
       </div>
       <div class="panel-picker" ref={picker}>
         <Dropdown
           variant="wide"
           label={t("Panel")}
-          value={panel.id}
+          value={panel?.id ?? ""}
+          display={panel ? undefined : t("Take from a panel")}
           onChange={onPick}
           groups={panelGroups(meta.panels, space).map((g) => ({ label: g.own ? t("My panels") : t("Built-in"), options: g.panels.map((p) => ({ value: p.id, label: pt(p.name) })) }))}
         />
       </div>
-      <MissingAgents names={missingAgents({ participants: seats, moderator: panel.moderator }, off)} />
+      <MissingAgents names={missingAgents({ participants: seats, moderator }, off)} />
       {seats.map((s, i) => {
         const role = roleOf(s.role);
         const name = seatTitle({ role: { title: role?.title ?? s.role }, number: numbers[i] });
+        const side = s.stance ? t("side: {side}", { side: pt(stanceTitles[s.stance] ?? s.stance) }) : "";
         return (
-          <div class={`seat-line enter${hot === i ? " hot" : ""}`} onMouseEnter={() => onHot(i)} onMouseLeave={() => onHot(null)} data-seat={i} key={`${panel.id}:${i}`} style={`--i:${i}`}>
+          <div class={`seat-line enter${hot === i ? " hot" : ""}`} onMouseEnter={() => onHot?.(i)} onMouseLeave={() => onHot?.(null)} data-seat={i} key={`${panel?.id ?? ""}:${i}`} style={`--i:${i}`}>
             <SeatAvatar role={role ?? { title: s.role }} color={colors[i]} size={36} />
             <div class="who">
-              <RoleSelect value={s.role} display={name} roles={meta.roles} label={t("Participant {n} role", { n: i + 1 })} onChange={(r) => edit(i, { role: r })} onEditRoles={onEditRoles} />
-              <span>{s.stance ? t("side: {side}", { side: pt(stanceTitles[s.stance] ?? s.stance) }) : (pt(role?.summary) ?? "")}</span>
+              <div class="who-name">
+                <RoleSelect value={s.role} display={name} roles={meta.roles} label={t("Participant {n} role", { n: i + 1 })} onChange={(r) => edit(i, { role: r })} onEditRoles={onEditRoles} />
+                {branch && !branch.keeps[i] && <span class="new-pill">{t("new")}</span>}
+              </div>
+              <span>{[side, branch ? (branch.keeps[i] ? t("keeps their answers") : t("answers from scratch")) : side ? "" : (pt(role?.summary) ?? "")].filter(Boolean).join(" · ")}</span>
             </div>
             <SeatModelSelect provider={s.provider} model={s.model} label={t("Model: {role}", { role: name })} onChange={(provider, model) => edit(i, { provider, model })} />
             <button
@@ -107,9 +123,9 @@ export function PanelMenu({
         <SeatAvatar role="moderator" size={36} />
         <div class="who">
           <b>{t("Moderator")}</b>
-          <span title={panel.moderator.fallback ? t("Fallback: {who}", { who: providerLine(panel.moderator.fallback) }) : undefined}>{t("does not vote, writes the report")}</span>
+          <span title={moderator.fallback ? t("Fallback: {who}", { who: providerLine(moderator.fallback) }) : undefined}>{t("does not vote, writes the report")}</span>
         </div>
-        <ModelSelect provider={panel.moderator.provider} preset={panel.moderator.model} value={models["@moderator"] ?? ""} onChange={(v) => onModel("@moderator", v)} label={t("Moderator model")} />
+        <ModelSelect provider={moderator.provider} preset={moderator.model} value={models["@moderator"] ?? ""} onChange={(v) => onModel("@moderator", v)} label={t("Moderator model")} />
         <span class="seat-gap" aria-hidden="true" />
       </div>
       <button
@@ -125,7 +141,7 @@ export function PanelMenu({
       {changed && (
         <div class="lineup-bar enter">
           <span class="grow" role="status">
-            {t("Line-up changed")}
+            {branch?.problem ?? t("Line-up changed")}
           </span>
           <button
             type="button"
@@ -136,11 +152,13 @@ export function PanelMenu({
               picker.current?.querySelector("button")?.focus();
             }}
           >
-            {t("Reset")}
+            {branch ? t("Put it back") : t("Reset")}
           </button>
-          <button type="button" class="btn mint small" onClick={onSave}>
-            {t("Save as a panel…")}
-          </button>
+          {onSave && (
+            <button type="button" class="btn mint small" onClick={onSave}>
+              {t("Save as a panel…")}
+            </button>
+          )}
         </div>
       )}
     </div>

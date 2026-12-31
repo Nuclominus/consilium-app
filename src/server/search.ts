@@ -65,7 +65,7 @@ export class SessionSearch {
   /** Searches wait for each other, so typing does not read the same transcripts twice. */
   private queue: Promise<unknown> = Promise.resolve();
 
-  async search(dir: string, sessions: SessionSummary[], query: string): Promise<SearchResult> {
+  async search(dir: string, sessions: SessionSummary[], query: string, visible: (s: SessionSummary) => boolean = () => true): Promise<SearchResult> {
     const m = matcher(query);
     if (!m) return { sessions: [], total: 0 };
     const reading = this.queue.then(() => this.refresh(dir, sessions.filter((s) => s.hasReport).map((s) => s.id)));
@@ -73,7 +73,8 @@ export class SessionSearch {
     const docs = await reading;
     const found: FoundSession[] = [];
     let total = 0;
-    for (const session of sessions) {
+    // Filtered here and not before: the texts of the others stay in memory for the next search.
+    for (const session of sessions.filter(visible)) {
       const doc = docs.get(session.id)?.doc;
       const asked = [session.question, session.title ?? ""].find(m.matches);
       const passages = (doc?.passages ?? []).filter((p) => m.matches(p.text));

@@ -52,6 +52,16 @@ export function withSeat<T extends Coloured>(seats: T[], seat: T): T[] {
   return tidyColors([...now, { ...seat, color: freeColor(now.map((s) => s.color!)) }]);
 }
 
+/** For each seat, its place among `before` when it is one of them unchanged, or -1: another role, side or model is another participant. */
+export function keptSeats(now: LineupSeat[], before: LineupSeat[]): number[] {
+  const same = (a: LineupSeat, b: LineupSeat) => a.provider === b.provider && a.role === b.role && (a.model ?? "") === (b.model ?? "") && (a.stance ?? "") === (b.stance ?? "");
+  const out = now.map((s) => before.findIndex((b) => b.id === s.id && same(s, b)));
+  now.forEach((s, i) => {
+    if (out[i] === -1) out[i] = before.findIndex((b, j) => !out.includes(j) && same(s, b));
+  });
+  return out;
+}
+
 /** True when the line-up is the panel's own, so the request can leave it out. */
 export function sameLineup(a: LineupSeat[], b: LineupSeat[]): boolean {
   const key = (s: LineupSeat) => [s.id, s.provider, s.role, s.model ?? "", s.stance ?? ""].join("|");

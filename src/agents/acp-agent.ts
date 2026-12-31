@@ -177,6 +177,8 @@ export class AcpAgent implements ConsiliumAgent {
   private connection?: ClientConnection;
   private session?: ActiveSession;
   private stderrTail = "";
+  /** The part of it written since the current prompt went out. */
+  private turnStderr = "";
   private childClosed = false;
   /** The read of the session's next message; one that outlives its turn is picked up by the next. */
   private reading: Promise<SessionMessage> | null = null;
@@ -374,6 +376,7 @@ export class AcpAgent implements ConsiliumAgent {
     if (this.unfinished && !(await this.endUnfinished(session, Math.min(timeoutMs, UNFINISHED_WAIT_MS)))) {
       return this.finish(false, "", events, started, undefined, { kind: "timeout", message: "the agent is still busy with the turn that timed out" });
     }
+    this.turnStderr = "";
     this.currentEvents = events;
     this.currentOnEvent = opts.onEvent ?? null;
     let text = "";
@@ -400,7 +403,7 @@ export class AcpAgent implements ConsiliumAgent {
           return this.finish(false, text, events, started, undefined, { kind: "timeout", message: `no response within ${timeoutMs} ms` });
         }
         if (next.kind === "failed") {
-          return this.finish(false, text, events, started, undefined, classifyError(next.err, this.stderrTail));
+          return this.finish(false, text, events, started, undefined, classifyError(next.err, this.turnStderr));
         }
         const msg = next.m;
         if (msg.kind === "stop") {
@@ -507,7 +510,9 @@ export class AcpAgent implements ConsiliumAgent {
     this.child = child;
     child.once("close", () => (this.childClosed = true));
     child.stderr?.on("data", (chunk: Buffer) => {
-      this.stderrTail = (this.stderrTail + chunk.toString("utf8")).slice(-8000);
+      const text = chunk.toString("utf8");
+      this.stderrTail = (this.stderrTail + text).slice(-8000);
+      this.turnStderr = (this.turnStderr + text).slice(-8000);
     });
     await new Promise<void>((resolve, reject) => {
       child.once("spawn", () => resolve());
@@ -572,14 +577,28 @@ function sliceLines(content: string, line?: number, limit?: number): string {
   return lines.slice(start, end).join("\n");
 }
 
+/** A number that is an HTTP status, not a line of a stack trace, a part of a longer number or an amount. */
+const status = (codes: string) => `(?<![\\w.])(?<!\\.\\w{1,5}:)(${codes})(?![\\w]|[.:]\\d|\\s*(ms|s|sec|seconds|tokens|bytes|[kmg]b|lines?)\\b)`;
+const RATE_LIMIT = new RegExp(`rate.?limit|quota|usage limit|overloaded|${status("429")}`);
+const AUTH = new RegExp(
+  `(?<![a-z0-9])(o?auth|authenticat(e|ed|ion)|authori[sz](ed|ation)|unauthenticated|unauthori[sz]ed|login|logged (in|out)|(please|to) log in|sign(ed)?[ _-]?(in|out)|licen[sc]e|forbidden)(?![a-z0-9])|${status("401|403")}`,
+);
+const TEMPORARY = new RegExp(`econnreset|econnrefused|etimedout|enotfound|eai_again|epipe|fetch failed|socket hang up|network error|timed? ?out|temporar(y|ily)|unavailable|bad gateway|${status("408|500|502|503|504|529")}`);
+
+function kindOf(text: string): AgentErrorKind | null {
+  // "AuthRequiredError" is three words.
+  const words = text.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();
+  return RATE_LIMIT.test(words) ? "rate_limit" : AUTH.test(words) ? "auth" : null;
+}
+
+/** The error itself decides; stderr, with its unrelated noise, only when the error does not say what happened. */
 export function classifyError(err: unknown, stderr = ""): { kind: AgentErrorKind; message: string } {
   const data = (err as { data?: unknown })?.data;
   const base = err instanceof Error ? err.message : JSON.stringify(err);
   const message = data === undefined ? base : `${base}: ${typeof data === "string" ? data : JSON.stringify(data)}`;
-  const haystack = `${message}\n${stderr}`.toLowerCase();
   if ((err as { consiliumKind?: string })?.consiliumKind === "spawn") return { kind: "spawn", message };
-  if (/rate.?limit|429|quota|usage limit|overloaded/.test(haystack)) return { kind: "rate_limit", message };
-  if (/auth|login|unauthori[sz]ed|401|403|license/.test(haystack)) return { kind: "auth", message };
+  const kind = kindOf(message) ?? (TEMPORARY.test(message.toLowerCase()) ? null : kindOf(stderr));
+  if (kind) return { kind, message };
   if (err instanceof RequestError) return { kind: "protocol", message };
   return { kind: "unknown", message };
 }

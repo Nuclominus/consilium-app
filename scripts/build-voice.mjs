@@ -1,35 +1,47 @@
-/* global console, process */
+/* global Buffer, console, fetch, process */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const WHISPER = { url: "https://github.com/ggml-org/whisper.cpp", tag: "v1.9.6", commit: "96ec4d9823e9d0211944172da35f9f29134af990" };
-const CMAKE_VERSION = "4.1.2";
-const SOURCES = ["parakeet/Package.swift", "parakeet/Package.resolved", "parakeet/Sources/consilium-parakeet/main.swift", "whisper/CMakeLists.txt", "whisper/main.cpp"];
+const RUST = {
+  version: "1.101.0",
+  parts: {
+    rustc: "363255fc6383e76914f449499d3262fffa7cedbd1f3141f43a042656372ed1f4",
+    "rust-std": "7122678529507c84881fe191fa2be6d28014b9cbf73723853d161680bffe2b0d",
+    cargo: "b0605e3bfa84d23e6566f91c8b7451b75f45ea20bb43ebb86c646c48ddfc6d37",
+  },
+};
+/** The oldest macOS each helper must start on. */
+const HELPERS = { "consilium-parakeet": "14.0", "consilium-tinyasr": "13.0" };
 
 const native = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "native");
 const build = path.join(native, "build");
 const bin = path.join(native, "bin");
 const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { stdio: "inherit", ...opts });
-const works = (cmd) => {
-  try {
-    run(cmd, ["--version"], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
-};
+const output = (cmd, args) => execFileSync(cmd, args, { encoding: "utf8" }).trim();
+const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 
-function cmake() {
-  if (works("cmake")) return "cmake";
-  const own = path.join(build, "cmake", "bin", "cmake");
-  if (!works(own)) {
-    run("python3", ["-m", "venv", path.join(build, "cmake")]);
-    run(path.join(build, "cmake", "bin", "pip"), ["install", "--quiet", "--disable-pip-version-check", `cmake==${CMAKE_VERSION}`]);
-  }
-  return own;
+/** Rust of a fixed version from its own site, so that nothing has to be installed on the build machine. */
+async function rust() {
+  const dir = path.join(process.env.RUNNER_TOOL_CACHE ?? build, `consilium-rust-${RUST.version}`);
+  if (existsSync(dir)) return dir;
+  const partial = `${dir}.${process.pid}`;
+  mkdirSync(partial, { recursive: true });
+  await Promise.all(
+    Object.entries(RUST.parts).map(async ([part, sum]) => {
+      const name = `${part}-${RUST.version}-aarch64-apple-darwin.tar.xz`;
+      const res = await fetch(`https://static.rust-lang.org/dist/${name}`);
+      if (!res.ok) throw new Error(`${name}: HTTP ${res.status}`);
+      const data = Buffer.from(await res.arrayBuffer());
+      if (sha256(data) !== sum) throw new Error(`${name} does not match its checksum`);
+      // The parts share one layout: <name>/<component>/{bin,lib}/…
+      run("tar", ["-xJf", "-", "-C", partial, "--strip-components", "2"], { input: data, stdio: ["pipe", "inherit", "inherit"] });
+    }),
+  );
+  renameSync(partial, dir);
+  return dir;
 }
 
 function parakeet() {
@@ -39,37 +51,52 @@ function parakeet() {
   return path.join(execFileSync("swift", ["build", ...args, "--show-bin-path"], { encoding: "utf8" }).trim(), "consilium-parakeet");
 }
 
-function whisper() {
-  const src = path.join(build, "whisper.cpp");
-  const head = () => execFileSync("git", ["-C", src, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-  if (!existsSync(src)) run("git", ["-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1", "--branch", WHISPER.tag, WHISPER.url, src]);
-  if (head() !== WHISPER.commit) throw new Error(`whisper.cpp ${WHISPER.tag} is ${head()}, expected ${WHISPER.commit}`);
-  const out = path.join(build, "whisper");
-  const tool = cmake();
-  rmSync(out, { recursive: true, force: true });
-  run(tool, ["-S", path.join(native, "whisper"), "-B", out, "-G", "Unix Makefiles", "-DCMAKE_MAKE_PROGRAM=/usr/bin/make", `-DWHISPER_SOURCE=${src}`, "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0"], { stdio: ["ignore", "ignore", "inherit"] });
-  run(tool, ["--build", out, "--parallel", "8", "--target", "consilium-whisper"], { stdio: ["ignore", "ignore", "inherit"] });
-  return path.join(out, "consilium-whisper");
+async function tinyasr() {
+  const bins = path.join(await rust(), "bin");
+  const out = path.join(build, "tinyasr");
+  run(path.join(bins, "cargo"), ["build", "--release", "--locked", "--offline", "--quiet", "--target-dir", out], {
+    cwd: path.join(native, "tinyasr"),
+    env: { ...process.env, CARGO_HOME: path.join(build, "cargo"), RUSTC: path.join(bins, "rustc"), MACOSX_DEPLOYMENT_TARGET: HELPERS["consilium-tinyasr"] },
+  });
+  return path.join(out, "release", "consilium-tinyasr");
+}
+
+function checkOldestMacOS(file) {
+  const oldest = /minos ([\d.]+)/.exec(output("xcrun", ["vtool", "-show-build", file]))?.[1];
+  const expected = HELPERS[path.basename(file)];
+  if (oldest !== expected) throw new Error(`${path.basename(file)} is built for macOS ${oldest}, expected ${expected}`);
 }
 
 if (process.platform !== "darwin") throw new Error("The speech recognition helpers are built on macOS only");
-const hash = createHash("sha256").update(readFileSync(fileURLToPath(import.meta.url)));
-for (const file of SOURCES) hash.update(readFileSync(path.join(native, file)));
+/** npm run build:voice -- consilium-tinyasr builds one helper only. */
+const only = process.argv[2];
+if (only && !(only in HELPERS)) throw new Error(`There is no helper ${only}`);
+const sources = readdirSync(native, { recursive: true, withFileTypes: true })
+  .filter((f) => f.isFile())
+  .map((f) => path.join(f.parentPath, f.name))
+  .filter((f) => !/^(?:bin|build)\/|\/(?:\.build|\.swiftpm|target)\//.test(path.relative(native, f)))
+  .sort();
+const hash = createHash("sha256");
+for (const file of [fileURLToPath(import.meta.url), ...sources]) hash.update(`${path.relative(native, file)}\n${sha256(readFileSync(file))}\n`);
 const stamp = hash.digest("hex");
 const stampFile = path.join(build, "stamp");
-if (existsSync(stampFile) && readFileSync(stampFile, "utf8") === stamp && existsSync(path.join(bin, "consilium-parakeet")) && existsSync(path.join(bin, "consilium-whisper"))) {
+if (!only && existsSync(stampFile) && readFileSync(stampFile, "utf8") === stamp && Object.keys(HELPERS).every((f) => existsSync(path.join(bin, f)))) {
   console.log("Speech recognition helpers are up to date");
 } else {
   mkdirSync(build, { recursive: true });
+  rmSync(stampFile, { force: true });
   rmSync(bin, { recursive: true, force: true });
   mkdirSync(bin);
-  for (const file of [parakeet(), whisper()]) {
+  const builders = { "consilium-parakeet": parakeet, "consilium-tinyasr": tinyasr };
+  for (const name of only ? [only] : Object.keys(HELPERS)) {
+    const file = await builders[name]();
     const to = path.join(bin, path.basename(file));
     copyFileSync(file, to);
     run("strip", ["-x", to], { stdio: "ignore" });
     // Stripping breaks the linker's signature, and arm64 runs nothing unsigned.
     run("codesign", ["--force", "--sign", "-", "--identifier", `dev.consilium.${path.basename(to)}`, to], { stdio: "ignore" });
     chmodSync(to, 0o755);
+    checkOldestMacOS(to);
   }
-  writeFileSync(stampFile, stamp);
+  if (!only) writeFileSync(stampFile, stamp);
 }

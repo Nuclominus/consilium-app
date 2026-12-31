@@ -68,6 +68,7 @@ export function checkWriteRequest(req: http.IncomingMessage, contentType: string
   if (req.headers[CSRF_HEADER] !== "1") throw new HttpError(403, `missing ${CSRF_HEADER} header`);
   const origin = req.headers.origin;
   if (origin && origin !== "null") {
+    if (!URL.canParse(origin)) throw new HttpError(400, "bad Origin header");
     const o = new URL(origin);
     if (o.host.toLowerCase() !== (req.headers.host ?? "").toLowerCase()) throw new HttpError(403, "cross-origin request");
   }

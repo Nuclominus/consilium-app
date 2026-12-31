@@ -16,7 +16,7 @@ import { AGENT_API_FILE, readAgentApi, type AgentApiInfo } from "./discovery.js"
  */
 
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "consilium", title: "Consilium", version: "0.9.1" };
+const SERVER_INFO = { name: "consilium", title: "Consilium", version: "0.9.2" };
 
 const INSTRUCTIONS = `Consilium runs a role-play discussion of one question between several AI agents (Claude, Gemini, GPT) on this computer (in the Consilium app if it is open, otherwise in a background server with no window): independent answers, cross-critique, then a moderator's report.
 Use it when the person asks for a consilium, a second opinion from several models, or a structured debate.
@@ -26,16 +26,20 @@ While it runs you can steer it with consilium_note: to "all" reaches the partici
 If status is "interrupted", the app closed or the run failed midway: the answers so far are saved, and the person can press Continue in the app. Tell them; do not start the same consilium again without asking.
 If status is "review", the person must approve the project context in the app first: tell them, then keep waiting.
 After the report you can ask one participant or the moderator a follow-up question with consilium_ask: they remember the discussion, it takes one turn, and the report does not change.
+If a condition changes after the report, consilium_branch continues from a round you pick instead of starting over.
+You see only the consiliums that agents started: consilium_list and consilium_search find them again if you lost an id. consilium_limits shows how much of the subscription limits is left.
 Give the person the report link (consilium://...) from the result: it opens the report in the app.`;
+
+const Provider = z.enum(["claude", "gemini", "gpt"]);
 
 const StartArgs = z.object({
   question: z.string().min(1).describe("The question or task for the consilium, with all the context the agents need. Its language sets the discussion language."),
   scenario: z.string().optional().describe("Scenario id from consilium_options, e.g. standard, debate, devils-advocate, expert-panel. Overrides the panel's own."),
-  panel: z.string().optional().describe("Panel id from consilium_options (who sits at the table). Default: the panel named like the scenario if there is one (debate needs its pro/con line-up), otherwise expert."),
+  panel: z.string().optional().describe("Panel id from consilium_options (who sits at the table), or the absolute path of a panel YAML file. Default: the panel named like the scenario if there is one (debate needs its pro/con line-up), otherwise expert."),
   depth: z.enum(["fast", "standard", "deep"]).optional().describe("fast: few minutes; deep: long, more critique rounds."),
   rounds: z.number().int().min(0).max(5).optional().describe("Critique rounds; overrides the depth's."),
   language: z.string().optional().describe("Discussion language, if it should differ from the question's."),
-  files: z.array(z.string()).optional().describe("Absolute paths of files or folders the agents should read."),
+  files: z.array(z.string()).optional().describe("Absolute paths of files or folders the agents should read. Likely secrets (.env, keys) are refused; inside a folder they stay out together with symbolic links, and the answer lists them."),
   urls: z.array(z.string()).optional().describe("Web pages the agents should read."),
   space: z
     .string()
@@ -46,6 +50,29 @@ const StartArgs = z.object({
     .optional()
     .describe("Instructions for the moderator only, e.g. what to weigh or check when judging the answers. The participants do not see them; the moderator follows them in the report."),
   cwd: z.string().optional().describe("Your working folder (absolute). The chat goes into the Consilium space of that project. Default: the folder your MCP client reports or started this server in."),
+  participants: z
+    .array(
+      z.object({
+        provider: Provider,
+        role: z.string().min(1).describe("Role id from consilium_options."),
+        id: z.string().optional().describe("Letters, digits, - and _. Default: p1, p2... by place."),
+        stance: z.string().optional().describe("For a scenario with stances, e.g. pro or con in a debate."),
+        model: z.string().optional().describe("Model id from consilium_options with include_models."),
+      }),
+    )
+    .min(2)
+    .max(6)
+    .optional()
+    .describe("Your own line-up for this run; replaces the panel's participants. Each participant spends its provider's limits."),
+  moderator: z
+    .object({ provider: Provider, model: z.string().optional(), fallback: Provider.optional().describe("Who writes the report if the moderator is unavailable.") })
+    .optional()
+    .describe("Replaces the panel's moderator."),
+  models: z.record(z.string(), z.string()).optional().describe('Model id by participant id, and "@moderator" for the moderator. The others keep the panel\'s models.'),
+  research: z.array(z.string()).max(8).optional().describe('Participant ids that run Deep Research before the first round, or ["all"]. Adds 10-25 minutes and spends the limits fast: use it only if the person wants it. An empty list turns off the panel\'s own.'),
+  earlyStop: z.boolean().optional().describe("The moderator may end the discussion once positions converge; default: the panel's choice."),
+  anonymous: z.boolean().optional().describe("Hide in the critique which model wrote what; default: the panel's choice."),
+  previous: z.array(z.string()).max(5).optional().describe("Ids of finished consiliums started by agents (consilium_list, consilium_search): the participants get their reports as context."),
   context: z
     .object({
       project: z.string().describe("Absolute path of the project root."),
@@ -78,7 +105,34 @@ const StopArgs = z.object({
   mode: z.enum(["summarize", "cancel"]).optional().describe("summarize (default): stop the discussion and let the moderator write the report from what is there; cancel: stop without a report."),
 });
 
-const StatusArgs = z.object({ id: z.string().min(1) });
+const StatusArgs = z.object({
+  id: z.string().min(1),
+  include_report: z.boolean().optional().describe("Default true. false: leave the report's text out when you already have it; hasReport still says whether there is one."),
+});
+
+const OptionsArgs = z.object({
+  include_models: z.boolean().optional().describe("Also list each provider's models. Asks the agents, so it can take a while; it uses no limits."),
+});
+
+const Limit = (max: number) => z.number().int().min(1).max(max).optional();
+
+const ListArgs = z.object({
+  space: z.string().optional().describe("Only this space: its id, name or folder path."),
+  status: z.enum(["preparing", "review", "running", "done", "failed", "stopped", "interrupted"]).optional(),
+  limit: Limit(100).describe("How many, newest first (default 20)."),
+});
+
+const SearchArgs = z.object({
+  query: z.string().min(2).max(200).describe("A word or several; all of them must be in the same place."),
+  limit: Limit(50).describe("How many consiliums, newest first (default 10)."),
+});
+
+const BranchArgs = z.object({
+  id: z.string().min(1).describe("Session id of a finished consilium."),
+  after_round: z.number().int().min(0).describe("The last round to keep; 0 is the opening round."),
+  note: z.string().min(1).max(4000).describe("What changes: a new condition, fact or constraint, in the discussion's language."),
+  rounds: z.number().int().min(1).max(3).optional().describe("Critique rounds to add (default 1)."),
+});
 
 const NoteArgs = z.object({
   id: z.string().min(1).describe("Session id from consilium_start."),
@@ -104,7 +158,8 @@ const SpaceArgs = z.object({
 });
 
 const TOOLS = [
-  { name: "consilium_options", title: "Consilium options", description: "List the scenarios, panels, depths and spaces (projects) Consilium offers.", schema: z.object({}), readOnly: true },
+  { name: "consilium_options", title: "Consilium options", description: "List the scenarios, panels with their participants, roles, depths and spaces (projects) Consilium offers.", schema: OptionsArgs, readOnly: true },
+  { name: "consilium_limits", title: "Subscription limits", description: "How much of the 5-hour and weekly limits of Claude, Gemini and GPT is used, and when they reset. Look here before a long or deep consilium. Claude's figures come from its latest consilium.", schema: z.object({}), readOnly: true },
   {
     name: "consilium_create_space",
     title: "Create a Consilium space",
@@ -115,7 +170,9 @@ const TOOLS = [
   },
   { name: "consilium_start", title: "Start a consilium", description: "Start a consilium in the Consilium app. Returns at once with the session id; then call consilium_wait.", schema: StartArgs, readOnly: false },
   { name: "consilium_wait", title: "Wait for a consilium", description: "Wait until the consilium finishes or the timeout passes. When done, returns the report text, the report file and a consilium:// link that opens it in the app.", schema: WaitArgs, readOnly: true },
-  { name: "consilium_status", title: "Consilium status", description: "Current status of a consilium, without waiting.", schema: StatusArgs, readOnly: true },
+  { name: "consilium_status", title: "Consilium status", description: "Current status of a consilium, without waiting: while it runs, the round, who has answered and who dropped out; when done, the report.", schema: StatusArgs, readOnly: true },
+  { name: "consilium_list", title: "List consiliums", description: "The consiliums that agents started, newest first. The person's own chats are not shown.", schema: ListArgs, readOnly: true },
+  { name: "consilium_search", title: "Search consiliums", description: "Find words in the questions and reports of the consiliums that agents started. The person's own chats are not searched.", schema: SearchArgs, readOnly: true },
   {
     name: "consilium_note",
     title: "Send a note to a consilium",
@@ -129,6 +186,14 @@ const TOOLS = [
     description:
       "Ask one participant or the moderator a follow-up question about a finished consilium and wait for the answer. It uses one turn of that agent's subscription limit; the report does not change, and the question and answer appear in the app's chat and export.",
     schema: AskArgs,
+    readOnly: false,
+  },
+  {
+    name: "consilium_branch",
+    title: "Branch a consilium",
+    description:
+      "Ask \"what if\": continue a finished consilium from one of its rounds under a new condition, as a new consilium. The earlier rounds are not run again, and the original does not change. Returns at once with the new session id; then call consilium_wait.",
+    schema: BranchArgs,
     readOnly: false,
   },
   { name: "consilium_stop", title: "Stop a consilium", description: "Stop a running consilium.", schema: StopArgs, readOnly: false },
@@ -152,9 +217,15 @@ export interface AgentStatus {
   error?: string;
   link: string;
   reportFile?: string;
-  report: string | null;
+  hasReport: boolean;
+  /** Absent when the call asked to leave it out. */
+  report?: string | null;
+  progress?: { stage: "start" | "research" | "answers" | "critique" | "report"; percent: number; round?: number; rounds?: number; answered?: string[]; pending?: string[] };
+  dropped?: { seat: string; role: string; reason: string }[];
   /** Whom consilium_ask can ask, once the consilium is over. */
   participants?: { seat: string; role: string }[];
+  /** In the answer to consilium_start: what did not go to the participants from the folders in `files`. */
+  leftOut?: { path: string; reason: "secret" | "link" | "chats" }[];
   followUps?: { id: string; seat: string; question: string; status: "answering" | "answered" | "failed"; answer?: string; error?: string }[];
 }
 
@@ -175,6 +246,8 @@ export interface BridgeOptions {
 }
 
 class ToolError extends Error {}
+/** The server is gone and the call has changed nothing, so another server may take it. */
+class ServerGoneError extends ToolError {}
 
 export function runBridge(opts: BridgeOptions = {}): Promise<void> {
   const input = opts.input ?? process.stdin;
@@ -239,14 +312,26 @@ export function runBridge(opts: BridgeOptions = {}): Promise<void> {
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       });
     } catch (e) {
-      throw new ToolError(`Cannot reach Consilium at ${info.origin}: ${e instanceof Error ? e.message : String(e)}. Is the app still open?`);
+      const unchanged = method === "GET" || (e as { cause?: { code?: string } }).cause?.code === "ECONNREFUSED";
+      throw new (unchanged ? ServerGoneError : ToolError)(`Cannot reach Consilium at ${info.origin}: ${e instanceof Error ? e.message : String(e)}. Is the app still open?`);
     }
     const data = (await res.json().catch(() => ({}))) as Json;
     if (!res.ok) throw new ToolError(typeof data.error === "string" ? data.error : `Consilium answered ${res.status}`);
     return data;
   }
 
-  const status = (id: string) => api("GET", `/api/agent/sessions/${encodeURIComponent(id)}`, undefined, owners.get(id)) as Promise<AgentStatus>;
+  /** A call about one session, to the server that runs it; once that one has quit, to the current one. */
+  async function sessionApi(method: "GET" | "POST", id: string, rest = "", body?: unknown): Promise<unknown> {
+    const pathname = `/api/agent/sessions/${encodeURIComponent(id)}${rest}`;
+    try {
+      return await api(method, pathname, body, owners.get(id));
+    } catch (e) {
+      if (!(e instanceof ServerGoneError) || !owners.delete(id)) throw e;
+      return api(method, pathname, body);
+    }
+  }
+
+  const status = (id: string, withReport = true) => sessionApi("GET", id, withReport ? "" : "?report=0") as Promise<AgentStatus>;
 
   async function wait(id: string, timeoutS: number, progress?: string | number): Promise<AgentStatus> {
     const until = Date.now() + timeoutS * 1000;
@@ -268,8 +353,27 @@ export function runBridge(opts: BridgeOptions = {}): Promise<void> {
     const a = parsed.data as Json;
     switch (name) {
       case "consilium_options": {
-        const o = await api("GET", "/api/agent/options");
+        const o = await api("GET", `/api/agent/options${a.include_models ? "?models=1" : ""}`);
         return result(JSON.stringify(o, null, 2), o as Json);
+      }
+      case "consilium_limits": {
+        const l = (await api("GET", "/api/agent/limits")) as { providers: ProviderLimits[] };
+        return result(l.providers.map(limitsLine).join("\n"), l as unknown as Json);
+      }
+      case "consilium_list": {
+        const l = (await api("GET", `/api/agent/sessions${queryString(a)}`)) as { total: number; sessions: Listed[] };
+        return result(l.total ? `${shownOf(l)}\n\n${l.sessions.map(listedText).join("\n\n")}` : "No such consiliums started by agents.", l as unknown as Json);
+      }
+      case "consilium_search": {
+        const l = (await api("GET", `/api/agent/search${queryString(a)}`)) as { total: number; sessions: Found[] };
+        return result(l.total ? `${shownOf(l)}\n\n${l.sessions.map(foundText).join("\n\n")}` : "Nothing found in the consiliums that agents started.", l as unknown as Json);
+      }
+      case "consilium_branch": {
+        const from = a.id as string;
+        const s = (await sessionApi("POST", from, "/branch", { afterRound: a.after_round, note: a.note, ...(a.rounds ? { rounds: a.rounds } : {}), client })) as AgentStatus;
+        const owner = owners.get(from);
+        if (owner) owners.set(s.id, owner);
+        return result(`${statusLine(s)}\nThis is a new session, a branch of ${from}.\nSession id: ${s.id}\nOpen in the app: ${s.link}\nNow call consilium_wait with this id.`, s as unknown as Json);
       }
       case "consilium_create_space": {
         const r = (await api("POST", "/api/agent/spaces", a)) as { created: boolean; space: { id: string; name: string; path: string } };
@@ -280,24 +384,24 @@ export function runBridge(opts: BridgeOptions = {}): Promise<void> {
         const cwd = (a.cwd as string | undefined) ?? (await workingFolder());
         const s = (await api("POST", "/api/agent/sessions", { ...a, client, ...(cwd ? { cwd } : {}), ...(opts.demo ? { demo: true } : {}) }, info)) as AgentStatus;
         owners.set(s.id, info);
-        return result(`${statusLine(s)}\nSession id: ${s.id}\nOpen in the app: ${s.link}\nNow call consilium_wait with this id.`, s as unknown as Json);
+        return result(`${statusLine(s)}\nSession id: ${s.id}\nOpen in the app: ${s.link}\n${leftOutText(s.leftOut)}Now call consilium_wait with this id.`, s as unknown as Json);
       }
       case "consilium_wait": {
         const s = await wait(a.id as string, (a.timeout_seconds as number | undefined) ?? 240, progress);
         return describe(s);
       }
       case "consilium_status":
-        return describe(await status(a.id as string));
+        return describe(await status(a.id as string, a.include_report !== false));
       case "consilium_stop": {
-        const r = await api("POST", `/api/agent/sessions/${encodeURIComponent(a.id as string)}/stop`, { mode: (a.mode as string | undefined) ?? "summarize" }, owners.get(a.id as string));
+        const r = await sessionApi("POST", a.id as string, "/stop", { mode: (a.mode as string | undefined) ?? "summarize" });
         return result(a.mode === "cancel" ? "Stopping without a report." : "Stopping; the moderator is writing the report from what is there. Call consilium_wait for it.", r as Json);
       }
       case "consilium_ask": {
         const id = a.id as string;
-        const asked = (await api("POST", `/api/agent/sessions/${encodeURIComponent(id)}/ask`, { seat: a.to, question: a.question }, owners.get(id))) as { id: string; seat: string };
+        const asked = (await sessionApi("POST", id, "/ask", { seat: a.to, question: a.question })) as { id: string; seat: string };
         const until = Date.now() + ((a.timeout_seconds as number | undefined) ?? 240) * 1000;
         for (let tick = 1; ; tick++) {
-          const s = await status(id);
+          const s = await status(id, false);
           const f = s.followUps?.find((x) => x.id === asked.id);
           const who = s.participants?.find((p) => p.seat === asked.seat)?.role ?? asked.seat;
           if (f?.status === "answered") return result(`${who} answers:\n\n${f.answer}`, f as unknown as Json);
@@ -309,7 +413,7 @@ export function runBridge(opts: BridgeOptions = {}): Promise<void> {
       }
       case "consilium_note": {
         const to = (a.to as string | undefined) ?? "all";
-        const r = await api("POST", `/api/agent/sessions/${encodeURIComponent(a.id as string)}/notes`, { text: a.text, to }, owners.get(a.id as string));
+        const r = await sessionApi("POST", a.id as string, "/notes", { text: a.text, to });
         return result(
           to === "moderator"
             ? "Queued for the moderator: it reads the note when it writes the report."
@@ -404,13 +508,92 @@ function result(text: string, structured: Json): Json {
 function describe(s: AgentStatus): Json {
   const lines = [statusLine(s), `Session id: ${s.id}`, `Report link (opens in the Consilium app): ${s.link}`];
   if (s.reportFile) lines.push(`Report file: ${s.reportFile}`);
+  if (s.progress) lines.push(...progressLines(s.progress));
+  if (s.dropped?.length) lines.push(`Dropped out: ${s.dropped.map((d) => `${d.role} (${d.reason})`).join("; ")}`);
   if (LIVE.has(s.status)) lines.push("Still going: call consilium_wait again.");
   if (s.status === "interrupted") lines.push("Nothing is running now. The finished rounds are saved: ask the person to open the link and press Continue in the Consilium app, then call consilium_wait with this id again. A new consilium would spend the limits a second time.");
   if (s.participants?.length) lines.push(`You can ask with consilium_ask: ${s.participants.map((p) => (p.seat === p.role ? p.seat : `${p.seat} (${p.role})`)).join(", ")}`);
   if (s.report) lines.push("", "--- Report ---", s.report);
+  else if (s.hasReport) lines.push("The report's text is left out of this answer.");
   if (s.followUps?.length)
     lines.push("", "--- Questions after the report ---", ...s.followUps.map((f) => `To ${f.seat}: ${f.question}\n${f.status === "answered" ? f.answer : f.status === "failed" ? `(no answer: ${f.error})` : "(still answering)"}\n`));
   return result(lines.join("\n"), s as unknown as Json);
+}
+
+const STAGES = { start: "the agents are starting", research: "Deep Research", answers: "first answers", critique: "critique", report: "the moderator is writing the report" };
+
+function progressLines(p: NonNullable<AgentStatus["progress"]>): string[] {
+  const round = p.round ? ` round ${p.round} of up to ${p.rounds}` : "";
+  return [
+    `Progress: ${STAGES[p.stage]}${round}, about ${p.percent}% of the turns.`,
+    ...(p.answered?.length ? [`Answered: ${p.answered.join(", ")}`] : []),
+    ...(p.pending?.length ? [`Still working: ${p.pending.join(", ")}`] : []),
+  ];
+}
+
+interface LimitWindow {
+  percent: number;
+  resetsAt?: string;
+}
+interface ProviderLimits {
+  provider: string;
+  apiKey?: true;
+  at?: string;
+  fiveHour?: LimitWindow;
+  sevenDay?: LimitWindow;
+}
+
+function limitsLine(l: ProviderLimits): string {
+  if (l.apiKey) return `${l.provider}: connected with an API key, which has no subscription limits; each run is paid by use.`;
+  const window = (name: string, w?: LimitWindow) => (w ? [`${name} ${Math.round(w.percent)}% used${w.resetsAt ? ` (resets ${w.resetsAt})` : ""}`] : []);
+  const windows = [...window("5-hour", l.fiveHour), ...window("weekly", l.sevenDay)];
+  return `${l.provider}: ${windows.length ? `${windows.join(", ")}; read ${l.at}` : "not known yet"}`;
+}
+
+interface Listed {
+  id: string;
+  title?: string;
+  question: string;
+  status: string;
+  startedAt: string;
+  requestedBy: string;
+  space?: string;
+  branchOf?: string;
+}
+interface Found extends Listed {
+  answer?: string;
+  matches: number;
+  hits: { kind: string; text: string; role?: string }[];
+}
+
+const shownOf = (l: { total: number; sessions: unknown[] }) => (l.total > l.sessions.length ? `${l.sessions.length} newest of ${l.total}:` : `${l.total} in all:`);
+
+function listedText(s: Listed): string {
+  const about = [s.status, s.startedAt, `started by ${s.requestedBy}`, ...(s.space ? [`space ${s.space}`] : []), ...(s.branchOf ? [`branch of ${s.branchOf}`] : [])];
+  return `${s.title ?? s.question}\n${about.join(", ")}\nSession id: ${s.id}`;
+}
+
+function foundText(s: Found): string {
+  const hits = s.hits.map((h) => `- ${h.kind}${h.role ? `, ${h.role}` : ""}: ${h.text}`);
+  if (s.matches > s.hits.length) hits.push(`- and ${s.matches - s.hits.length} more`);
+  return [listedText(s), ...(s.answer ? [`Short answer: ${s.answer}`] : []), ...hits].join("\n");
+}
+
+function queryString(args: Json): string {
+  const q = new URLSearchParams(Object.entries(args).flatMap(([k, v]) => (v === undefined ? [] : [[k, String(v)]])));
+  return q.size ? `?${q}` : "";
+}
+
+/** The whole list is in the structured answer. */
+const LEFT_OUT_SHOWN = 20;
+
+const LEFT_OUT_REASONS = { secret: "looks like a secret", link: "a symbolic link", chats: "Consilium keeps its sessions there" };
+
+function leftOutText(files: AgentStatus["leftOut"]): string {
+  if (!files?.length) return "";
+  const lines = files.slice(0, LEFT_OUT_SHOWN).map((f) => `- ${f.path}: ${LEFT_OUT_REASONS[f.reason]}`);
+  if (files.length > LEFT_OUT_SHOWN) lines.push(`- and ${files.length - LEFT_OUT_SHOWN} more`);
+  return `Left out of the folders, so the participants do not see them:\n${lines.join("\n")}\n`;
 }
 
 function statusLine(s: AgentStatus): string {
@@ -425,7 +608,7 @@ function statusLine(s: AgentStatus): string {
     case "done":
       return `${what}: done.`;
     case "stopped":
-      return `${what}: stopped${s.report ? ", with a report from what was there" : ", no report"}.`;
+      return `${what}: stopped${s.hasReport ? ", with a report from what was there" : ", no report"}.`;
     case "interrupted":
       return `${what}: interrupted before the report${s.error ? `: ${s.error}` : ""}.`;
     case "failed":

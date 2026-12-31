@@ -1,9 +1,9 @@
 import type { Depth, Role, Scenario } from "../config/schema.js";
-import type { Material } from "../materials/materials.js";
+import { type Material, originOf } from "../materials/materials.js";
 import type { Position } from "./position.js";
 import type { Consensus } from "../session/analysis.js";
 import { TABLES_AND_CHARTS_RULES } from "../report/chart.js";
-import { BRANCH_REPORT_FORMAT_RULES, BRANCH_REPORT_SECTIONS, RECURRING_REPORT_FORMAT_RULES, RECURRING_REPORT_SECTIONS, REPORT_FORMAT_RULES, REPORT_SECTIONS } from "../report/format.js";
+import { BRANCH_REPORT_FORMAT_RULES, branchReportSections, RECURRING_REPORT_FORMAT_RULES, RECURRING_REPORT_SECTIONS, REPORT_FORMAT_RULES, REPORT_SECTIONS } from "../report/format.js";
 import { DEEP_RESEARCH_METHOD } from "./deep-research.js";
 import type { TurnSkill } from "./skills.js";
 
@@ -29,12 +29,11 @@ export function languageRule(language: string): string {
   return `Write all prose in ${target}, including every text value inside the JSON block. This holds even though these instructions are in English and the materials or other participants may use another language. Keep code, identifiers, file names and direct quotes as written.`;
 }
 
-const PACK_ROOT = "materials/project/";
 const PREVIOUS_DIR = "materials/previous-sessions/";
 
 function materialsBlock(all: Material[]): string {
-  const packFiles = all.filter((m) => m.path.startsWith(PACK_ROOT) && m.path.endsWith("/PACK.md")).map((m) => m.path);
-  const materials = all.filter((m) => !m.path.startsWith(PACK_ROOT));
+  const packFiles = all.filter((m) => originOf(m) === "project" && m.path.endsWith("/PACK.md")).map((m) => m.path);
+  const materials = all.filter((m) => originOf(m) !== "project");
   const pack =
     packFiles.length === 1
       ? `Project context: start with ${packFiles[0]}. It lists the project files copied for this consilium (under ${packFiles[0]!.replace(/PACK\.md$/, "files/")}) and the project index. Everything you know about the project comes from this pack; do not assume details that are not in it, and say when the pack lacks something you need. All participants have the same pack.`
@@ -43,7 +42,7 @@ function materialsBlock(all: Material[]): string {
         : "";
   if (materials.length === 0) return pack || "No materials were provided.";
   const list = materials.map((m) => `- ${m.path}${m.kind === "url" ? ` (downloaded from ${m.source})` : ""}`).join("\n");
-  const previous = materials.some((m) => m.path.startsWith(PREVIOUS_DIR))
+  const previous = materials.some((m) => originOf(m) === "previous")
     ? `\n\nFiles under ${PREVIOUS_DIR} are reports of earlier consilium sessions that the person attached as background. Treat them as prior conclusions to build on or challenge, not as verified facts.`
     : "";
   return `${pack ? `${pack}\n\n` : ""}Materials (relative to your working directory; read them with your file tools):\n${list}${previous}`;
@@ -139,6 +138,8 @@ export function openingPrompt(args: {
   researched?: boolean;
   /** A dossier the participant wrote in a separate research session, so this session has not seen it. */
   ownDossier?: string;
+  /** Notes the person sent before this participant joined. */
+  notes?: string[];
   skills?: TurnSkill[];
 }): string {
   const skills = args.skills?.length ? `How to work on this turn. Give the results, not a report on the steps, and stay within the length limit.\n\n${args.skills.map((s) => s.text).join("\n\n")}\n\n` : "";
@@ -160,7 +161,7 @@ ${materialsBlock(args.materials)}
 
 Question:
 ${args.question}
-
+${args.notes?.length ? `\nThe person who asked added:\n${args.notes.map((n) => `- ${n}`).join("\n")}\n` : ""}
 ${research}${skills}Give your independent position on the question.
 ${POSITION_FORMAT}`;
 }
@@ -307,6 +308,8 @@ export function critiquePrompt(args: {
   userNote?: string;
   /** The note is the new condition of a "what if" branch. */
   condition?: boolean;
+  /** Who left and who joined just before this round, in a "what if" branch. */
+  lineup?: LineupView;
   language: string;
   scenario?: Scenario;
   stance?: string;
@@ -326,10 +329,11 @@ export function critiquePrompt(args: {
   const dossiers = args.dossiers?.length
     ? `\nBefore the discussion, some participants ran a Deep Research phase. Their dossiers are shared evidence: check their sources and use them where they hold.\n\n${args.dossiers.map((d) => `### Dossier of Participant ${d.label} (role: ${d.roleTitle})\n${d.text.trim()}`).join("\n\n")}\n`
     : "";
+  const lineup = args.lineup ? `\nThe line-up changed before this round. ${lineupText(args.lineup)} Judge the arguments that are here; do not speak for someone who left.\n` : "";
   return `Critique round ${args.round}. These are the latest positions of the other participants:
 
 ${peers}
-${dossiers}${note}${focus}
+${dossiers}${lineup}${note}${focus}
 Review them against your own position. Pick the claims that matter most for the answer and check whether their sources and numbers hold. What do you accept, what do you reject and why, what has everyone missed?
 Then give your updated position. Change your mind only for good reasons, and name the argument or source that changed it. Agreement of others is not evidence: do not move your conclusion or your confidence only because they agree or disagree. ${languageRule(args.language)}
 ${args.depth && args.depth !== "standard" ? `${depthRule(args.depth).slice(2)}\n` : ""}${reminder}${extra(args.scenario?.critique)}
@@ -400,10 +404,20 @@ export interface PreviousRun {
   report: string;
 }
 
+export interface LineupView {
+  left: string[];
+  joined: string[];
+}
+
+const lineupText = (l: LineupView): string =>
+  [l.left.length ? `Left: ${l.left.join(", ")}.` : "", l.joined.length ? `Joined: ${l.joined.join(", ")}, with an independent opening position on the same question.` : ""].filter(Boolean).join(" ");
+
 export interface BranchView {
   /** The last round both branches share; 0 is the opening round. */
   afterRound: number;
+  /** Empty when only the line-up changed. */
   note: string;
+  lineup?: LineupView;
   /** How the main branch ended. */
   main: { positions: PeerPosition[]; report: string | null };
 }
@@ -414,12 +428,15 @@ const averageConfidence = (positions: PeerPosition[]): string => {
 };
 
 function branchBlock(b: BranchView, last: PeerPosition[]): string {
-  return `This consilium is a "what if" branch of another one, the main branch. Both share the discussion up to and including ${b.afterRound === 0 ? "the independent positions" : `critique round ${b.afterRound}`}. Then the person changed the conditions, for this branch only:
-<condition>
-${b.note.trim()}
-</condition>
+  const shared = b.afterRound === 0 ? "the independent positions" : `critique round ${b.afterRound}`;
+  const note = b.note.trim();
+  const condition = note ? ` Then the person changed the conditions, for this branch only:\n<condition>\n${note}\n</condition>` : "";
+  const lineup = b.lineup
+    ? `${note ? "\n\nThe" : " Then the"} person changed the line-up, for this branch only. ${lineupText(b.lineup)} ${b.lineup.joined.length ? `The text of those who joined under "${b.afterRound === 0 ? "Independent positions" : `Critique round ${b.afterRound}`}" is their opening position. ` : ""}${b.lineup.left.length ? "The answers of those who left are not part of this branch: do not count them in its conclusions, agreement or confidence. " : ""}Letters are not reused, so a letter means the same participant in both branches.`
+    : "";
+  return `This consilium is a "what if" branch of another one, the main branch. Both share the discussion up to and including ${shared}.${condition}${lineup}
 
-How the main branch ended, without that condition:
+How the main branch ended${note ? ", without that condition" : ""}:
 <main_branch>
 ${b.main.positions.map((p) => `### Participant ${p.label} (role: ${p.roleTitle})\n${renderPosition(p)}`).join("\n\n")}
 ${b.main.report ? `\nThe report of the main branch:\n${b.main.report.trim()}\n` : ""}</main_branch>
@@ -463,7 +480,7 @@ export function synthesisPrompt(args: DiscussionView): string {
 
 ${discussionBlock(args)}
 
-${args.branch ? branchBlock(args.branch, args.rounds.at(-1)?.seats ?? []) : args.previousRun ? previousRunBlock(args.previousRun) : ""}${args.branch ? BRANCH_REPORT_SECTIONS : args.previousRun ? RECURRING_REPORT_SECTIONS : REPORT_SECTIONS}
+${args.branch ? branchBlock(args.branch, args.rounds.at(-1)?.seats ?? []) : args.previousRun ? previousRunBlock(args.previousRun) : ""}${args.branch ? branchReportSections(!!args.branch.lineup) : args.previousRun ? RECURRING_REPORT_SECTIONS : REPORT_SECTIONS}
 ${args.dossiers?.length ? `\n${DETAILED_REPORT_RULES}\n` : ""}${args.scenario?.synthesis?.trim() ? `\nThis consilium follows the scenario "${args.scenario.title}". Its guidance below says what to put in those sections; it does not add, rename or reorder them. Put anything extra it asks for as "### " sub-sections inside the closest section.\n${args.scenario.synthesis.trim()}\n` : ""}
 ${args.branch ? BRANCH_REPORT_FORMAT_RULES : args.previousRun ? RECURRING_REPORT_FORMAT_RULES : REPORT_FORMAT_RULES}
 
@@ -480,7 +497,28 @@ Before you write, check your draft against the discussion:
 Do not describe this check in the report.
 
 Do not invent sources or facts that are not in the discussion. Keep the "(unverified)" marks participants put on sources. ${languageRule(args.language)}
-Do not add a JSON block.`;
+
+After the report add one \`\`\`json block; the app takes it out, so do not mention it:
+${NUMBERS_RULES}`;
+}
+
+/** The list the app checks by itself: the arithmetic, and whether the sources are there. */
+export const NUMBERS_RULES = `{"numbers": [{"text": "...", "meaning": "...", "formula": "...", "source": "..."}]}
+- Up to 12 numbers the decision rests on, in the report's order: amounts, shares, periods, break-even points. No dates, versions or confidence values.
+- "text": exactly as in the report, with its unit. "meaning": a few words in the report's language.
+- "formula": only if it was calculated from other numbers; plain digits and + - * / % ( ), e.g. "3*4800*12+9600", or "a .. b" for a range.
+- "source": the link or file it comes from, "question" if the person's question gives it, else the letter of the participant who gave it, or "moderator". Leave it out if unknown.
+- No such numbers: {"numbers": []}`;
+
+/** Asks the moderator for that list alone, for a report written without one. */
+export function numbersPrompt(report: string): string {
+  return `The consilium is over. The report for the person who asked:
+<report>
+${report.trim()}
+</report>
+
+List the key numbers of this report, so that the app can check them. Do not rewrite or judge the report. Answer with one \`\`\`json block and nothing else:
+${NUMBERS_RULES}`;
 }
 
 /** A participant's Deep Research dossier as other participants and the moderator see it. */

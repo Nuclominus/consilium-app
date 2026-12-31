@@ -2,7 +2,8 @@ import type { ComponentChildren } from "preact";
 import { locale, t } from "../i18n";
 import { pt } from "../i18n/presets";
 import { renderMarkdown } from "../markdown";
-import { chatTitle, MODERATOR_COLOR, seatColor, seatTitle, type SessionView } from "../model";
+import { openNumber } from "../numbers";
+import { chatTitle, lineupLine, MODERATOR_COLOR, seatColor, seatTitle, type SessionView } from "../model";
 import type { ReportData } from "../useReport";
 import { href } from "../router";
 import type { SessionDetail, SessionSummary } from "../types";
@@ -26,9 +27,11 @@ interface Props {
   decisions?: ComponentChildren;
   /** Opens the chat with the question field addressed to this seat (or "moderator"); absent while nobody can be asked. */
   onAsk?: (seat: string) => void;
+  /** Opens a checked number in the panel; `fix` also opens its correction. */
+  onNumber: (number: number, fix: boolean) => void;
 }
 
-export function ReportView({ detail, report: r, sourcesOpen, view, branches, running, scenarioTitle, stanceTitles, decisions, onAsk }: Props) {
+export function ReportView({ detail, report: r, sourcesOpen, view, branches, running, scenarioTitle, stanceTitles, decisions, onAsk, onNumber }: Props) {
   const { markdown: report, html, boxed, toc, facts, avg, questions } = r;
   const dossiers = dossierRows(detail.research, view, stanceTitles);
   const researched = detail.panel.participants.some((p) => p.deep_research);
@@ -43,7 +46,10 @@ export function ReportView({ detail, report: r, sourcesOpen, view, branches, run
       {detail.parent && (
         <div class="branch-banner">
           <Icon name="branch" stroke={2} />
-          <span>{t("Branch from round {n}. New condition: “{note}”", { n: detail.parent.afterRound + 1, note: detail.parent.note })}</span>
+          <span>
+            {detail.parent.note ? t("Branch from round {n}. New condition: “{note}”", { n: detail.parent.afterRound + 1, note: detail.parent.note }) : t("Branch from round {n}", { n: detail.parent.afterRound + 1 })}
+            {detail.parent.lineup && <span class="branch-lineup">{lineupLine(detail.parent.lineup, view)}</span>}
+          </span>
           <a href={href({ page: "session", id: detail.parent.id, tab: "report" })}>{t("Main branch")}</a>
         </div>
       )}
@@ -82,7 +88,9 @@ export function ReportView({ detail, report: r, sourcesOpen, view, branches, run
             onClick={(e) => {
               const seat = (e.target as HTMLElement).closest<HTMLElement>("[data-ask]")?.dataset.ask;
               if (seat) onAsk?.(seat);
+              openNumber(e, onNumber);
             }}
+            onKeyDown={(e) => openNumber(e, onNumber)}
           />
           {avg !== null && !boxed && (
             <div class="conf-bar">

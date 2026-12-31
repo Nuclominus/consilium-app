@@ -16,12 +16,19 @@ export interface RunProgress {
 /** Deep Research takes several times longer than a round of answers. */
 const RESEARCH_WEIGHT = 4;
 
-/** How far a running consilium is. Weighed by rounds, not by participants, so a dropped one never moves it back. */
-export function runProgress(events: Iterable<{ type: string }>, panel: Panel): RunProgress {
+interface Stage {
+  stage: RunProgress["stage"];
+  round: number;
+  /** Weight of the stages before this one. */
+  before: number;
+  /** Participants of this stage still in the consilium. */
+  active: string[];
+  ready: string[];
+}
+
+function currentStage(events: Iterable<{ type: string }>, panel: Panel): Stage {
   const seats = panel.participants.map((p) => p.id);
-  const research = panel.participants.some((p) => p.deep_research) ? RESEARCH_WEIGHT : 0;
-  const critique = panel.rounds.critique;
-  const total = research + 1 + critique + 1;
+  const research = researchWeight(panel);
   const dropped = new Set<string>();
   let stage: RunProgress["stage"] = "start";
   let round = -1;
@@ -39,17 +46,34 @@ export function runProgress(events: Iterable<{ type: string }>, panel: Panel): R
       before = research + round;
       [stage, expected, done] = [round ? "critique" : "answers", seats, new Set()];
     } else if (e.type === "answered" && e.round === round) done.add(e.seat);
-    else if (e.type === "synthesis_start") [stage, before] = ["report", total - 1];
+    else if (e.type === "synthesis_start") [stage, before] = ["report", research + 1 + panel.rounds.critique];
   }
-  const counted = stage === "research" || stage === "answers" || stage === "critique";
   const active = expected.filter((s) => !dropped.has(s));
-  const ready = active.filter((s) => done.has(s)).length;
+  return { stage, round, before, active, ready: active.filter((s) => done.has(s)) };
+}
+
+const researchWeight = (panel: Panel) => (panel.participants.some((p) => p.deep_research) ? RESEARCH_WEIGHT : 0);
+const isCounted = (stage: RunProgress["stage"]) => stage === "research" || stage === "answers" || stage === "critique";
+
+/** Who has finished the current stage and who has not; null while participants do not answer. */
+export function stageSeats(events: Iterable<{ type: string }>, panel: Panel): { done: string[]; pending: string[] } | null {
+  const { stage, active, ready } = currentStage(events, panel);
+  return isCounted(stage) ? { done: ready, pending: active.filter((s) => !ready.includes(s)) } : null;
+}
+
+/** How far a running consilium is. Weighed by rounds, not by participants, so a dropped one never moves it back. */
+export function runProgress(events: Iterable<{ type: string }>, panel: Panel): RunProgress {
+  const critique = panel.rounds.critique;
+  const research = researchWeight(panel);
+  const total = research + 1 + critique + 1;
+  const { stage, round, before, active, ready } = currentStage(events, panel);
+  const counted = isCounted(stage);
   const weight = stage === "research" ? research : 1;
-  const part = counted && active.length ? (weight * ready) / active.length : 0;
+  const part = counted && active.length ? (weight * ready.length) / active.length : 0;
   return {
     stage,
     percent: Math.min(99, Math.round(((before + part) / total) * 100)),
     ...(stage === "critique" ? { round, rounds: critique } : {}),
-    ...(counted ? { done: ready, of: active.length } : {}),
+    ...(counted ? { done: ready.length, of: active.length } : {}),
   };
 }

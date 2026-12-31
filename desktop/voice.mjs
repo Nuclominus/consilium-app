@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 const MIC_SETTINGS = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
-const MODELS = new Set(["parakeet", "whisper"]);
+const MODELS = new Set(["parakeet", "tinyasr"]);
 
 export function createMicrophone() {
   let owner = null;
@@ -59,7 +59,7 @@ export function pagePermissions(origin, microphone) {
  */
 export function createDesktopVoice({ load, dir, helpersDir, origin, fromPage, broadcast }) {
   const microphone = createMicrophone();
-  const possible = process.platform === "darwin" && ["consilium-parakeet", "consilium-whisper"].every((f) => existsSync(path.join(helpersDir, f)));
+  const possible = process.platform === "darwin" && ["consilium-parakeet", "consilium-tinyasr"].every((f) => existsSync(path.join(helpersDir, f)));
   let voice = null;
   const models = () =>
     (voice ??= load("dist/voice/voice.js").then(
@@ -85,6 +85,9 @@ export function createDesktopVoice({ load, dir, helpersDir, origin, fromPage, br
       if (possible && fromPage(event) && MODELS.has(id)) await (await models())[action](id);
     });
   }
+  ipcMain.handle("consilium:voice-remove-retired", async (event) => {
+    if (possible && fromPage(event)) await (await models()).removeRetired();
+  });
   ipcMain.handle("consilium:voice-terms", async (event, terms) => {
     if (possible && fromPage(event)) await (await models()).setTerms(terms);
   });

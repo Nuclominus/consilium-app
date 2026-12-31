@@ -86,6 +86,18 @@ then add repository secrets:
 With `CSC_LINK` unset the workflow builds unsigned, exactly as before. With all five set, the
 release is signed and notarized, and its notes drop the right-click → Open hint.
 
+## Own runner
+
+By default the workflows run on GitHub's machines, which use up the paid Actions minutes. To run
+them on your own Apple silicon Mac:
+
+1. add a runner in Settings → Actions → Runners → New self-hosted runner (macOS, ARM64) and
+   install it as a service (`./svc.sh install`, then `./svc.sh start`);
+2. set the repository variable `RUNNER` to `self-hosted`. Delete the variable to go back.
+
+The Mac needs Xcode 26 or newer. Jobs wait while it is asleep, off or signed out. The runner executes
+the repository's code under your account, so use it only while the repository is private.
+
 ## Troubleshooting
 
 - **"This operation can only be performed by the Account Holder."** Xcode is not treating you

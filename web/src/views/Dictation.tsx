@@ -113,7 +113,7 @@ export function DictationLayer() {
     const hold = new HoldKey(voiceKey, {
       start: () => {
         const el = fieldAt(document.activeElement);
-        if (!el || !voiceStatus()?.active || active(dictation.state)) return false;
+        if (!el || !canTry() || active(dictation.state)) return false;
         void dictation.start(el, true);
         return true;
       },
@@ -221,6 +221,9 @@ export function DictationLayer() {
   );
 }
 
+/** Whisper's owner holds the key as before: they must learn why nothing is heard. */
+const canTry = () => !!voiceStatus()?.active || !!voiceStatus()?.retired;
+
 const downloading = () => !!voiceStatus()?.models.some((m) => m.state === "downloading" || m.state === "preparing");
 
 function noteText(note: DictationNote, field: HTMLElement): string {
@@ -229,7 +232,8 @@ function noteText(note: DictationNote, field: HTMLElement): string {
     case "inserted":
       return !isSearch(field) && field.closest(".composer") ? t("Check the text before you send it") : t("Text inserted");
     case "off":
-      return downloading() ? t("The speech model is not ready yet.") : t("To dictate, first choose and download a speech model.");
+      if (downloading()) return t("The speech model is not ready yet.");
+      return voiceStatus()?.retired ? t("TinyASR has replaced Whisper. Download it to go on dictating.") : t("To dictate, first choose and download a speech model.");
     case "busy":
       return t("Dictation is already on in another window.");
     case "denied":

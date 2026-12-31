@@ -473,6 +473,7 @@ describe("web server", () => {
     const { post } = await setup();
     expect((await post("/api/sessions", { question: "Q", panel: "smoke" }, {})).status).toBe(403);
     expect((await post("/api/sessions", { question: "Q", panel: "smoke" }, { "x-consilium": "1", origin: "https://evil.example" })).status).toBe(403);
+    for (const origin of ["garbage", "http://"]) expect((await post("/api/sessions", { question: "Q", panel: "smoke" }, { "x-consilium": "1", origin })).status).toBe(400);
     expect((await post("/api/sessions", { question: "", panel: "smoke" })).status).toBe(400);
     expect((await post("/api/sessions", { question: "Q", panel: "no-such-panel" })).status).toBe(400);
   });

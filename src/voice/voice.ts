@@ -1,9 +1,9 @@
 import { mkdir, readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { readJsonFile, writeFileAtomic } from "../storage/json-file.js";
-import { downloadModel, DownloadFailed, type DownloadError, type Fetch } from "./download.js";
+import { damagedFiles, downloadModel, DownloadFailed, type DownloadError, type Fetch } from "./download.js";
 import { SpeechEngine } from "./engine.js";
-import { modelSize, unavailable, VOICE_MODELS, type Unavailable, type VoiceModel, type VoiceModelId } from "./models.js";
+import { keptFiles, modelSize, unavailable, VOICE_MODELS, type Unavailable, type VoiceModel, type VoiceModelId } from "./models.js";
 import { hasSpeech, SAMPLE_RATE } from "./silence.js";
 import { fixTerms, LISTEN_FOR, type OwnTerm } from "./terms.js";
 
@@ -19,6 +19,8 @@ export interface VoiceStatus {
   models: ({ id: VoiceModelId; size: number } & VoiceModelState)[];
   active: VoiceModelId | null;
   terms: OwnTerm[];
+  /** Whisper's files, which this version of the app cannot use: they stay until the person deletes them. */
+  retired: { bytes: number } | null;
 }
 
 export interface VoiceOptions {
@@ -35,16 +37,21 @@ export interface VoiceOptions {
 
 type Engine = Pick<SpeechEngine, "warmUp" | "transcribe" | "stop">;
 
-const IDS: VoiceModelId[] = ["parakeet", "whisper"];
+const IDS: VoiceModelId[] = ["parakeet", "tinyasr"];
+const RETIRED = /^whisper-[0-9a-f]+(\.partial)?$/;
+const RETIRED_HELPER = "consilium-whisper";
 export const MAX_SECONDS = 300;
 const PROGRESS_MS = 250;
 const MAX_TERMS = 200;
 const MAX_TERM_LENGTH = 100;
+/** Why a download stops when the app quits: unlike a cancelled one, it goes on next time. */
+const QUIT = new Error("the app quits");
 
 export class Voice {
   private states = new Map<VoiceModelId, VoiceModelState>();
   private active: VoiceModelId | null = null;
   private terms: OwnTerm[] = [];
+  private retired: VoiceStatus["retired"] = null;
   private downloads = new Map<VoiceModelId, { abort: AbortController; done: Promise<void> }>();
   private engines = new Map<VoiceModelId, Engine>();
   private lastProgress = 0;
@@ -91,6 +98,14 @@ export class Voice {
     this.changed();
   }
 
+  async removeRetired(): Promise<void> {
+    await this.loaded;
+    for (const name of await this.retiredFolders()) await rm(path.join(this.o.dir, name), { recursive: true, force: true });
+    if (this.o.caches) await rm(path.join(this.o.caches, RETIRED_HELPER), { recursive: true, force: true });
+    this.retired = await this.findRetired();
+    this.changed();
+  }
+
   async choose(id: VoiceModelId): Promise<void> {
     await this.loaded;
     if (this.states.get(id)!.state !== "ready" || this.active === id) return;
@@ -108,20 +123,22 @@ export class Voice {
 
   async warmUp(): Promise<void> {
     await this.loaded;
-    if (this.active) await this.engine(this.active).warmUp();
+    const id = this.active;
+    if (id) await this.whole(id, () => this.engine(id).warmUp());
   }
 
   async transcribe(samples: Float32Array, { search = false }: { search?: boolean } = {}): Promise<string> {
     await this.loaded;
-    if (!this.active) throw new Error("no speech model is on");
+    const id = this.active;
+    if (!id) throw new Error("no speech model is on");
     if (samples.length > MAX_SECONDS * SAMPLE_RATE) throw new Error("the recording is too long");
     if (!hasSpeech(samples)) return "";
-    const listenFor = this.active === "parakeet" ? [...this.terms.map((t) => t.term), ...LISTEN_FOR] : [];
-    return tidy(await this.engine(this.active).transcribe(samples, listenFor), this.terms, search);
+    const listenFor = id === "parakeet" ? [...this.terms.map((t) => t.term), ...LISTEN_FOR] : [];
+    return tidy(await this.whole(id, () => this.engine(id).transcribe(samples, listenFor)), this.terms, search);
   }
 
   close(): void {
-    for (const d of this.downloads.values()) d.abort.abort();
+    for (const d of this.downloads.values()) d.abort.abort(QUIT);
     for (const e of this.engines.values()) e.stop();
   }
 
@@ -132,6 +149,7 @@ export class Voice {
       this.states.set(id, reason ? { state: "unavailable", reason } : { state: (await this.installed(id)) ? "ready" : "none" });
     }
     await this.dropOldRevisions();
+    this.retired = await this.findRetired();
     const saved = await readJsonFile(this.settingsFile);
     const id = IDS.find((x) => saved.state === "ok" && saved.data.active === x);
     const ready = IDS.filter((x) => this.states.get(x)!.state === "ready");
@@ -146,14 +164,15 @@ export class Voice {
         await downloadModel({ files: this.models[id].files, partial: this.partial(id), target: this.folder(id), signal, fetch: this.o.fetch, onProgress: (bytes) => this.progress(id, bytes) });
       }
     } catch (e) {
-      if (signal.aborted) await rm(this.partial(id), { recursive: true, force: true });
+      if (signal.aborted && signal.reason !== QUIT) await rm(this.partial(id), { recursive: true, force: true });
       return this.set(id, signal.aborted ? { state: "none" } : { state: "failed", reason: e instanceof DownloadFailed ? e.reason : "disk" });
     }
     this.set(id, { state: "preparing" });
     try {
       await this.engine(id).warmUp();
     } catch {
-      return this.set(id, signal.aborted ? { state: "ready" } : { state: "failed", reason: "start" });
+      if (signal.aborted) return this.set(id, { state: "ready" });
+      return this.set(id, { state: "failed", reason: (await this.dropDamaged(id)) ? "damaged" : "start" });
     }
     this.states.set(id, { state: "ready" });
     if (!this.active) await this.activate(id);
@@ -181,18 +200,56 @@ export class Voice {
 
   /** The folder appears only after every checksum matched, so the sizes are enough here. */
   private async installed(id: VoiceModelId): Promise<boolean> {
-    for (const f of this.models[id].files) {
+    for (const f of keptFiles(this.models[id])) {
       if ((await stat(path.join(this.folder(id), f.path)).catch(() => null))?.size !== f.size) return false;
     }
     return true;
+  }
+
+  /** A model whose files went missing or bad after the download is offered for download again. */
+  private async whole<T>(id: VoiceModelId, work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (e) {
+      if (this.states.get(id)!.state === "ready" && (await this.dropDamaged(id)) && this.states.get(id)!.state === "ready") {
+        this.engines.get(id)?.stop();
+        this.engines.delete(id);
+        this.states.set(id, { state: "none" });
+        if (this.active === id) await this.activate(IDS.find((x) => this.states.get(x)!.state === "ready") ?? null);
+        this.changed();
+      }
+      throw e;
+    }
+  }
+
+  private async dropDamaged(id: VoiceModelId): Promise<boolean> {
+    const bad = await damagedFiles(this.models[id].files, this.folder(id));
+    for (const file of bad) await rm(file, { force: true });
+    return bad.length > 0;
   }
 
   /** An update of the app may bring a newer model: the old one is not used any more. */
   private async dropOldRevisions(): Promise<void> {
     const keep = new Set(IDS.flatMap((id) => [this.folder(id), this.partial(id)]).map((p) => path.basename(p)));
     for (const name of await readdir(this.o.dir)) {
-      if (/^(parakeet|whisper)-[0-9a-f]+(\.partial)?$/.test(name) && !keep.has(name)) await rm(path.join(this.o.dir, name), { recursive: true, force: true });
+      if (/^(parakeet|tinyasr)-[0-9a-f]+(\.partial)?$/.test(name) && !keep.has(name)) await rm(path.join(this.o.dir, name), { recursive: true, force: true });
     }
+  }
+
+  private async retiredFolders(): Promise<string[]> {
+    return (await readdir(this.o.dir)).filter((name) => RETIRED.test(name));
+  }
+
+  private async findRetired(): Promise<VoiceStatus["retired"]> {
+    let bytes = 0;
+    for (const name of await this.retiredFolders()) {
+      const folder = path.join(this.o.dir, name);
+      for (const file of await readdir(folder, { recursive: true })) {
+        const s = await stat(path.join(folder, file)).catch(() => null);
+        if (s?.isFile()) bytes += s.size;
+      }
+    }
+    return bytes ? { bytes } : null;
   }
 
   private progress(id: VoiceModelId, bytes: number): void {
@@ -208,7 +265,7 @@ export class Voice {
   }
 
   private now(): VoiceStatus {
-    return { active: this.active, terms: this.terms, models: IDS.map((id) => ({ id, size: modelSize(this.models[id]), ...this.states.get(id)! })) };
+    return { active: this.active, terms: this.terms, retired: this.retired, models: IDS.map((id) => ({ id, size: modelSize(this.models[id]), ...this.states.get(id)! })) };
   }
 
   private changed(): void {

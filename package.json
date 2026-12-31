@@ -1,6 +1,6 @@
 {
   "name": "consilium",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "private": true,
   "description": "Рольовий консіліум агентів (Claude, Gemini, GPT) на підписках",
   "type": "module",
@@ -106,6 +106,14 @@
       {
         "from": "native/bin",
         "to": "voice"
+      },
+      {
+        "from": "native/tinyasr",
+        "to": "licenses/consilium-tinyasr",
+        "filter": [
+          "LICENSE",
+          "NOTICE.md"
+        ]
       },
       {
         "from": "desktop/lproj",

@@ -1,8 +1,8 @@
 import type { Panel, Scenario } from "../config/schema.js";
-import type { Material } from "../materials/materials.js";
-import type { BranchOrigin, ConsiliumResult } from "../orchestrator/orchestrator.js";
+import { originOf, type Material } from "../materials/materials.js";
+import type { BranchLineup, BranchOrigin, ConsiliumResult } from "../orchestrator/orchestrator.js";
 import { kb } from "../project/indexer.js";
-import { PACK_DIR, type ProjectPack } from "../project/pack.js";
+import type { ProjectPack } from "../project/pack.js";
 import { stripJsonBlock } from "../prompts/position.js";
 import { withChartTables } from "../report/chart.js";
 
@@ -11,7 +11,7 @@ const PROVIDER_NAMES: Record<string, string> = { claude: "Claude", gemini: "Gemi
 export function renderReport(args: { question: string; panel: Panel; materials: Material[]; result: ConsiliumResult; scenario?: Scenario; packs?: ProjectPack[]; parent?: BranchOrigin }): string {
   const packs = args.packs ?? [];
   const { result, panel } = args;
-  const own = args.materials.filter((m) => !m.path.startsWith(`${PACK_DIR}/`));
+  const own = args.materials.filter((m) => originOf(m) !== "project");
   const durationS = Math.round((Date.parse(result.finishedAt) - Date.parse(result.startedAt)) / 1000);
   const critiqueRounds = Math.max(0, result.rounds.length - 1);
   const turnsBySeat = new Map<string, number>();
@@ -30,13 +30,15 @@ export function renderReport(args: { question: string; panel: Panel; materials: 
     "",
     `> ${args.question.trim().split("\n").join("\n> ")}`,
     "",
-    args.parent ? `- Гілка від раунду ${args.parent.afterRound + 1} сесії ${args.parent.id}, нова умова: ${args.parent.note.trim().replace(/\s*\n\s*/g, " ")}` : null,
+    args.parent ? `- Гілка від раунду ${args.parent.afterRound + 1} сесії ${args.parent.id}${args.parent.note ? `, нова умова: ${args.parent.note.trim().replace(/\s*\n\s*/g, " ")}` : ""}` : null,
+    lineupLine(result, args.parent?.lineup),
     `- Панель: ${panel.name}`,
     `- Сценарій: ${args.scenario?.title ?? panel.scenario}`,
     `- Модератор: ${PROVIDER_NAMES[result.moderator.provider]}${modelNote(result.moderator)}${result.moderator.usedFallback ? ` (резервний${result.moderator.startError ? `, основний не запустився: ${oneLine(result.moderator.startError)}` : ""})` : ""}`,
     `- Раундів критики: ${critiqueRounds} з ${panel.rounds.critique}${result.stoppedEarly ? `, модератор зупинив після раунду ${result.stoppedEarly.afterRound}: ${result.stoppedEarly.reason}` : ""}`,
     `- Тривалість: ${Math.floor(durationS / 60)} хв ${durationS % 60} с`,
     researchLine(result),
+    ...(result.numberFixes ?? []).map((f) => `- Виправлено у звіті ${f.at.slice(0, 10)}: ${f.from} → ${f.to} (${oneLine(f.meaning || "число")}, за формулою ${f.formula})`),
     own.length ? `- Матеріали: ${own.map((m) => m.source).join(", ")}` : null,
     ...packs.map((p) => `- Проєкт: ${p.project.name}, ${p.entries.length} фрагментів, ${kb(p.bytes)}${p.assetBytes ? ` + зображення й PDF ${kb(p.assetBytes)}` : ""} (деталі в кінці звіту)`),
     "",
@@ -59,6 +61,15 @@ export function renderReport(args: { question: string; panel: Panel; materials: 
   ];
   // Charts are drawn by the app; in the Markdown file their numbers also stand as tables.
   return withChartTables([...header, body, ...packs.flatMap(packSection), ...appendix, ...dossierAppendix(result)].join("\n"));
+}
+
+/** Who left and who joined in a "what if" branch. */
+function lineupLine(result: ConsiliumResult, l?: BranchLineup): string | null {
+  if (!l) return null;
+  const name = (s: { label: string; provider: string; model?: string; usedModel?: string }, title: string) => `${title} (${s.label}, ${PROVIDER_NAMES[s.provider]}${modelNote(s)})`;
+  const joined = result.seats.filter((s) => l.joined.includes(s.id)).map((s) => name(s, s.role.title));
+  const parts = [l.left.length ? `вийшли ${l.left.map((s) => name(s, s.roleTitle)).join(", ")}` : "", joined.length ? `приєдналися ${joined.join(", ")}` : "", l.moderatorWas ? `модератором був ${PROVIDER_NAMES[l.moderatorWas.provider]}${modelNote(l.moderatorWas)}` : ""];
+  return `- Новий склад гілки: ${parts.filter(Boolean).join("; ")}`;
 }
 
 /** Who ran Deep Research before round 1, and who got no dossier. */

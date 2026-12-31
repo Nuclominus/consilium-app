@@ -26,7 +26,7 @@ npm run desktop:dist:dev  # dev-збірка «Consilium Dev» у release-dev/, 
 npm run desktop           # запуск без пакування, для розробки
 ```
 
-Обидві команди `dist` також збирають помічників для диктування (`npm run build:voice`, код у `native/`): один на Swift для Parakeet і whisper.cpp. Потрібен Xcode 26 або новіший; перша збірка завантажує закріплені версії коду й триває кілька хвилин. З `npm run desktop` диктування з'явиться, коли виконати `npm run build:voice`.
+Обидві команди `dist` також збирають помічників для диктування (`npm run build:voice`, код у `native/`): один на Swift для Parakeet і один на Rust для TinyASR. Потрібен Xcode 26 або новіший, а Rust потрібної версії скрипт завантажує сам; перша збірка триває кілька хвилин. Помічник TinyASR має ліцензію GPL-3.0-or-later (`native/tinyasr/NOTICE.md`), і реліз публікує його повний код поруч із застосунком. З `npm run desktop` диктування з'явиться, коли виконати `npm run build:voice`.
 
 Про відмінності dev-збірки див. [довідник](GUIDE.md#macos-додаток).
 

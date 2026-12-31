@@ -2,6 +2,7 @@ import type { Panel } from "../config/schema.js";
 import type { BranchOrigin, ConsiliumResult, ProgressEvent } from "../orchestrator/orchestrator.js";
 import type { DraftPreview } from "../project/context.js";
 import type { LinksReport } from "../report/links.js";
+import type { CheckedNumber, NumberFix } from "../report/numbers.js";
 import { type LimitSpend, type ProviderTokens } from "./usage.js";
 import type { PositionAnalysis } from "../session/analysis.js";
 import type { SeriesRun } from "../session/series.js";
@@ -90,7 +91,7 @@ export interface SessionSummary {
   series?: Omit<SeriesRun, "previous">;
 }
 
-export type SessionParent = Pick<BranchOrigin, "id" | "afterRound" | "note">;
+export type SessionParent = Pick<BranchOrigin, "id" | "afterRound" | "note" | "lineup">;
 
 /** What the sidebar's session menu may change in a saved session. */
 export interface SessionPatch {
@@ -117,6 +118,13 @@ export interface SessionDetail extends SessionSummary {
   regenerating?: boolean;
   /** Why the last report regeneration failed; the old report stays. */
   regenerateError?: string;
+  /** The report's key numbers, checked; absent when the moderator gave no list. */
+  numbers?: CheckedNumber[];
+  numberFixes?: NumberFix[];
+  /** The moderator is listing the numbers of a report written without a list. */
+  listingNumbers?: boolean;
+  /** Why the last such request failed. */
+  numbersError?: string;
   /** The last check of the links the participants cited, if the person ran one. */
   links?: LinksReport;
   /** The run did not finish and can continue from its last finished round. */

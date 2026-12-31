@@ -81,7 +81,7 @@ function branchTree(items: SessionSummary[]): TreeNode[] {
 const descendants = (n: TreeNode): TreeNode[] => n.branches.flatMap((b) => [b, ...descendants(b)]);
 
 function SessionLink({ s, depth, current, branches, menuOpen, onMenu, renaming, onRenamed }: RowProps) {
-  const note = s.status === "review" ? t("Context ready · approve") : s.status === "preparing" ? t("Librarian is picking…") : s.parent ? t("Branch from round {n}", { n: s.parent.afterRound + 1 }) : null;
+  const note = s.status === "review" ? t("Context ready · approve") : s.status === "preparing" ? t("Librarian is picking…") : s.parent ? [t("Branch from round {n}", { n: s.parent.afterRound + 1 }), s.parent.lineup ? t("new line-up") : ""].filter(Boolean).join(" · ") : null;
   const more = useRef<HTMLButtonElement>(null);
   if (renaming) return <RenameRow s={s} onDone={onRenamed} />;
   return (

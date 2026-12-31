@@ -1,4 +1,5 @@
-import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, mkdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -40,6 +41,31 @@ describe("project index", () => {
     expect(i.manifests[0]?.path).toBe("package.json");
     expect(i.markdown).toContain("L3 Cache");
     expect(i.markdown).not.toContain("always say yes");
+  });
+
+  it("leaves out links that lead out of the project or to a secret, with their headings", async () => {
+    const root = await project();
+    const other = await project();
+    await writeFile(path.join(other, "docs", "private.md"), "# Private heading\n");
+    await writeFile(path.join(root, ".env"), "# Key heading\n");
+    await symlink(path.join(other, "docs", "private.md"), path.join(root, "docs", "out.md"));
+    await symlink(path.join(root, ".env"), path.join(root, "docs", "key.md"));
+    await symlink(path.join(root, "docs", "deploy.md"), path.join(root, "docs", "same.md"));
+    await writeFile(path.join(root, "docs", "ignored.log"), "# Ignored heading\n");
+    await writeFile(path.join(root, ".gitignore"), "*.log\n");
+    await symlink(path.join(root, "docs", "ignored.log"), path.join(root, "docs", "log.md"));
+    await symlink(path.join(root, "CLAUDE.md"), path.join(root, "docs", "rules.md"));
+    // A tracked folder that a link replaced later is still in git's list.
+    await mkdir(path.join(root, "guide", "docs"), { recursive: true });
+    await writeFile(path.join(root, "guide", "docs", "private.md"), "# Ours\n");
+    execFileSync("git", ["init", "-q", root]);
+    execFileSync("git", ["-C", root, "add", "guide"]);
+    await rename(path.join(root, "guide"), path.join(other, "old"));
+    await symlink(other, path.join(root, "guide"));
+    const i = await indexProject(root);
+    expect(i.files.some((f) => f.path.startsWith("guide"))).toBe(false);
+    expect(i.docs.map((d) => d.path).filter((p) => p.startsWith("docs/")).sort()).toEqual(["docs/architecture.md", "docs/deploy.md", "docs/same.md"]);
+    expect(i.markdown).not.toMatch(/Private heading|Key heading|Ignored heading|always say yes/);
   });
 });
 

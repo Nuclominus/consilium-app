@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Fragment, type ComponentChildren } from "preact";
 import { renderMarkdown } from "../markdown";
-import { formatDuration, MODERATOR_COLOR, providerLine, seatColor, seatTitle, type Answer, type DossierItem, type FollowUpItem, type SessionView } from "../model";
+import { formatDuration, lineupLine, MODERATOR_COLOR, providerLine, seatColor, seatTitle, type Answer, type DossierItem, type FollowUpItem, type SessionView } from "../model";
 import { type SessionSeat } from "../seats";
 import { href } from "../router";
 import type { SessionDetail } from "../types";
@@ -169,8 +169,8 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
             case "research":
               return (
                 <Fragment key={item.seq}>
-                  <RoundMark seats={view.seats}>{t("Deep Research · before round 1")}</RoundMark>
-                  {running && view.currentRound < 0 && view.research && <ResearchCards view={view} name={name} limitMin={Math.round((detail.panel.research_timeout ?? 1500) / 60)} />}
+                    <RoundMark seats={view.seats}>{t("Deep Research · before round 1")}</RoundMark>
+                    {running && view.currentRound < 0 && view.research && <ResearchCards view={view} name={name} limitMin={Math.round((detail.panel.research_timeout ?? 1500) / 60)} />}
                 </Fragment>
               );
             case "dossier": {
@@ -195,7 +195,7 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
             case "note":
               return (
                 <div class="user-msg enter" key={item.seq}>
-                  <span class="note-kicker">{item.toModerator ? t("Your note for the moderator") : detail.parent && item.round === detail.parent.afterRound + 1 ? t("New condition of this branch") : t("Your note before round {n}", { n: item.round + 1 })}</span>
+                  <span class="note-kicker">{item.toModerator ? t("Your note for the moderator") : detail.parent?.note && item.round === detail.parent.afterRound + 1 ? t("New condition of this branch") : t("Your note before round {n}", { n: item.round + 1 })}</span>
                   <div class="bubble-user">{item.text}</div>
                 </div>
               );
@@ -243,13 +243,16 @@ export function StreamView({ id, tab, detail, view, running, compact, stanceTitl
               );
             case "branched":
               return (
-                <div class="round-sep branched enter" key={item.seq}>
+                <Fragment key={item.seq}>
+                <div class="round-sep branched enter">
                   <span class="round-pill">
                     <Icon name="branch" size={14} stroke={2} />
                     {t("Branch from round {n}", { n: item.afterRound + 1 })}
                   </span>
                   {detail.parent && <a href={href({ page: "session", id: detail.parent.id, tab: "stream" })}>{t("Main branch")}</a>}
                 </div>
+                {detail.parent?.lineup && <div class="system-note enter">{lineupLine(detail.parent.lineup, view)}</div>}
+                </Fragment>
               );
             case "synthesis":
               return running ? (

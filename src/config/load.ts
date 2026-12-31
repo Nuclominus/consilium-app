@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { parse as parseYaml, stringify as stringifyYaml, YAMLParseError } from "yaml";
 import { z } from "zod";
 import type { SkillSet } from "../prompts/skills.js";
 import { EvalSetSchema, PanelSchema, RoleSchema, ScenarioSchema, SkillSchema, type EvalSet, type Panel, type Role, type Scenario } from "./schema.js";
@@ -23,9 +23,19 @@ const defaultDirs: ConfigDirs = { builtin: BUILTIN_DIR, user: USER_DIR };
 export class ConfigError extends Error {}
 
 async function loadYaml<T>(file: string, schema: z.ZodType<T>): Promise<T> {
-  const parsed = schema.safeParse(parseYaml(await readFile(file, "utf8")));
+  const parsed = schema.safeParse(parsedYaml(file, await readFile(file, "utf8")));
   if (!parsed.success) throw new ConfigError(`${file}:\n${issuesOf(parsed.error)}`);
   return parsed.data;
+}
+
+/** The parser's own message may quote the file, which an outside agent may not be allowed to read. */
+function parsedYaml(file: string, text: string): unknown {
+  try {
+    return parseYaml(text);
+  } catch (e) {
+    const at = e instanceof YAMLParseError ? e.linePos?.[0] : undefined;
+    throw new ConfigError(`${file}: not valid YAML${e instanceof YAMLParseError ? ` (${e.code})` : ""}${at ? ` at line ${at.line}, column ${at.col}` : ""}`);
+  }
 }
 
 export const issuesOf = (e: z.ZodError): string => e.issues.map((i) => `  ${i.path.join(".") || "(root)"}: ${i.message}`).join("\n");
@@ -33,6 +43,8 @@ export const issuesOf = (e: z.ZodError): string => e.issues.map((i) => `  ${i.pa
 type PresetKind = "roles" | "panels" | "scenarios" | "evals" | "skills";
 
 function locate(kind: PresetKind, name: string, dirs: ConfigDirs): string | undefined {
+  // A name, never a path: panel files bring role and scenario names from anywhere.
+  if (/[\\/]/.test(name)) return undefined;
   for (const base of [dirs.user, dirs.builtin]) {
     const file = path.join(base, kind, `${name}.yaml`);
     if (existsSync(file)) return file;

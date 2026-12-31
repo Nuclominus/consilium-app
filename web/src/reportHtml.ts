@@ -2,6 +2,7 @@ import { normalizeReport } from "../../src/report/format";
 import { t } from "./i18n";
 import { renderMarkdown } from "./markdown";
 import type { SessionView } from "./model";
+import { markNumbers, numbersStrip, type ReportNumbers } from "./numbers";
 import type { SessionDetail } from "./types";
 import { iconHtml } from "./views/icons";
 
@@ -234,7 +235,7 @@ function askedByDots(root: DocumentFragment, seats: SeatInfo[]): number {
   return n;
 }
 
-export function reportHtml(md: string, avg: number | null, dropSources: boolean, seats: SeatInfo[], branch: boolean): ReportHtml {
+export function reportHtml(md: string, avg: number | null, dropSources: boolean, seats: SeatInfo[], branch: boolean, numbers?: ReportNumbers): ReportHtml {
   const html = renderMarkdown(md, { seats: seats.map((s) => ({ title: s.name, color: s.hue })) });
   if (typeof document === "undefined") return { html, boxed: false, toc: [], asked: 0, positions: [] };
   let boxed = false;
@@ -257,6 +258,7 @@ export function reportHtml(md: string, avg: number | null, dropSources: boolean,
       src.remove();
     }
   }
+  if (numbers) markNumbers(root, numbers.list);
   let head = [...root.children].find((el) => /^H[1-3]$/.test(el.tagName));
   if (branch && head && !LEAD_HEADING.test(head.textContent ?? "")) {
     const difference = sectionOf(head);
@@ -296,6 +298,11 @@ export function reportHtml(md: string, avg: number | null, dropSources: boolean,
       box.append(bar);
     }
     boxed = true;
+  }
+  if (numbers) {
+    const box = root.querySelector(".lead-box");
+    if (box) box.after(...numbersStrip(numbers));
+    else root.prepend(...numbersStrip(numbers));
   }
   // Top-level sections, for the contents in the overview rail.
   const heads = [...root.children].filter((el) => /^H[1-6]$/.test(el.tagName));

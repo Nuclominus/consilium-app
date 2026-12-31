@@ -11,7 +11,8 @@ Type a question on the home screen and press the arrow (or Enter). Below the box
 The **+** button next to the box adds context:
 
 - **files and folders.** You can simply drag them onto the box. Images and PDFs (screenshots, diagrams, mockups) work too;
-- **a link** `https://…` or a full path to a file;
+- **a link** `https://…` to a page, a text, a PDF or an image. PDFs and images are saved as files. Consilium does not read other files by a link (archives, Word documents, video) and says so: download them yourself and add them as files;
+- **a full path** to a file or folder. It may start with `~`, your home folder;
 - **a previous session.** Its report goes to the participants as context, so you can continue a topic;
 - **a project space** (see [section 3](03-spaces.md)). You can also mention it by typing `@` right in the text.
 
@@ -25,12 +26,13 @@ Participants see images and PDFs right away, with the first message: Claude gets
 
 ## Dictation
 
-You can dictate the question. Put the caret in the box, hold the right ⌥ (Option) key and speak. When you let go, the text appears where the caret was. Consilium never sends it by itself: read the text and press the arrow.
+You can dictate the question. Put the caret in the box, hold the right ⌥ (Option) key and speak. While you speak, the box shows in a pale color what Consilium has heard. When you let go, the final text takes its place where the caret was. Consilium never sends it by itself: read the text and press the arrow.
 
-<img src="img/voice.webp" width="640" alt="The home screen while dictating: under the question box are the word Listening, the sound level and the time">
+<img src="img/voice.webp" width="640" alt="The home screen while dictating: pale tentative text in the question box, and under it the word Listening, the sound level and the time">
 
 - **The microphone button** does the same: click it, speak and click it again. In the question box it takes the place of the arrow while the box is empty. As soon as there is text the arrow is back, and you add more by holding the key. If the key is turned off in the settings, a separate microphone stays on the left while there is text.
-- **Esc** cancels the dictation. Recording also stops when you switch to another window, and a long one ends by itself after almost five minutes.
+- **The pale text is tentative.** The last words may change while you speak, and at the end the whole recording is recognized once more. Until then nothing in the box changes: the tentative text is not sent or saved, and the search waits for the final one.
+- **Esc** cancels the dictation, and the box stays as it was. Recording also stops when you switch to another window, and a long one ends by itself after almost five minutes.
 - **Where it works:** the question box, every mode of the box in a chat, a note during a consilium, search, decisions, roles and the name of a panel.
 - **Typing does not change.** If you press another key together with ⌥, for example to type a special character, dictation does not start.
 

@@ -127,7 +127,7 @@ Want to run from source, build your own `.dmg` or work in the terminal? See [Run
 - Agents can search the web and read only their own session's materials. They cannot write files or run commands.
 - Claude and Codex start without your global instructions and memory, and `doctor` warns if one participant knows more than the others.
 - The web server listens only on `127.0.0.1` and requires a one-time token.
-- Agents that call Consilium over MCP use a separate token: only with your permission and only for their own runs.
+- Agents that call Consilium over MCP use a separate token: only with your permission. They see the sessions that agents started, but not yours.
 
 ## Learn more
 
@@ -139,4 +139,4 @@ Want to run from source, build your own `.dmg` or work in the terminal? See [Run
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). The separate dictation program in `native/tinyasr` is under GPL-3.0-or-later.

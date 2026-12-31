@@ -1,4 +1,4 @@
-import type { ContextDraft, LoggedEvent, ModelRef, Position, ProviderId, Seat } from "./types";
+import type { ContextDraft, LoggedEvent, ModelRef, Position, ProviderId, Seat, SessionSummary } from "./types";
 import { dressSeats, type SessionSeat } from "./seats";
 import { locale, t } from "./i18n";
 import { pt } from "./i18n/presets";
@@ -153,7 +153,7 @@ export interface SessionView {
  */
 export function chatTitle(s: { question: string; title?: string; parent?: { note: string } }, max = 70): string {
   if (s.title) return s.title;
-  const first = (s.parent?.note ?? s.question).trim().split("\n").find((l) => l.trim())?.trim() ?? "";
+  const first = (s.parent?.note || s.question).trim().split("\n").find((l) => l.trim())?.trim() ?? "";
   const line = first.replace(/\s+/g, " ");
   if (line.length <= max) return line;
   const cut = line.slice(0, max + 1);
@@ -380,4 +380,17 @@ export function formatDate(iso: string): string {
   } catch {
     return iso;
   }
+}
+
+/** "New line-up: Skeptic (B, gemini) left; Lawyer (D, claude) joined", for a branch that changed it. */
+export function lineupLine(l: NonNullable<NonNullable<SessionSummary["parent"]>["lineup"]>, view: Pick<SessionView, "seats">): string {
+  const name = (title: string, label: string, provider: string, model?: string) => `${title} (${label}, ${providerLine(provider, model)})`;
+  const left = l.left.map((s) => name(pt(s.roleTitle) ?? s.roleTitle, s.label, s.provider, s.model));
+  const joined = view.seats.filter((s) => l.joined.includes(s.id)).map((s) => name(pt(s.role.title) ?? s.role.title, s.label, s.provider, s.usedModel ?? s.model));
+  const parts = [
+    left.length ? t("left: {list}", { list: left.join(", ") }) : "",
+    joined.length ? t("joined: {list}", { list: joined.join(", ") }) : "",
+    l.moderatorWas ? t("the moderator was {who}", { who: providerLine(l.moderatorWas.provider, l.moderatorWas.model) }) : "",
+  ];
+  return t("New line-up: {changes}", { changes: parts.filter(Boolean).join("; ") });
 }

@@ -134,7 +134,10 @@ export const SetupSchema = z.object({
   sessionsDir: z.string().min(1).max(4096).optional(),
 });
 
-/** What an outside agent may ask for: no uploads, no reviewed drafts, no demo-free model overrides. */
+/** A seat as an outside agent describes it: how the agent is started (`transport`) is not its choice. */
+const AgentSeatSchema = ParticipantSchema.pick({ provider: true, role: true, stance: true, model: true }).extend({ id: ParticipantSchema.shape.id.max(64).optional() });
+
+/** What an outside agent may ask for: no uploads and no reviewed drafts. */
 export const AgentSessionSchema = z.object({
   question: z.string().trim().min(1).max(20_000),
   scenario: z.string().min(1).max(200).optional(),
@@ -152,6 +155,15 @@ export const AgentSessionSchema = z.object({
   client: z.string().trim().min(1).max(60).optional(),
   /** Scripted demo agents: no subscription use (for trying the bridge out). */
   demo: z.boolean().optional(),
+  /** Replaces the panel's participants; a seat without an id gets p1, p2... by its place. */
+  participants: z.array(AgentSeatSchema).min(2).max(6).optional(),
+  moderator: ModeratorSchema.optional(),
+  models: NewSessionSchema.shape.models,
+  research: NewSessionSchema.shape.research,
+  earlyStop: z.boolean().optional(),
+  anonymous: z.boolean().optional(),
+  /** Finished sessions, started by agents too, whose reports the participants get. */
+  previous: NewSessionSchema.shape.previous,
   /** What the moderator should weigh when it judges the answers; the participants do not see it. */
   moderatorBrief: z.string().trim().min(1).max(4000).optional(),
   /**
@@ -192,9 +204,29 @@ export const AskSchema = z.object({
 export const BranchSchema = z.object({
   /** The last round to keep; 0 is the opening round. */
   afterRound: z.number().int().min(0),
-  note: z.string().trim().min(1).max(4000),
+  /** May be empty only with another line-up. */
+  note: z.string().trim().max(4000).default(""),
   rounds: z.number().int().min(1).max(3).default(1),
+  /** Another line-up: `keep` names a seat of this chat that goes on with its answers. */
+  participants: z
+    .array(z.union([z.object({ keep: z.string().min(1).max(64), color: ParticipantSchema.shape.color }), ParticipantSchema.omit({ deep_research: true })]))
+    .min(2)
+    .max(8)
+    .optional(),
+  moderator: ModeratorSchema.omit({ fallback: true }).optional(),
 });
+
+const ClientSchema = AgentSessionSchema.shape.client;
+/** An agent gives a condition; only the person changes the line-up. */
+export const AgentBranchSchema = BranchSchema.omit({ participants: true, moderator: true }).extend({ note: z.string().trim().min(1).max(4000), client: ClientSchema });
+
+const limitOf = (max: number, usual: number) => z.coerce.number().int().min(1).max(max).default(usual);
+export const AgentListSchema = z.object({
+  space: z.string().min(1).max(4096).optional(),
+  status: z.enum(["preparing", "review", "running", "done", "failed", "stopped", "interrupted"]).optional(),
+  limit: limitOf(100, 20),
+});
+export const AgentSearchSchema = z.object({ query: z.string().trim().min(2, "a search needs at least 2 characters").max(200), limit: limitOf(50, 10) });
 
 export const EvalPlanSchema = z.object({ set: z.string().min(1).max(64), columns: z.array(ColumnChoiceSchema).min(1).max(12) });
 
@@ -239,3 +271,11 @@ export const ModelChoiceSchema = z.union([
 ]);
 
 export const StopSchema = z.object({ mode: z.enum(["summarize", "cancel"]).default("summarize") });
+
+export const NumberFixSchema = z.object({
+  number: z.number().int().min(0).max(100),
+  /** What the person saw and confirmed. */
+  text: z.string().min(1).max(100),
+  to: z.string().min(1).max(200),
+  places: z.array(z.number().int().min(0).max(1000)).min(1).max(100),
+});

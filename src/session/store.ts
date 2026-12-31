@@ -42,6 +42,8 @@ export interface SessionRecord {
   space?: string;
   /** An outside agent that started the session (MCP), e.g. "Claude Code". */
   requestedBy?: string;
+  /** Its files were named by an outside agent. Every branch tells yes or no, since the session it grew from may be deleted. */
+  noSecrets?: boolean;
   /** The evaluation run the session belongs to. */
   evalRun?: string;
   /** Pinned to the top of the sidebar (web UI). */

@@ -17,18 +17,19 @@ Settings open in a window of their own: press **Settings** at the bottom of the 
 
 Dictation is optional: it is off until you download a model. There are two; you can download one or both and switch between them.
 
-<img src="img/settings-voice.webp" width="640" alt="The Voice input section: the Parakeet UK and Whisper models, the key for dictation, your terms">
+<img src="img/settings-voice.webp" width="640" alt="The Voice input section: the Parakeet UK and TinyASR models, the key for dictation, your terms">
 
 | Model | Size | For whom |
 |---|---|---|
 | **Parakeet UK** (recommended) | 632 MB | Fast, made for Ukrainian and English. Needs macOS 14 or later |
-| **Whisper** | 574 MB | Slower and takes more memory, but also runs on macOS 13 |
+| **TinyASR** | 35 MB | Small, light and fast, also runs on macOS 13. Recognizes ordinary Ukrainian just as well, but gets English terms wrong more often |
 
-- **The download** can be cancelled. If the connection is lost, press "Try again": it goes on from the same place. The first start of a model takes up to a minute, after that it answers at once.
-- **There is no language to choose:** both models tell Ukrainian from English themselves.
+- **The download** can be cancelled. If the connection is lost, press "Try again": it goes on from the same place. The same holds after you quit Consilium: what was downloaded stays, so press "Download" again. The first start of Parakeet takes up to a minute, after that it answers at once. If the files of a model go missing or get damaged, Consilium downloads nothing by itself and shows the "Download" button again.
+- **There is no language to choose:** both models understand Ukrainian and English.
+- **Had Whisper before?** TinyASR has replaced it. Dictation works again as soon as you download TinyASR or Parakeet, and your terms and key stay. Consilium does not delete the old Whisper file by itself: a button in this section frees the space.
 - **The key.** Instead of the right ⌥ you can choose the right ⌘, the right ⌃ or only the microphone button.
 - **Your terms.** Consilium knows common development terms (pull request, worktree, Kubernetes) itself. If another name is recognized badly, add it here as it should be written. If that is not enough, put what appears instead of it into "How it is heard". Terms work at once, from the next phrase.
-- **PR in Ukrainian speech.** The Ukrainian word "піар" also means public relations. It becomes "PR" only where the talk is about code: next to a number, a review, a branch or GitHub. To have it always, add the term "PR" heard as "піар".
+- **PR in Ukrainian speech.** The Ukrainian word "піар" also means public relations. It becomes "PR" only where the talk is about code: next to a number, a review, a branch or GitHub, or said without a case ending, as in "додай до піар". To have it always, add the term "PR" heard as "піар".
 - **Permission.** The first time, macOS asks about the microphone. If you refused, you can allow it in **System Settings › Privacy & Security › Microphone**.
 
-> **Under the hood.** Opening the Agents section checks whether you are signed in to each agent, as the setup does. In the browser with `consilium serve` the settings are a page, not a window.
+> **Under the hood.** The models are run by separate programs inside Consilium. The one for TinyASR is free software under GPL-3.0: its code comes with every release. Opening the Agents section checks whether you are signed in to each agent, as the setup does. In the browser with `consilium serve` the settings are a page, not a window.

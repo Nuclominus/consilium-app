@@ -222,9 +222,9 @@ export async function buildPack(workdir: string, index: ProjectIndex, selection:
   await writeFile(path.join(root, "pack.json"), JSON.stringify(pack, null, 2));
 
   const materials: Material[] = [
-    { path: path.posix.join(packDir, "PACK.md"), source: `${index.name}: context pack`, kind: "file", bytes: Buffer.byteLength(packMd) },
-    { path: path.posix.join(packDir, "index.md"), source: `${index.name}: project index`, kind: "file", bytes: Buffer.byteLength(index.markdown) },
-    ...entries.map((e) => ({ path: e.file, source: `${index.name}/${e.path}${e.lines ? `#L${e.lines.from}-${e.lines.to}` : ""}`, kind: "file" as const, bytes: e.bytes })),
+    { path: path.posix.join(packDir, "PACK.md"), source: `${index.name}: context pack`, kind: "file", bytes: Buffer.byteLength(packMd), origin: "project" },
+    { path: path.posix.join(packDir, "index.md"), source: `${index.name}: project index`, kind: "file", bytes: Buffer.byteLength(index.markdown), origin: "project" },
+    ...entries.map((e) => ({ path: e.file, source: `${index.name}/${e.path}${e.lines ? `#L${e.lines.from}-${e.lines.to}` : ""}`, kind: "file" as const, bytes: e.bytes, origin: "project" as const })),
   ];
   return { pack, materials };
 }

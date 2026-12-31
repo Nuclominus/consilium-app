@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { type RouteRequest, type ServerContext } from "../context.js";
 import { HttpError, readJson, sendJson } from "../http.js";
-import { ask, noteRefused, notRunning } from "./shared.js";
-import { ApprovalSchema, BranchSchema, ModelChoiceSchema, NewSessionSchema, NoteSchema, SessionPatchSchema, StopSchema } from "../schemas.js";
+import { ask, branch, noteRefused, notRunning } from "./shared.js";
+import { ApprovalSchema, BranchSchema, ModelChoiceSchema, NewSessionSchema, NoteSchema, NumberFixSchema, SessionPatchSchema, StopSchema } from "../schemas.js";
 import { endsStream } from "../session-types.js";
 import { startSession } from "../start-session.js";
 import { writeZip } from "../zip.js";
@@ -132,16 +132,30 @@ export async function handleSessions(ctx: ServerContext, { req, res, url, parts 
     return sendJson(res, 202, { resumed: true });
   }
 
-  // POST /api/sessions/:id/branch {afterRound, note, rounds?}: a new session that goes on from that round under a new condition
+  // POST /api/sessions/:id/branch {afterRound, note?, rounds?, participants?, moderator?}: a new session that goes on from that round under a new condition or with another line-up
   if (parts.length === 4 && parts[3] === "branch" && req.method === "POST") {
     const body = BranchSchema.safeParse(await readJson(req));
     if (!body.success) throw new HttpError(400, z.prettifyError(body.error));
-    const r = await sessions.branch(id, body.data);
-    if (r === "missing") throw new HttpError(404, "no finished consilium to branch from");
-    if (r === "no_round") throw new HttpError(400, "the consilium has no such round");
-    if (r === "too_few") throw new HttpError(409, "fewer than 2 participants were left after that round");
+    return sendJson(res, 201, await branch(ctx, id, body.data));
+  }
+
+  // POST /api/sessions/:id/numbers: the moderator lists the key numbers of a report written without a list (one turn)
+  if (parts.length === 4 && parts[3] === "numbers" && req.method === "POST") {
+    const r = await sessions.listNumbers(id);
+    if (r === "missing") throw new HttpError(404, "no report to check");
+    if (r === "busy") throw new HttpError(409, "the session is running or someone is answering in it");
+    return sendJson(res, 202, { listing: true });
+  }
+
+  // POST /api/sessions/:id/numbers/fix {number, text, to, places} and /numbers/restore: change a number in the report, or undo it
+  if (parts.length === 5 && parts[3] === "numbers" && (parts[4] === "fix" || parts[4] === "restore") && req.method === "POST") {
+    const body = parts[4] === "fix" ? NumberFixSchema.safeParse(await readJson(req)) : null;
+    if (body && !body.success) throw new HttpError(400, z.prettifyError(body.error));
+    const r = await sessions.changeNumbers(id, body ? body.data : null);
+    if (r === "missing") throw new HttpError(404, "no report to change");
     if (r === "busy") throw new HttpError(409, "the session is running or its report is being written");
-    return sendJson(res, 201, r);
+    if (r === "stale") throw new HttpError(409, "the report has changed meanwhile; open it again");
+    return sendJson(res, 200, { changed: true });
   }
 
   // POST /api/sessions/:id/regenerate-report: the moderator writes the report again (dev tools only)

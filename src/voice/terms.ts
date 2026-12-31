@@ -18,16 +18,16 @@ interface Term {
 
 const TERMS: Term[] = [
   { term: "pull request", plural: "pull requests", heard: ["пул реквест", "пол реквест", "пулл реквест", "фул реквест", "кул реквест", "пул рекуест", "пул риквест", "pool request", "pol request"] },
-  { term: "worktree", plural: "worktrees", heard: ["ворк трі", "ворк трій", "ворк трії", "ворк трію", "ворк трее", "ворк трей", "вок трі", "вок трій", "work tree", "work 3"], heardPlural: ["ворк тріз", "ворк тріс"] },
-  { term: "code review", plural: "code reviews", heard: ["код рев'ю", "код ревію", "код рев'є", "коуд рев'ю"] },
+  { term: "worktree", plural: "worktrees", heard: ["ворк трі", "ворк трій", "ворк трії", "ворк трію", "ворк трее", "ворк трей", "вок трі", "вок трій", "форк трі", "форк трій", "ворк торі", "ворк тріт", "work tree", "work 3"], heardPlural: ["ворк тріз", "ворк тріс"] },
+  { term: "code review", plural: "code reviews", heard: ["код рев'ю", "код ревію", "код рев'є", "код реві", "коуд рев'ю"] },
   { term: "бранч", heard: ["брендж"], declines: true },
   { term: "ребейз", heard: ["ребейс", "рібейз", "рибейз", "ребеїз"], declines: true },
   { term: "деплой", heard: ["диплой", "тіплой", "діплой", "дейплой"], declines: true },
   { term: "реліз", heard: ["реліс"], declines: true },
-  { term: "бекенд", heard: ["бекент", "бакенд"], declines: true },
-  { term: "фронтенд", heard: ["фронтент", "фронтен"], declines: true },
-  { term: "промпт", heard: ["промп", "промт", "кромпт"], declines: true },
-  { term: "консиліум", heard: ["конселіум", "концеліум", "конселіам", "конселіям", "консиліам", "консілім", "консилім", "консіліум"], declines: true },
+  { term: "бекенд", heard: ["бекент", "бакенд", "бикенд"], declines: true },
+  { term: "фронтенд", heard: ["фронтент", "фронтен", "фронтинд", "фронтинг"], declines: true },
+  { term: "промпт", heard: ["промп", "промт", "кромпт", "промкт"], declines: true },
+  { term: "консиліум", heard: ["конселіум", "концеліум", "конселіам", "конселіям", "консиліам", "консілім", "консилім", "консіліум", "консоліум", "консоліон", "канциліям"], declines: true },
   { term: "Consilium", heard: ["concilium"], exact: true },
   { term: "Claude", heard: ["клод", "claud"] },
   { term: "Claude Code", heard: ["клод код", "клауд код"] },
@@ -42,8 +42,8 @@ const TERMS: Term[] = [
   { term: "GitLab", heard: ["гітлаб", "ґітлаб"] },
   { term: "PostgreSQL", heard: ["постгрес кюель", "постгре sql", "постгрес sql", "postgres sql"] },
   { term: "Postgres", heard: ["постгрес", "постґрес", "посткерс", "postgars"] },
-  { term: "MongoDB", heard: ["монго дб", "манго дб", "mango db"] },
-  { term: "GraphQL", heard: ["граф кюель", "граф кюл"] },
+  { term: "MongoDB", heard: ["монго дб", "манго дб", "mango db", "монго дібі"] },
+  { term: "GraphQL", heard: ["граф кюель", "граф кюл", "граф кью ел", "граф ql", "гра в ql"] },
   { term: "API", heard: ["епі", "ей пі ай"] },
   { term: "Python", heard: ["пайтон"] },
   { term: "Rust", heard: ["раст"], exact: true },
@@ -51,12 +51,13 @@ const TERMS: Term[] = [
   { term: "localStorage", heard: ["локал сторедж", "локал сторідж", "локал стордж"] },
 ];
 
-/** Parakeet is told to listen for these. Common words here would pull ordinary Ukrainian speech into Latin letters, and in Whisper any list spoils other words. */
+/** Parakeet is told to listen for these. Common words here would pull ordinary Ukrainian speech into Latin letters, and TinyASR gains nothing from a list. */
 export const LISTEN_FOR = ["worktree", "Gemini", "Kubernetes", "GitHub", "TypeScript", "PostgreSQL", "localStorage", "backend", "frontend"];
 
 const HARD = ["а", "у", "ові", "ом", "і", "и", "ів", "ам", "ами", "ах"];
 const SOFT = ["я", "ю", "єві", "єм", "ї", "їв", "ям", "ями", "ях"];
 const MANY = new Set(["и", "ів", "ам", "ами", "ах", "їв", "ям", "ями", "ях"]);
+const ENDINGS = new Set([...HARD, ...SOFT]);
 const MAX_WORDS = 4;
 /** Shorter sounds are too close to ordinary words to allow a wrong letter. */
 const FUZZY_FROM = 9;
@@ -150,7 +151,7 @@ function written(heard: string, term: string, own: boolean, startsSentence: bool
 /** Puts misheard technical terms, the person's own ones first, back into their spelling. */
 export function fixTerms(text: string, own: OwnTerm[] = []): string {
   const mine = soundsOf(own.map((o) => ({ term: o.term, heard: o.heard?.split(","), own: true, declines: cyrillic(o.term) })));
-  return names(codex(pullRequests(replaceTerms(text, mine))));
+  return names(codex(merge(pullRequests(replaceTerms(text, mine)))));
 }
 
 function replaceTerms(text: string, mine: Sounds): string {
@@ -168,6 +169,7 @@ function replaceTerms(text: string, mine: Sounds): string {
       const heard = text.slice(start, end);
       const found = mine.get(sound(heard)) ?? (ordinary(heard, text.slice(0, start), text.slice(end)) ? undefined : (find(heard, mine) ?? find(heard, BUILT_IN)));
       if (!found || rightAlready(heard, found.from)) continue;
+      if (n > 1 && takesNeighbour(part, text, found, found.from.own ? mine : BUILT_IN)) continue;
       // "И" and "і" sound alike here, but "пул реквести" are many and "у пул реквесті" is one.
       const term = found.keep ? found.term + heard.slice(-found.keep) : /и$/u.test(heard) ? (found.plural ?? found.term) : found.term;
       out += text.slice(at, start) + written(heard, term, found.from.own === true, /(?:^|[.!?…]\s+)$/u.test(text.slice(0, start)));
@@ -180,6 +182,12 @@ function replaceTerms(text: string, mine: Sounds): string {
   return out + text.slice(at);
 }
 
+/** "Pull request за" sounds like "pull requests": the word next to a term is not part of it, unless it is a torn-off ending. */
+function takesNeighbour(part: Word[], text: string, found: Found, sounds: Sounds): boolean {
+  const shorter = [part.slice(1), ...(ENDINGS.has(part.at(-1)!.text.toLowerCase()) ? [] : [part.slice(0, -1)])];
+  return shorter.some((words) => find(text.slice(words[0]!.start, words.at(-1)!.end), sounds)?.from === found.from);
+}
+
 /** Part of a longer word ("Жан-Клод"), or a person's first name ("Клод Моне"). */
 function ordinary(heard: string, before: string, after: string): boolean {
   return /[\p{L}\p{N}]-$/u.test(before) || /^-\p{L}/u.test(after) || (/^Клод/u.test(heard) && !heard.includes(" ") && /^ \p{Lu}\p{Ll}/u.test(after));
@@ -189,13 +197,21 @@ function ordinary(heard: string, before: string, after: string): boolean {
 function pullRequests(text: string): string {
   if (!/\p{Script=Cyrillic}/u.test(text)) return text;
   return text
-    .replace(/(?<![\p{L}\p{N}-])(?:full|cool|call|cl|кол|колл) request(s?)(?![\p{L}\p{N}])/giu, "pull request$1")
+    .replace(/(?<![\p{L}\p{N}-])(?:full|cool|call|for|cl|кол|колл) request(s?)(?![\p{L}\p{N}])/giu, "pull request$1")
+    .replace(/(?<![\p{L}\p{N}-])VPR(?= ?\d)/gu, "в PR")
     .replace(/(?<![\p{L}\p{N}-])(?:ПР|Pr)[ -]?(?=\d)/gu, "PR ")
+    .replace(/(?<![\p{L}\p{N}-])ПР(?![\p{L}\p{N}-])/gu, (heard: string, at: number) => (aboutCode(text, text.slice(0, at), text.slice(at + heard.length), true) ? "PR" : heard))
     .replace(/(?<![\p{L}\p{N}-])[пф]і[ -]?ар{1,2}(а|у|ом|і|ові|и|ів|ам|ами|ах)?(?:[ -](?=\d))?(?![\p{L}]|-\p{L})/giu, (heard: string, ending: string | undefined, at: number) => {
       const after = text.slice(at + heard.length);
-      if (!aboutCode(text, text.slice(0, at), after)) return heard;
+      if (!aboutCode(text, text.slice(0, at), after, !ending)) return heard;
       return (/^(?:и|ів|ам|ами|ах)$/iu.test(ending ?? "") ? "PRs" : "PR") + (/\d/.test(after[0] ?? "") ? " " : "");
     });
+}
+
+/** "Мерч" is also goods with a logo. */
+function merge(text: string): string {
+  if (!/(?<!\p{L})(?:гілк|гілок|бранч|коміт|ребейз|рев['’ʼ]ю|pull request|worktree|develop|конфлікт|PRs?(?!\p{L}))/iu.test(text)) return text;
+  return text.replace(/(?<![\p{L}\p{N}-])(м)ерч(?=(?:у|і|ем|а|ів)?(?![\p{L}-]))/giu, "$1ердж");
 }
 
 /** "Кодекс" is also a code of laws. */
@@ -204,9 +220,14 @@ function codex(text: string): string {
   return text.replace(/(?<![\p{L}\p{N}-])кодекс(?:у|а|ом|і|ові)?(?![\p{L}-])/giu, "Codex");
 }
 
-function aboutCode(text: string, before: string, after: string): boolean {
-  if (/(?:чорн|біл|полі)\p{L}* $/iu.test(before) || /^ ?(?:\d+ )?(?:компані|кампані|агенц|менеджер|відділ|стратег|рок|рік|бренд)/iu.test(after)) return false;
+/** Said without an ending where Ukrainian needs one ("до піар", "в останньому піар"), it is the abbreviation. */
+const NEEDS_ENDING = /(?<!\p{L})(?:(?:до|з|із|зі|від|для|після|без|біля)(?: \p{L}+(?:ого|ього))?|\p{L}+(?:ого|ому|им|ім)) $/iu;
+
+function aboutCode(text: string, before: string, after: string, bare: boolean): boolean {
+  if (/(?:чорн|біл|полі)\p{L}* $/iu.test(before) || /^ ?(?:\d+ )?(?:компані|кампані|агенц|агент|менеджер|відділ|стратег|рок|рік|бренд|спеціаліст|фахів|служб|акці|про[єе]кт|технолог|текст|директор|команд|ефект|підтримк|супров|хід|ход)/iu.test(after)) return false;
   if (/^ ?\d+(?! \p{L}*(?:ів|їв|ей|ій|ань|ень)(?!\p{L}))/u.test(after)) return true;
+  if (bare && NEEDS_ENDING.test(before)) return true;
+  if (/(?<!\p{L})(?:останн|попередн|наступн|відкрит|закрит|змердж)\p{L}* $/iu.test(before)) return true;
   return CODE.test(text) || /(?<!\p{L})(?:(?:від|за)кри\p{L}+|злий|злити|зливай|зілл\p{L}+|апрув\p{L}*) (?:\p{L}+ )?$/iu.test(before);
 }
 

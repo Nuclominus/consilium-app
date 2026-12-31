@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdir, readdir, rm } from "node:fs/promises";
+import { mkdir, readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { type Claim, claimSession, isOwned, OWNER_FILE } from "../session/owner.js";
 
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 const MAX_FILES = 2000;
+/** A folder without an owner may belong to an earlier version that still runs. */
+const UNOWNED_MS = 24 * 60 * 60_000;
 const ID_RE = /^[0-9a-f-]{36}$/;
 
 export class UploadError extends Error {
@@ -20,20 +23,40 @@ export class UploadError extends Error {
 
 /**
  * Files the browser sends for a session that has not started yet. A browser cannot give the
- * server a path on disk, so it uploads the bytes: `<sessionsDir>/.uploads/<id>/<relative path>`.
- * Starting a session copies them into its materials and drops the upload.
+ * server a path on disk, so it uploads the bytes: `<sessionsDir>/.uploads/<server>/<id>/<relative path>`.
+ * Starting a session copies them into its materials and drops the upload. Several servers may share
+ * the sessions folder, so each keeps its uploads in a folder of its own, marked as in use.
  */
 export class UploadStore {
   private readonly usage = new Map<string, { bytes: number; files: Map<string, number> }>();
 
-  constructor(readonly root: string) {}
+  private readonly own = randomUUID();
+  private readonly root: string;
+  private claim: Promise<Claim | null> | null = null;
 
-  /** Leftovers from an earlier run belong to sessions that never started. */
-  async reset(): Promise<void> {
+  constructor(private readonly shared: string) {
+    this.root = path.join(shared, this.own);
+  }
+
+  /** Leftovers of servers that are gone belong to sessions that never started. */
+  async clean(): Promise<void> {
+    const names = await readdir(this.shared).catch(() => []);
+    await Promise.all(names.filter((n) => n !== this.own).map(async (name) => {
+      const dir = path.join(this.shared, name);
+      if (!(await inUse(dir))) await rm(dir, { recursive: true, force: true });
+    }));
+  }
+
+  /** The server stops, or moves to another sessions folder. */
+  async close(): Promise<void> {
+    if (!this.claim) return;
+    await (await this.claim)?.release();
     await rm(this.root, { recursive: true, force: true });
   }
 
   async create(): Promise<string> {
+    this.claim ??= mkdir(this.root, { recursive: true }).then(() => claimSession(this.root));
+    await this.claim;
     const id = randomUUID();
     await mkdir(path.join(this.root, id), { recursive: true });
     this.usage.set(id, { bytes: 0, files: new Map() });
@@ -112,4 +135,10 @@ export class UploadStore {
     if (!target.startsWith(base + path.sep)) throw new UploadError(400, "bad file path");
     return target;
   }
+}
+
+async function inUse(dir: string): Promise<boolean> {
+  if (await stat(path.join(dir, OWNER_FILE)).then(() => true, () => false)) return isOwned(dir, true);
+  const changed = await stat(dir).then((s) => s.mtimeMs, () => 0);
+  return Date.now() - changed < UNOWNED_MS;
 }

@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, open, rename, rm, stat, statfs } from "node:fs/promises";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
+import { createGunzip } from "node:zlib";
 import type { ModelFile } from "./models.js";
 
 export type DownloadError = "network" | "space" | "damaged" | "disk";
@@ -49,6 +51,8 @@ export async function downloadModel(o: DownloadOptions): Promise<void> {
       await downloadFile(f, path.join(o.partial, f.path), o, (bytes) => o.onProgress(before + bytes));
       before += f.size;
     }
+    for (const f of o.files) await unpack(f, o);
+    for (const f of o.files) if (f.unpacked) await rm(path.join(o.partial, f.path));
     o.signal.throwIfAborted();
     await rm(o.target, { recursive: true, force: true });
     await mkdir(path.dirname(o.target), { recursive: true });
@@ -58,6 +62,34 @@ export async function downloadModel(o: DownloadOptions): Promise<void> {
     const code = (e as NodeJS.ErrnoException).code;
     throw new DownloadFailed(code === "ENOSPC" ? "space" : "disk", e instanceof Error ? e.message : String(e));
   }
+}
+
+async function unpack(f: ModelFile, o: DownloadOptions): Promise<void> {
+  if (!f.unpacked) return;
+  const to = path.join(o.partial, f.unpacked.path);
+  await pipeline(createReadStream(path.join(o.partial, f.path)), createGunzip(), createWriteStream(to), { signal: o.signal });
+  if ((await sizeOf(to)) !== f.unpacked.size) throw new DownloadFailed("damaged", `${f.unpacked.path} has an unexpected size`);
+}
+
+/** Files that are missing or bad. The checksum is that of the .gz, so an unpacked file is known only by its size. */
+export async function damagedFiles(files: ModelFile[], dir: string): Promise<string[]> {
+  const bad: string[] = [];
+  for (const f of files) {
+    if (f.unpacked) {
+      const file = path.join(dir, f.unpacked.path);
+      if ((await sizeOf(file)) !== f.unpacked.size) bad.push(file);
+      continue;
+    }
+    const file = path.join(dir, f.path);
+    const hash = createHash("sha256");
+    try {
+      for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
+      if (hash.digest("hex") !== f.sha256) bad.push(file);
+    } catch {
+      bad.push(file);
+    }
+  }
+  return bad;
 }
 
 async function downloadFile(f: ModelFile, to: string, o: DownloadOptions, onBytes: (bytes: number) => void): Promise<void> {

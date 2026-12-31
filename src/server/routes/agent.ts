@@ -1,26 +1,29 @@
 import { realpath } from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { demoFactory } from "../../agents/demo-agent.js";
 import { listPresets } from "../../config/load.js";
+import type { ParticipantSpec } from "../../config/schema.js";
 import { itemBytes } from "../../project/context.js";
+import { chatGuard, isProjectDir, isSecretFile, type LeftOut } from "../../materials/materials.js";
 import { indexProject, isAgentPath, kb } from "../../project/indexer.js";
 import { DEFAULT_BUDGET_KB, isAsset } from "../../project/pack.js";
 import type { PackItem } from "../../project/selection.js";
 import type { Space } from "../../project/spaces.js";
 import type { RouteRequest, ServerContext } from "../context.js";
 import { checkWriteRequest, HttpError, readJson, sendJson } from "../http.js";
-import { meta } from "../meta.js";
-import { ask, noteRefused, notRunning } from "./shared.js";
-import { AgentSessionSchema, NewSpaceSchema, NoteSchema, StopSchema } from "../schemas.js";
+import { agentLimits, agentList, agentOptions, agentSearch, agentStatus, startedByAgent } from "../agent-view.js";
+import { ask, branch, noteRefused, notRunning } from "./shared.js";
+import { AgentBranchSchema, AgentListSchema, AgentSearchSchema, AgentSessionSchema, NewSpaceSchema, NoteSchema, StopSchema } from "../schemas.js";
 import { readSettings } from "../../setup/setup.js";
 
+const NOT_A_PROJECT = "not the disk root, the home folder, a place where programs keep sign-ins (hidden folders in the home folder, ~/Library) or the sessions Consilium keeps";
+
 /**
- * The outside-agent API behind `consilium mcp`. It can start a consilium, read the status and
- * report of sessions that agents started, and stop them; nothing else in the app.
+ * The outside-agent API behind `consilium mcp`. It can start consiliums, and read, search,
+ * branch and stop those that agents started; the person's own chats stay closed to it.
  */
-export async function handleAgent(ctx: ServerContext, { req, res, parts }: RouteRequest): Promise<void> {
+export async function handleAgent(ctx: ServerContext, { req, res, url, parts }: RouteRequest): Promise<void> {
   const { opts, sessions, spaces, settingsFile } = ctx;
   if (parts[0] !== "api" || parts[1] !== "agent") throw new HttpError(404, "not found");
   if ((await readSettings(settingsFile)).allowAgents !== true)
@@ -29,30 +32,21 @@ export async function handleAgent(ctx: ServerContext, { req, res, parts }: Route
 
   // GET /api/agent/options
   if (parts.length === 3 && parts[2] === "options" && req.method === "GET") {
-    const m = await meta(opts.configDirs);
-    return sendJson(res, 200, {
-      scenarios: m.scenarios.map((x) => ({ id: x.id, title: x.title, description: x.description })),
-      panels: m.panels.map((p) => ({
-        id: p.id,
-        name: p.name,
-        scenario: p.scenario,
-        depth: p.depth,
-        participants: p.participants.map((x) => `${x.roleTitle} (${x.provider})`),
-        moderator: p.moderator.provider,
-      })),
-      depths: ["fast", "standard", "deep"],
-      spaces: (await spaces.list()).map((x) => ({ id: x.id, name: x.name, path: x.path })),
-      defaultPanel: "expert",
-    });
+    return sendJson(res, 200, await agentOptions(ctx, url.searchParams.get("models") === "1"));
   }
+
+  // GET /api/agent/limits: how much of the subscription limits is used
+  if (parts.length === 3 && parts[2] === "limits" && req.method === "GET") return sendJson(res, 200, await agentLimits(ctx));
+
+  // GET /api/agent/search?query=&limit=: in the questions and reports of the sessions agents started
+  if (parts.length === 3 && parts[2] === "search" && req.method === "GET") return sendJson(res, 200, await agentSearch(ctx, queryOf(url, AgentSearchSchema)));
 
   // POST /api/agent/spaces {path, name?}: add a project as a space (or return the one it already is)
   if (parts.length === 3 && parts[2] === "spaces" && req.method === "POST") {
     const body = NewSpaceSchema.safeParse(await readJson(req));
     if (!body.success) throw new HttpError(400, z.prettifyError(body.error));
     const dir = path.resolve(body.data.path);
-    if (dir === path.parse(dir).root || dir === path.resolve(os.homedir()))
-      throw new HttpError(400, "a space is one project folder, not the disk root or the home folder");
+    if (!isProjectDir(dir) || chatGuard(sessions.sessionsDir)(dir)) throw new HttpError(400, `a space is one project folder, ${NOT_A_PROJECT}`);
     const before = await spaces.list();
     const space = await spaces.add({ ...body.data, path: dir });
     const created = !before.some((x) => x.id === space.id);
@@ -60,51 +54,64 @@ export async function handleAgent(ctx: ServerContext, { req, res, parts }: Route
     return sendJson(res, created ? 201 : 200, { created, space: { id: space.id, name: space.name, path: space.path } });
   }
 
+  // GET /api/agent/sessions?space=&status=&limit=
+  if (parts.length === 3 && parts[2] === "sessions" && req.method === "GET") {
+    const { space, ...q } = queryOf(url, AgentListSchema);
+    return sendJson(res, 200, await agentList(ctx, { ...q, ...(space ? { space: (await findSpace(ctx, space)).id } : {}) }));
+  }
+
   // POST /api/agent/sessions
   if (parts.length === 3 && parts[2] === "sessions" && req.method === "POST") {
     const body = AgentSessionSchema.safeParse(await readJson(req));
     if (!body.success) throw new HttpError(400, z.prettifyError(body.error));
-    const { space: spaceRef, client, demo, panel, context, cwd, moderatorBrief, ...request } = body.data;
+    const { space: spaceRef, client, demo, panel, context, cwd, moderatorBrief, participants, previous, ...request } = body.data;
     if (context && spaceRef) throw new HttpError(400, "pass either space (the app's librarian picks context, the person reviews it) or context (you pick it), not both");
     const project = context ? await agentPack(ctx, context) : undefined;
-    let space: Space | undefined;
-    if (spaceRef) {
-      const known = await spaces.list();
-      const want = path.isAbsolute(spaceRef) ? path.resolve(spaceRef) : null;
-      space =
-        known.find((x) => x.id === spaceRef) ??
-        known.find((x) => x.name.toLowerCase() === spaceRef.toLowerCase()) ??
-        (want ? await spaceForPath(ctx, want) : undefined);
-      if (!space)
-        throw new HttpError(400, `no such space: ${spaceRef}. Known spaces: ${known.map((x) => `${x.name} (${x.path})`).join(", ") || "none"}. The person adds spaces in the app.`);
-    }
+    const space = spaceRef ? await findSpace(ctx, spaceRef) : undefined;
+    const seats = participants && (await lineUp(ctx, participants));
+    const reports = previous?.length ? await previousReports(ctx, previous) : undefined;
     // The chat belongs to the project it came from: the agent's own context, else its working
     // folder, else the files it passed. This only groups the chat; no librarian runs for it.
     const home = space?.id ?? project?.space ?? (await firstSpace(ctx, [cwd, ...(request.files ?? [])]));
     const requestedBy = client ?? "agent";
     // A scenario with stances (debate) needs its own line-up: the panel of the same name, if any.
     const panelId = panel ?? (request.scenario && (await listPresets("panels", opts.configDirs)).includes(request.scenario) ? request.scenario : "expert");
+    const panelFile = /\.ya?ml$/.test(panelId) ? path.resolve(panelId) : undefined;
+    if (panelFile && [panelFile, await realpath(panelFile).catch(() => panelFile)].some((f) => isSecretFile(f) || chatGuard(sessions.sessionsDir)(f))) throw new HttpError(400, "panel: this file looks like a secret, or lies where programs keep sign-ins or Consilium keeps its sessions");
+    let leftOut: LeftOut[] = [];
     const id = await sessions.start(
-      { ...request, panel: panelId, requestedBy, ...(project ? { project: project.pack } : {}), ...(home ? { space: home } : {}) },
+      { ...request, onLeftOut: (files) => (leftOut = files), panel: panelId, requestedBy,
+        // As in an imported panel: the headless transport does not keep an agent's reading inside the session folder.
+        ...(panelFile ? { transport: "acp" as const } : {}), ...(seats ? { participants: seats } : {}), ...(reports ? { previous: reports } : {}), ...(project ? { project: project.pack } : {}), ...(home ? { space: home } : {}) },
       demo ? { createAgent: demoFactory(1500), ledger: null } : undefined,
       space ? [space] : undefined,
     );
     if (moderatorBrief) sessions.addNote(id, moderatorBrief, "moderator");
     opts.onAgentStart?.({ id, question: request.question, requestedBy });
-    return sendJson(res, 201, await agentStatus(ctx, id));
+    return sendJson(res, 201, { ...(await agentStatus(ctx, id)), ...(leftOut.length ? { leftOut } : {}) });
   }
 
-  // GET /api/agent/sessions/:id; POST /api/agent/sessions/:id/stop {mode}
+  // GET /api/agent/sessions/:id?report=0; POST /api/agent/sessions/:id/stop {mode}
   if (parts[2] === "sessions" && parts.length >= 4) {
     const id = parts[3]!;
     if (!sessions.validId(id)) throw new HttpError(400, "bad session id");
-    const status = await agentStatus(ctx, id);
+    const status = await agentStatus(ctx, id, url.searchParams.get("report") !== "0");
     if (parts.length === 4 && req.method === "GET") return sendJson(res, 200, status);
     if (parts.length === 5 && parts[4] === "stop" && req.method === "POST") {
       const body = StopSchema.safeParse(await readJson(req));
       if (!body.success) throw new HttpError(400, z.prettifyError(body.error));
       if (!sessions.stop(id, body.data.mode)) throw await notRunning(ctx, id);
       return sendJson(res, 202, { stopping: body.data.mode });
+    }
+    // POST /api/agent/sessions/:id/branch {afterRound, note, rounds?}: a "what if" branch
+    if (parts.length === 5 && parts[4] === "branch" && req.method === "POST") {
+      const body = AgentBranchSchema.safeParse(await readJson(req));
+      if (!body.success) throw new HttpError(400, z.prettifyError(body.error));
+      const { client, ...request } = body.data;
+      const requestedBy = client ?? "agent";
+      const made = await branch(ctx, id, request, requestedBy);
+      opts.onAgentStart?.({ id: made.id, question: request.note, requestedBy });
+      return sendJson(res, 201, await agentStatus(ctx, made.id));
     }
     // POST /api/agent/sessions/:id/ask {seat, question}
     if (parts.length === 5 && parts[4] === "ask" && req.method === "POST") return sendJson(res, 202, await ask(ctx, id, await readJson(req)));
@@ -127,7 +134,9 @@ export async function handleAgent(ctx: ServerContext, { req, res, parts }: Route
  */
 async function agentPack(ctx: ServerContext, c: NonNullable<z.infer<typeof AgentSessionSchema>["context"]>) {
   if (!path.isAbsolute(c.project)) throw new HttpError(400, "context.project must be an absolute path");
-  const index = await indexProject(c.project).catch((e: Error) => {
+  const isChat = chatGuard(ctx.sessions.sessionsDir);
+  if (!isProjectDir(path.resolve(c.project)) || isChat(path.resolve(c.project))) throw new HttpError(400, `context.project is one project folder, ${NOT_A_PROJECT}`);
+  const index = await indexProject(c.project, isChat).catch((e: Error) => {
     throw new HttpError(400, `cannot read the project: ${e.message}`);
   });
   const known = new Set(index.files.map((f) => f.path));
@@ -139,6 +148,7 @@ async function agentPack(ctx: ServerContext, c: NonNullable<z.infer<typeof Agent
     if (!rel.startsWith("../") && isAgentPath(rel)) problems.push(`${it.path}: agent instruction files (CLAUDE.md, AGENTS.md, .claude/...) are left out so every participant starts equal`);
     else if (rel.startsWith("../") || !known.has(rel))
       problems.push(`${it.path}: not in the project (outside it, missing, ignored by .gitignore, a build folder, or looks like a secret such as .env or a key)`);
+    else if (isSecretFile(await realpath(path.join(index.root, rel)).catch(() => path.join(index.root, rel)))) problems.push(`${it.path}: looks like a secret, or lies where programs keep sign-ins`);
     else if (it.lines && isAsset(rel)) problems.push(`${it.path}: line ranges do not apply to images and PDFs`);
     else if (it.lines && it.lines.to < it.lines.from) problems.push(`${it.path}: bad line range ${it.lines.from}-${it.lines.to}`);
     else items.push({ path: rel, ...(it.lines ? { lines: it.lines } : {}), reason: it.reason, by: "agent" });
@@ -182,38 +192,37 @@ async function firstSpace(ctx: ServerContext, paths: (string | undefined)[]): Pr
   return undefined;
 }
 
-/** Status of a session an agent started; other chats stay private to the person. */
-async function agentStatus(ctx: ServerContext, id: string) {
-  const { sessions } = ctx;
-  const s = await sessions.get(id);
-  if (!s || !s.requestedBy) throw new HttpError(404, "no such session started by an agent");
-  const reportFile = s.reportMd ? path.join(sessions.sessionsDir, id, "report.md") : undefined;
-  const start = s.events.find((e) => e.event.type === "starting")?.event;
-  const roleOf = (id: string) => {
-    const seat = start?.type === "starting" ? start.seats.find((x) => x.id === id) : undefined;
-    return seat ? `${seat.role.title}${seat.stance ? `, ${seat.stance}` : ""}` : id;
-  };
-  const followUps = new Map<string, { id: string; seat: string; question: string; status: "answering" | "answered" | "failed"; answer?: string; error?: string }>();
-  for (const { event: e } of s.events) {
-    if (e.type === "followup_asked") followUps.set(e.id, { id: e.id, seat: e.seat, question: e.question, status: "answering" });
-    else if (e.type === "followup_answered") Object.assign(followUps.get(e.id) ?? {}, { status: "answered", answer: e.text });
-    else if (e.type === "followup_failed") Object.assign(followUps.get(e.id) ?? {}, { status: "failed", error: e.error });
+function queryOf<T>(url: URL, schema: z.ZodType<T>): T {
+  const q = schema.safeParse(Object.fromEntries(url.searchParams));
+  if (!q.success) throw new HttpError(400, z.prettifyError(q.error));
+  return q.data;
+}
+
+/** A space by id, name or project folder. */
+async function findSpace(ctx: ServerContext, ref: string): Promise<Space> {
+  const known = await ctx.spaces.list();
+  const space =
+    known.find((x) => x.id === ref) ?? known.find((x) => x.name.toLowerCase() === ref.toLowerCase()) ?? (path.isAbsolute(ref) ? await spaceForPath(ctx, path.resolve(ref)) : undefined);
+  if (!space) throw new HttpError(400, `no such space: ${ref}. Known spaces: ${known.map((x) => `${x.name} (${x.path})`).join(", ") || "none"}. The person adds spaces in the app.`);
+  return space;
+}
+
+type LineUp = Pick<z.infer<typeof AgentSessionSchema>, "participants">;
+
+/** The seats with their ids; roles are checked by the list, so a role never names a file elsewhere. */
+async function lineUp(ctx: ServerContext, participants: NonNullable<LineUp["participants"]>): Promise<ParticipantSpec[]> {
+  const roles = await listPresets("roles", ctx.opts.configDirs);
+  const unknown = [...new Set(participants.map((p) => p.role).filter((r) => !roles.includes(r)))];
+  if (unknown.length) throw new HttpError(400, `no such role: ${unknown.join(", ")}. Known roles: ${roles.join(", ")}`);
+  return participants.map((p, i) => ({ ...p, id: p.id ?? `p${i + 1}` }));
+}
+
+/** Reports of earlier sessions as context; the person's own ones look like missing ones. */
+async function previousReports(ctx: ServerContext, ids: string[]) {
+  for (const id of ids) {
+    const s = ctx.sessions.validId(id) ? await ctx.sessions.get(id) : null;
+    if (!s || !startedByAgent(s)) throw new HttpError(400, `previous: no such session started by an agent: ${id}`);
+    if (!s.reportMd) throw new HttpError(400, `previous: session ${id} has no report`);
   }
-  const failed = [...s.events].reverse().find((e) => e.event.type === "failed");
-  return {
-    id,
-    status: s.resumable ? "interrupted" : s.status,
-    ...(s.title ? { title: s.title } : {}),
-    question: s.question,
-    scenario: s.scenario,
-    startedAt: s.startedAt,
-    ...(s.finishedAt ? { finishedAt: s.finishedAt } : {}),
-    ...(s.status === "review" ? { waitingFor: "the person to approve the project context in the Consilium app" } : {}),
-    ...(failed && failed.event.type === "failed" ? { error: failed.event.error } : {}),
-    link: `consilium://session/${encodeURIComponent(id)}/report`,
-    ...(reportFile ? { reportFile } : {}),
-    report: s.status === "done" || s.status === "stopped" ? s.report : null,
-    ...(s.askable?.length ? { participants: s.askable.map((seat) => ({ seat, role: roleOf(seat) })) } : {}),
-    ...(followUps.size ? { followUps: [...followUps.values()] } : {}),
-  };
+  return ctx.sessions.previousReports(ids);
 }

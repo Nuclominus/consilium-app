@@ -1,3 +1,10 @@
+/** Server messages that the person can act on, in their language; others come as they are. */
+export function serverError(raw: string, t: (text: string, vars?: Record<string, string>) => string): string {
+  const link = /^unsupported link: (\S+) \((.*)\): /.exec(raw);
+  if (link) return t("Consilium cannot read {url} ({type}). A link may lead to a page, a text, a PDF or an image. Download other files yourself and attach them.", { url: link[1]!, type: link[2]! });
+  return raw;
+}
+
 /** What went wrong, in a few words. Agents' errors may carry raw JSON; the full text stays in transcript.json. */
 export function shortError(raw: string, t: (text: string) => string): string {
   const kind = /^(rate_limit|auth|timeout|spawn|protocol|cancelled|unknown): /.exec(raw)?.[1];

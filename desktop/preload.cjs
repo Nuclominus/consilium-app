@@ -76,6 +76,7 @@ contextBridge.exposeInMainWorld("consiliumHost", {
     download: (id) => ipcRenderer.invoke("consilium:voice-download", id),
     cancel: (id) => ipcRenderer.invoke("consilium:voice-cancel", id),
     remove: (id) => ipcRenderer.invoke("consilium:voice-remove", id),
+    removeRetired: () => ipcRenderer.invoke("consilium:voice-remove-retired"),
     choose: (id) => ipcRenderer.invoke("consilium:voice-choose", id),
     setTerms: (terms) => ipcRenderer.invoke("consilium:voice-terms", terms),
     begin: () => ipcRenderer.invoke("consilium:voice-begin"),

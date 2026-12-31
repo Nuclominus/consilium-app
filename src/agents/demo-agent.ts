@@ -123,9 +123,10 @@ function moderatorReply(prompt: string): string {
   }
   if (prompt.includes('"continue"')) return '```json\n{"continue": true, "reason": "(Демо) з\'явились нові аргументи"}\n```';
   if (prompt.includes("ANSWER:")) return evalReport(prompt);
-  if (prompt.includes("<condition>")) return `${BRANCH_SECTION}\n\n${REPORT}`;
-  if (prompt.includes("<previous_report>")) return `${CHANGE_SECTION}\n\n${REPORT}`;
-  return REPORT;
+  if (prompt.includes("List the key numbers of this report")) return NUMBERS;
+  if (prompt.includes("<main_branch>")) return `${BRANCH_SECTION}\n\n${REPORT}\n\n${NUMBERS}`;
+  if (prompt.includes("<previous_report>")) return `${CHANGE_SECTION}\n\n${REPORT}\n\n${NUMBERS}`;
+  return `${REPORT}\n\n${NUMBERS}`;
 }
 
 const CHANGE_SECTION = `## Що змінилося від минулого разу
@@ -175,12 +176,26 @@ const REPORT = `## Коротка відповідь
 | Вакансій на одного кандидата | 1,8 | 4,1 | 1,5 |
 | Інцидентів з пам'яттю на рік | 2–3 | 0 | 1–2 |
 
+Команда з трьох розробників на Go коштує 196 800 $ на рік разом із ліцензіями, а на Rust 264 000 $.
+
 ## Джерела
 - [TechEmpower Framework Benchmarks, Round 23](https://example.com/techempower) (демо)
 - [Stack Overflow Developer Survey 2026](https://example.com/so-survey) (демо)
 
 ## Впевненість і що лишилось відкритим
 Середня впевненість 0,74. Не перевірено, як Go поводиться на піках понад 20k RPS.`;
+
+/** Made to show every state of the check: one sum is wrong on purpose. */
+const NUMBERS = `\`\`\`json
+${JSON.stringify({
+  numbers: [
+    { text: "30–40%", meaning: "наскільки швидше наймати на Go, ніж на Rust", source: "B" },
+    { text: "5 200", meaning: "медіанна зарплата розробника на Go, $ на місяць", source: "https://example.com" },
+    { text: "196 800 $", meaning: "команда на Go за рік", formula: "3*5200*12+9600", source: "moderator" },
+    { text: "264 000 $", meaning: "команда на Rust за рік", formula: "3*6400*12+9600", source: "moderator" },
+  ],
+})}
+\`\`\``;
 
 export function demoFactory(delayMs = 2500): AgentFactory {
   return async (req) => new DemoAgent(req.name, delayMs, req.provider, req.model);

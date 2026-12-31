@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import type { Panel } from "../src/config/schema.js";
 import type { ProgressEvent } from "../src/orchestrator/orchestrator.js";
-import { runProgress } from "../src/session/progress.js";
+import { runProgress, stageSeats } from "../src/session/progress.js";
 
 const panel = (research = false, critique = 2) => ({ participants: ["a", "b", "c"].map((id) => ({ id, ...(research && id !== "c" ? { deep_research: true } : {}) })), rounds: { critique } }) as unknown as Panel;
 const round = (n: number) => ({ type: "round_start", round: n }) as ProgressEvent;
@@ -32,6 +32,13 @@ it("never goes back when a participant drops out", () => {
   const after = runProgress([...log, dropped("b")], panel());
   expect(after).toMatchObject({ done: 1, of: 2 });
   expect(after.percent).toBeGreaterThanOrEqual(before.percent);
+});
+
+it("names who has finished the stage and who has not", () => {
+  expect(stageSeats([], panel())).toBeNull();
+  expect(stageSeats([round(0), answered("a", 0), dropped("b")], panel())).toEqual({ done: ["a"], pending: ["c"] });
+  expect(stageSeats([round(0), answered("a", 0), round(1)], panel())).toEqual({ done: [], pending: ["a", "b", "c"] });
+  expect(stageSeats([round(0), { type: "synthesis_start", moderator: "m" } as ProgressEvent], panel())).toBeNull();
 });
 
 it("keeps the finished rounds of a resumed run", () => {

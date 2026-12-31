@@ -18,7 +18,9 @@ export default function checkPackage({ appOutDir, packager }) {
   const resources = path.join(appOutDir, `${packager.appInfo.productFilename}.app`, "Contents", "Resources");
   const asar = path.join(resources, "app.asar");
   const found = problems(listPackage(asar, { isPack: false }), statSync(asar).size);
-  const missing = ["consilium-parakeet", "consilium-whisper"].filter((f) => !existsSync(path.join(resources, "voice", f)));
+  const missing = ["consilium-parakeet", "consilium-tinyasr"].filter((f) => !existsSync(path.join(resources, "voice", f)));
   if (missing.length) throw new Error(`The packaged app has no ${missing.join(" and ")}: run npm run build:voice`);
+  const licenses = ["LICENSE", "NOTICE.md"].filter((f) => !existsSync(path.join(resources, "licenses", "consilium-tinyasr", f)));
+  if (licenses.length) throw new Error(`The packaged app has no ${licenses.join(" and ")} of consilium-tinyasr, and its license requires them`);
   if (found.length) throw new Error(`The packaged app holds too much: ${found.join("; ")}`);
 }

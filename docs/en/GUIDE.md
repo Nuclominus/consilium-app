@@ -109,7 +109,7 @@ If the question is about your project, add its folder as a space and mention it 
 
 Claude Code, Codex, Antigravity CLI or any MCP client can start a consilium in the app itself, wait for it and get the report.
 
-1. In the app: Agent settings › "Calls from other agents" › "Allow agents to start a consilium".
+1. In the app: Settings › Calls by agents › "Allow agents to start a consilium".
 2. Connect the MCP server (you can copy the command from that step):
 
 ```sh
@@ -117,13 +117,41 @@ claude mcp add --scope user consilium -- "/Applications/Consilium.app/Contents/R
 # from the repository: consilium mcp  (or bin/consilium-mcp)
 ```
 
-Tools: `consilium_options` (scenarios, panels, spaces), `consilium_create_space` (add a project folder as a space), `consilium_start`, `consilium_wait` (call until the status is done), `consilium_status`, `consilium_note` (a note during the consilium: `to: "all"` for all participants before the next critique round, `to: "moderator"` only for the moderator, to weigh the answers in the report), `consilium_ask` (after the report: a question to one participant or the moderator; `to` takes an id, a letter or a role), `consilium_stop`. `consilium_start` can take `moderatorBrief` right away, instructions for the moderator only. The answer holds the report text, the path to `report.md` and a `consilium://session/<id>/report` link that opens the report in the app.
+Tools:
 
-The app (or `consilium serve`) writes the port and a separate token into `~/.config/consilium/agent-api.json` (mode 0600). That token only opens `/api/agent/*`: an agent sees only sessions that agents started, and cannot turn access on for itself. If the app is open, the session shows up in the sidebar right away. If it is closed, the bridge starts `consilium serve --headless` in the background without a window: it writes into the app's sessions folder and exits by itself after 10 minutes idle (log: `~/.config/consilium/headless.log`). In the background, API keys saved in the app's Keychain are not available; subscriptions and keys from environment variables work.
+| Tool | What it does |
+| --- | --- |
+| `consilium_options` | scenarios, panels with their participants, roles, depths and spaces; with `include_models: true` also the models of each provider |
+| `consilium_limits` | how much of the 5-hour and weekly limits is used and when they reset |
+| `consilium_create_space` | adds a project folder as a space |
+| `consilium_start` | starts a consilium and returns its id at once |
+| `consilium_wait` | waits for the end; call it until the status is done, stopped, failed or interrupted |
+| `consilium_status` | the status without waiting: the round, who has answered, who dropped out, and the report when it is ready; `include_report: false` leaves the report's text out |
+| `consilium_list` | sessions started by agents, newest first; filters `space`, `status`, `limit` |
+| `consilium_search` | words in the questions and reports of those sessions |
+| `consilium_note` | a note during the consilium: `to: "all"` for all participants before the next critique round, `to: "moderator"` only for the moderator, to weigh the answers in the report |
+| `consilium_ask` | after the report: a question to one participant or the moderator; `to` takes an id, a letter or a role |
+| `consilium_branch` | a "what if" branch: a new session that continues a finished one after round `after_round` (0 is the opening round) with a new condition in `note` |
+| `consilium_stop` | stops, with a report from what is there or without one |
+
+`consilium_start` needs only `question`. The rest is optional:
+
+- `panel`: a panel id or the absolute path of a panel YAML file; `scenario`, `depth`, `rounds`, `language`.
+- `participants`: the agent's own line-up for this run, 2 to 6 seats with `provider`, `role` and, if needed, `id`, `stance`, `model`. Seats without an `id` become `p1`, `p2` and so on.
+- `moderator`: `provider`, `model`, `fallback`. `moderatorBrief`: instructions for the moderator only.
+- `models`: a model by participant id, `@moderator` for the moderator.
+- `research`: ids of the participants that run Deep Research first, or `["all"]`. It takes long and spends limits fast.
+- `earlyStop` and `anonymous`: the same switches as in the app.
+- `previous`: ids of finished sessions started by agents, whose reports the participants get.
+- `files`, `urls`, `context`, `space`, `cwd`: the materials and the project, see below.
+
+The answer holds the report text, the path to `report.md` and a `consilium://session/<id>/report` link that opens the report in the app. If a model cannot answer in a run or a branch that an agent started, Consilium does not wait for you to choose another one.
+
+The app (or `consilium serve`) writes the port and a separate token into `~/.config/consilium/agent-api.json` (mode 0600). That token only opens `/api/agent/*`. With it an agent sees the panels, roles, limits and spaces (names and folders), adds spaces, and starts consilia. It can read, search, branch and stop every session that agents started, including other agents' ones. Your own sessions stay closed to it, and the server itself checks that. An agent cannot turn access on for itself. If the app is open, the session shows up in the sidebar right away. If it is closed, the bridge starts `consilium serve --headless` in the background without a window: it writes into the app's sessions folder and exits by itself after 10 minutes idle (log: `~/.config/consilium/headless.log`). In the background, API keys saved in the app's Keychain are not available; subscriptions and keys from environment variables work.
 
 A session belongs to the space of the project it was started from: by `context.project`, otherwise by the agent's working folder (the client's MCP roots or the folder where the client started the bridge; Claude Code starts it in the project folder) or by the files passed. The deepest space wins, symlinks are resolved. The librarian does not run in this case.
 
-Project context: an agent that already works in a project passes `context` (`project`, `items` with paths, line ranges and reasons, `summary`), and the server builds the shared pack from it with no librarian and no review. Files that look like secrets (`.env`, keys, certificates) never get into the index. If the agent names a space (`space`) instead, the app's librarian picks the context and waits for your approval.
+Project context: an agent that already works in a project passes `context` (`project`, `items` with paths, line ranges and reasons, `summary`), and the server builds the shared pack from it with no librarian and no review. Files that look like secrets (`.env`, keys, certificates) never get into the index. The same holds for `files`: a secret named there is refused with an explanation, and inside a folder secrets and symbolic links are left out and listed in the answer to `consilium_start`. The check goes by names and places, not by content: hidden folders in the home folder (`~/.config`, `~/.codex`) and `~/Library`, where programs keep sign-ins, are refused too, also as the project of `context` or of a new space. Plans in `~/.claude/plans`, `worktrees` folders and iCloud documents stay open. The folder where Consilium keeps its sessions is closed as well, and so is any session left in another folder, so an agent cannot reach your chats through a file path; it passes the report of a session that an agent started by its id in `previous`. All this applies only to agents: files you attach in the app yourself are copied as they are. If the agent names a space (`space`) instead, the app's librarian picks the context and waits for your approval.
 
 ## Panels
 
@@ -149,7 +177,7 @@ Your own panels can also be created, changed and imported in the app, on the "Pa
 Each session is stored in its own folder, `<date>-<question>/`. The app keeps them in `~/Documents/Consilium` or in the folder chosen in the agent settings. `ask` writes there too, or to `./sessions` if there is no such folder yet. `serve` without `-o` writes to `./sessions`.
 
 - `report.md`: the moderator's report, the participants' positions, metadata;
-- `transcript.json`: all turns, and for a "what if" branch also the session, round and condition it started from;
+- `transcript.json`: all turns, the report's key numbers and their corrections, and for a "what if" branch also the session, round and condition it started from;
 - `checkpoint.json`: the state after the last finished round, from which an interrupted consilium continues (gone once the report is written);
 - `followups.json`: clarifications after the report, if there were any;
 - `research/`: Deep Research dossiers;
@@ -188,6 +216,7 @@ Server API (`:id` is the name of the session folder, or the id of a series or a 
 | `POST /api/sessions/:id/model` | another model for a participant or moderator whose own is unavailable, or going on without one |
 | `POST /api/sessions/:id/notes`, `…/stop`, `…/resume` | a note between rounds, stop, continue an interrupted one |
 | `POST /api/sessions/:id/ask`, `…/branch`, `…/check-links` | a question after the report, a "What if" branch, a link check |
+| `POST /api/sessions/:id/numbers`, `…/numbers/fix`, `…/numbers/restore` | list the numbers of an older report, replace a number, restore the moderator's report |
 | `GET /api/sessions/:id/report.md`, `…/archive.zip`, `…/research/:name` | the report, the whole session, a dossier |
 | `GET\|POST /api/series`, `GET\|PUT /api/series/:id`, `POST /api/series/:id/run` | recurring consiliums |
 | `GET\|POST /api/decisions`, `PUT\|DELETE /api/decisions/:id`, `POST /api/decisions/:id/postpone` | decisions after reports and postponing a check |

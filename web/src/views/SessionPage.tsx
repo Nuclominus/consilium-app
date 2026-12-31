@@ -3,6 +3,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { RefObject } from "preact";
 import { api } from "../api";
 import { useKept } from "../kept";
+import { launchRequest, useSingleLaunch } from "../launch";
+import { keptSeats, lineupOf, type LineupSeat } from "../lineup";
+import { seatColors } from "../../../src/session/seat-colors.js";
 import { AutoHeight } from "./AutoHeight";
 import { Back } from "./Back";
 import { Seg } from "./Seg";
@@ -15,8 +18,9 @@ import { layoutFor, PANEL_KEY, readPanel, writePanel, type PanelState } from "..
 import { spaceColor } from "../spaces";
 import { useReport } from "../useReport";
 import { readSetting, saveSetting } from "../viewSettings";
-import { isLive, type Decision, type LoggedEvent, type Meta, type SessionDetail, type SessionSummary, type Space } from "../types";
+import { isLive, type Decision, type LoggedEvent, type Meta, type Moderator, type ProviderId, type SessionDetail, type SessionSummary, type Space } from "../types";
 import { ContextChips, dropHandlers, useContextItems } from "./ContextPicker";
+import { PanelMenu } from "./PanelMenu";
 import { PlusMenu } from "./PlusMenu";
 import { depthLabel, PreviousChips, roundsLabel, SeatStack, type PreviousSession } from "./sessionOptions";
 import { Icon } from "./icons";
@@ -24,6 +28,7 @@ import { SeatAvatar } from "./SeatAvatar";
 import { MapView } from "./MapView";
 import { useMenus } from "./menu";
 import { SessionMenu } from "./SessionMenu";
+import type { NumberFocus } from "./NumbersPanel";
 import { SessionPanel } from "./SessionPanel";
 import { ApprovedContext, ContextReviewCard, LibrarianCards } from "./ProjectContext";
 import { reportMarkdown } from "../reportHtml";
@@ -103,6 +108,8 @@ export function SessionPage({ id, tab, find, meta, spaces, sessions, decisions, 
   const drawerFull = usePresence(drawer);
   const [panel, setPanel] = useState(() => readPanel(readSetting(PANEL_KEY)));
   const [peek, setPeek] = useState(false);
+  const [numberFocus, setNumberFocus] = useState<NumberFocus>();
+  useEffect(() => setNumberFocus(undefined), [id]);
   const page = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
@@ -217,6 +224,12 @@ export function SessionPage({ id, tab, find, meta, spaces, sessions, decisions, 
     return () => clearInterval(timer);
   }, [detail?.regenerating]);
 
+  useEffect(() => {
+    if (!detail?.listingNumbers) return;
+    const timer = setInterval(() => void load(), 1500);
+    return () => clearInterval(timer);
+  }, [detail?.listingNumbers]);
+
   // The map's numbers come from the server: refresh them while the session runs.
   const answeredCount = events.filter((e) => e.event.type === "answered").length;
   useEffect(() => {
@@ -227,7 +240,7 @@ export function SessionPage({ id, tab, find, meta, spaces, sessions, decisions, 
   const scenario = meta?.scenarios.find((s) => s.id === (detail?.scenario ?? detail?.panel.scenario));
   const stanceTitles = scenario?.stances ?? NO_STANCES;
   const live = !!detail && isLive(detail.status) && !view.finished;
-  const canAsk = !live && !!detail?.askable?.length && !detail.regenerating;
+  const canAsk = !live && !!detail?.askable?.length && !detail.regenerating && !detail.listingNumbers;
   const split = tab !== "stream";
   const layout = layoutFor(width, { chat: split && drawer, panel: panel.open, peek });
   const infoShown = usePresence(layout.panel !== "none");
@@ -333,6 +346,26 @@ export function SessionPage({ id, tab, find, meta, spaces, sessions, decisions, 
   };
   const branchRound = composer.afterRound ?? detail.analysis.rounds.at(-1);
   const branchFrom = (afterRound: number) => setComposer((c) => ({ ...c, mode: "branch", afterRound, focus: c.focus + 1 }));
+  const openNumber = (number: number, fix: boolean) => {
+    setNumberFocus((f) => ({ number, fix, n: (f?.n ?? 0) + 1 }));
+    setPanel({ open: true, tab: "numbers" });
+    setPeek(true);
+  };
+  const locateNumber = (number: number) => {
+    const show = (css: string) => {
+      const el = [...(page.current?.querySelectorAll<HTMLElement>(`${css} [data-number="${number}"]`) ?? [])].find((x) => !x.closest(".print-only"));
+      el?.scrollIntoView({ block: "center", behavior: "smooth" });
+      el?.focus({ preventScroll: true });
+      return !!el;
+    };
+    if (show(".report-prose")) {
+      if (layout.panel === "over") setPeek(false);
+      return;
+    }
+    // The participants' positions of the report stand in the panel.
+    setPanel({ open: true, tab: "positions" });
+    setTimeout(() => show(".pos-list"), 60);
+  };
   const summary = sessions.find((s) => s.id === id);
   const title = chatTitle({ ...detail, title: summary?.title ?? view.title ?? detail.title });
   const tabLink = (t: Tab) => href({ page: "session", id, tab: t });
@@ -362,7 +395,10 @@ export function SessionPage({ id, tab, find, meta, spaces, sessions, decisions, 
               }}
             />
           ) : (
-            <h1 title={detail.question}>{title}</h1>
+            // The open report has its own h1 with the same title.
+            <div class="bar-name" title={detail.question} {...(tab === "report" ? {} : { role: "heading", "aria-level": 1 })}>
+              {title}
+            </div>
           )}
           <div class="bar-status">
             <span class={`bar-state ${tone}`} role="status" title={status}>
@@ -454,7 +490,7 @@ export function SessionPage({ id, tab, find, meta, spaces, sessions, decisions, 
             ) : running ? (
               <NoteComposer id={id} view={view} seats={view.seats.length ? view.seats : detail.panel.participants} line={`${pt(scenario?.title) ?? detail.panel.scenario} · ${detail.panel.depth && detail.panel.depth !== "standard" && !detail.panel.participants.some((p) => p.deep_research) ? `${depthLabel(detail.panel.depth).toLowerCase()} · ` : ""}${detail.panel.participants.some((p) => p.deep_research) ? `${t("Deep Research")} · ` : ""}${roundsLabel(detail.panel.rounds.critique)}`} />
             ) : (
-              <FollowUp detail={detail} meta={meta} onStarted={onChanged} view={view} stanceTitles={stanceTitles} state={canAsk ? composer : { ...composer, mode: "new" }} setState={canAsk ? setComposer : undefined} onAsk={ask} />
+              <FollowUp detail={detail} meta={meta} spaces={spaces} onStarted={onChanged} view={view} stanceTitles={stanceTitles} state={canAsk ? composer : { ...composer, mode: "new" }} setState={canAsk ? setComposer : undefined} onAsk={ask} />
             )}
           </div>
         </div>
@@ -477,7 +513,7 @@ export function SessionPage({ id, tab, find, meta, spaces, sessions, decisions, 
       {PANES.filter((x) => opened.current.has(x)).map((x) => (
         <section class="pane view" key={x} aria-label={x === "report" ? t("Report") : t("Positions map")} {...viewProps(x)}>
           <div class={`pane-body ${x}-body${detail.regenerating ? " regenerating" : ""}`}>
-            {x === "report" ? <ReportView detail={detail} report={report} sourcesOpen={!!find} view={view} branches={sessions.filter((s) => s.parent?.id === id)} running={running} scenarioTitle={scenario?.title} stanceTitles={stanceTitles} decisions={!live && view.report ? <ReportDecisions id={id} decisions={decisions} sessions={sessions} meta={meta} onChanged={onDecisionsChanged} /> : null} onAsk={canAsk ? askFrom : undefined} /> : <MapView detail={detail} view={view} stanceTitles={stanceTitles} />}
+            {x === "report" ? <ReportView detail={detail} report={report} sourcesOpen={!!find} view={view} branches={sessions.filter((s) => s.parent?.id === id)} running={running} scenarioTitle={scenario?.title} stanceTitles={stanceTitles} decisions={!live && view.report ? <ReportDecisions id={id} decisions={decisions} sessions={sessions} meta={meta} onChanged={onDecisionsChanged} /> : null} onAsk={canAsk ? askFrom : undefined} onNumber={openNumber} /> : <MapView detail={detail} view={view} stanceTitles={stanceTitles} />}
           </div>
         </section>
       ))}
@@ -485,7 +521,7 @@ export function SessionPage({ id, tab, find, meta, spaces, sessions, decisions, 
       </div>
       {infoShown && (
         <aside class="info" inert={layout.panel === "none"} id="session-panel" aria-label={t("Session panel")}>
-          <SessionPanel detail={detail} view={view} report={report} stanceTitles={stanceTitles} running={live} tab={panel.tab} onTab={(next) => savePanel({ ...panel, tab: next })} contents={tab === "report"} find={find} mapHref={tab === "map" ? undefined : tabLink("map")} onAsk={canAsk ? askFrom : undefined} />
+          <SessionPanel detail={detail} view={view} report={report} stanceTitles={stanceTitles} running={live} tab={panel.tab} onTab={(next) => savePanel({ ...panel, tab: next })} contents={tab === "report"} find={find} mapHref={tab === "map" ? undefined : tabLink("map")} onAsk={canAsk ? askFrom : undefined} onNumber={openNumber} numbers={!live && report.markdown ? { focus: numberFocus, editable: canAsk || !!detail.listingNumbers, cost: turnCost(detail, view, "moderator"), onChanged: () => void load(), ...(tab === "report" ? { onLocate: locateNumber } : {}) } : undefined} />
         </aside>
       )}
       </div>
@@ -764,18 +800,34 @@ function turnCost(detail: SessionDetail, view: SessionView, seat: string): strin
 
 const BRANCH_ROUNDS = [1, 2, 3];
 
-/** What the branch costs: a turn of every participant in each round, then the moderator's checks and report. */
-function branchCost(detail: SessionDetail, view: SessionView, rounds: number): string {
-  if (detail.demo) return t("demo, uses no limits");
+/** Who can sit in a branch after this round, as the menu shows them; `answered`: they have an answer to go on with. */
+function branchSeats(detail: SessionDetail, view: SessionView, round: number): (LineupSeat & { answered: boolean })[] {
   const gone = new Set(detail.dropped.map((d) => d.seat));
+  return view.seats.flatMap((s) => {
+    const rounds = (view.answersBySeat.get(s.id) ?? []).map((a) => a.round);
+    const there = rounds.includes(round);
+    if (gone.has(s.id) && !there) return [];
+    return [{ id: s.id, provider: s.provider, role: s.role.id, ...(s.model ? { model: s.model } : {}), ...(s.stance ? { stance: s.stance } : {}), color: s.color, answered: there || rounds.some((r) => r <= round) }];
+  });
+}
+
+/** What the branch costs: a turn of every participant in each round, one more for those who start from scratch, then the moderator's checks and report. */
+function branchCost(detail: SessionDetail, view: SessionView, rounds: number, seats: { provider: ProviderId; from?: string; keeps: boolean }[]): string {
+  if (detail.demo) return t("demo, uses no limits");
   const checks = detail.panel.rounds.early_stop ? rounds - 1 : 0;
+  const viaApi = (x: { provider: ProviderId; from?: string }) => view.seats.some((s) => s.transport === "api" && (x.from ? s.id === x.from : s.provider === x.provider));
+  /** Someone new costs what the others of the same provider do on average. */
+  const usual = (provider: ProviderId) => {
+    const all = view.seats.flatMap((s) => (s.provider === provider ? (detail.turnCosts?.[s.id] ?? []) : []));
+    return all.length ? all.reduce((a, b) => a + b, 0) / all.length : undefined;
+  };
   const turns = [
-    ...view.seats.filter((s) => !gone.has(s.id) && s.transport !== "api").map((s) => ({ seat: s.id, provider: s.provider as string, n: rounds })),
-    ...(view.moderator ? [{ seat: "moderator", provider: view.moderator.provider as string, n: 1 + checks }] : []),
+    ...seats.filter((s) => !viaApi(s)).map((s) => ({ provider: s.provider as string, points: s.from ? detail.turnCosts?.[s.from] : usual(s.provider), n: rounds + (s.keeps ? 0 : 1) })),
+    ...(view.moderator ? [{ provider: view.moderator.provider as string, points: detail.turnCosts?.["moderator"], n: 1 + checks }] : []),
   ];
   const known = new Map<string, number>();
   for (const x of turns) {
-    const points = detail.turnCosts?.[x.seat];
+    const points = x.points;
     if (points === undefined) return t("Uses the participants' subscription limits");
     known.set(x.provider, (known.get(x.provider) ?? 0) + points * x.n);
   }
@@ -783,9 +835,12 @@ function branchCost(detail: SessionDetail, view: SessionView, rounds: number): s
   return t("About {list} of the 5-hour limit", { list });
 }
 
+const plainSeat = ({ id, provider, role, model, stance, color }: LineupSeat): LineupSeat => ({ id, provider, role, ...(model ? { model } : {}), ...(stance ? { stance } : {}), ...(color !== undefined ? { color } : {}) });
+
 interface FollowUpProps {
   detail: SessionDetail;
   meta: Meta | null;
+  spaces: Space[];
   onStarted: () => void;
   view: SessionView;
   stanceTitles: Record<string, string>;
@@ -796,15 +851,19 @@ interface FollowUpProps {
 }
 
 /** After the summary: the next question to the same panel, a question to one of its participants, or a "what if" branch. */
-function FollowUp({ detail, meta, onStarted, view, stanceTitles, state, setState, onAsk }: FollowUpProps) {
+function FollowUp({ detail, meta, spaces, onStarted, view, stanceTitles, state, setState, onAsk }: FollowUpProps) {
   const { mode } = state;
   const [rounds, setRounds] = useState(1);
   const [text, setText] = useKept("question", "");
   const [busy, setBusy] = useState(false);
+  const single = useSingleLaunch();
   const [error, setError] = useState<string | null>(null);
   const [drag, setDrag] = useState(false);
   const ctx = useContextItems();
-  const menus = useMenus<"plus" | "rounds">();
+  const menus = useMenus<"plus" | "rounds" | "lineup">();
+  /** The line-up of the branch; null: as in this chat. */
+  const [lineup, setLineup] = useState<LineupSeat[] | null>(null);
+  const [moderatorModel, setModeratorModel] = useState("");
   useEffect(() => {
     menus.set(null);
     setError(null);
@@ -821,8 +880,19 @@ function FollowUp({ detail, meta, onStarted, view, stanceTitles, state, setState
   const available = detail.analysis.rounds;
   const from = state.afterRound ?? available.at(-1);
   const waiting = mode === "ask" && !!detail.asking;
-  const blocked = !text.trim() || busy || (mode === "new" ? ctx.busy : mode === "ask" ? !who || waiting : from === undefined);
-  const voice = useComposerVoice(menus.root as RefObject<HTMLElement>, !busy && !text.trim());
+  const before = branchSeats(detail, view, from ?? 0);
+  const seats = lineup ?? before;
+  const kept = keptSeats(seats, before);
+  const keeps = kept.map((i) => !!before[i]?.answered);
+  const lineupNew = seats.length !== before.length || kept.includes(-1);
+  const replacedModerator = view.timeline.findLast((i) => i.kind === "replaced" && i.seat === "moderator");
+  const moderator: Moderator = { ...detail.panel.moderator, ...(replacedModerator?.kind === "replaced" ? { provider: replacedModerator.to.provider, model: replacedModerator.to.model } : {}) };
+  const castChanged = lineupNew || !!moderatorModel;
+  const fresh = keeps.filter((k) => !k).length;
+  const nobodyStays = lineupNew && !keeps.includes(true);
+  const canBeEmpty = mode === "branch" && castChanged;
+  const blocked = (!text.trim() && !canBeEmpty) || busy || (mode === "new" ? ctx.busy : mode === "ask" ? !who || waiting : from === undefined || nobodyStays);
+  const voice = useComposerVoice(menus.root as RefObject<HTMLElement>, !busy && !text.trim() && !canBeEmpty);
   const panel = meta?.panels.find((p) => p.name === detail.panelName || p.id === detail.panelName);
   // The answer to this question is the natural context for the next one.
   const [previous, setPrevious] = useState<PreviousSession[]>([]);
@@ -833,7 +903,7 @@ function FollowUp({ detail, meta, onStarted, view, stanceTitles, state, setState
     setPrevious((l) => (l.some((p) => p.id === detail.id) ? l : [{ id: detail.id, question: detail.question, ...(detail.title ? { title: detail.title } : {}) }, ...l]));
   }, [detail.reportMd]);
 
-  const askWho = async () => {
+  const askWho = async (): Promise<boolean> => {
     setBusy(true);
     setError(null);
     try {
@@ -843,50 +913,65 @@ function FollowUp({ detail, meta, onStarted, view, stanceTitles, state, setState
       setError((e as Error).message);
     }
     setBusy(false);
+    return false;
   };
-  const startBranch = async () => {
+  const startBranch = async (): Promise<boolean> => {
     setBusy(true);
     setError(null);
     try {
-      const { id } = await api.branch(detail.id, { afterRound: from!, note: text.trim(), rounds });
+      const { id } = await api.branch(detail.id, {
+        afterRound: from!,
+        note: text.trim(),
+        rounds,
+        ...(lineupNew ? { participants: seatColors(seats).map((color, i) => (kept[i] === -1 ? { ...plainSeat(seats[i]!), color } : { keep: before[kept[i]!]!.id, color })) } : {}),
+        ...(moderatorModel ? { moderator: { provider: moderator.provider, model: moderatorModel } } : {}),
+      });
       setText("");
       onStarted();
       navigate(href({ page: "session", id, tab: "stream" }));
+      return true;
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);
+      return false;
     }
   };
   const send = async (e?: Event) => {
     e?.preventDefault();
     if (blocked || voice.mustWait()) return;
-    if (mode === "ask") return askWho();
-    if (mode === "branch") return startBranch();
+    if (mode === "ask") return single(askWho);
+    if (mode === "branch") return single(startBranch);
     if (!panel) return setError(t("This panel is no longer among the presets. Ask the question from the home screen."));
+    return single(() => startNext(panel.id, panel.scenario));
+  };
+  const startNext = async (panelId: string, scenario: string): Promise<boolean> => {
     setBusy(true);
     setError(null);
     try {
-      // Same seats (with their models), scenario, rounds, depth and anonymity as this session.
-      const { id } = await api.start({
-        question: text.trim(),
-        panel: panel.id,
+      // Same seats (with their models), moderator, space, scenario, rounds, depth and anonymity as this session.
+      const { id } = await api.start(launchRequest({
+        question: text,
+        panel: panelId,
+        moderator: detail.panel.moderator,
+        space: spaces.find((x) => x.id === detail.space)?.id ?? null,
+        previous,
         participants: detail.panel.participants.map(({ id, provider, role, model, stance, deep_research, color }) => ({ id, provider, role, ...(color !== undefined ? { color } : {}), ...(model ? { model } : {}), ...(stance ? { stance } : {}), ...(deep_research ? { deep_research } : {}) })),
-        ...(detail.panel.scenario !== panel.scenario ? { scenario: detail.panel.scenario } : {}),
+        ...(detail.panel.scenario !== scenario ? { scenario: detail.panel.scenario } : {}),
         // A branch may have run more critique rounds than a new consilium allows.
         rounds: Math.min(5, detail.panel.rounds.critique),
         earlyStop: detail.panel.rounds.early_stop,
         ...(detail.panel.depth ? { depth: detail.panel.depth } : {}),
         ...(detail.panel.anonymous_critique !== undefined ? { anonymous: detail.panel.anonymous_critique } : {}),
-        ...(detail.panel.moderator.model ? { models: { "@moderator": detail.panel.moderator.model } } : {}),
-        ...(previous.length ? { previous: previous.map((p) => p.id) } : {}),
         ...ctx.request(),
-      });
+      }));
       setText("");
       onStarted();
       navigate(href({ page: "session", id, tab: "stream" }));
+      return true;
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
+      return false;
     }
   };
 
@@ -898,9 +983,9 @@ function FollowUp({ detail, meta, onStarted, view, stanceTitles, state, setState
   const words = {
     new: { label: t("Next question"), placeholder: t("Ask the next question with the same lineup…"), send: t("Convene the consilium") },
     ask: { label: t("Question to a participant"), placeholder: t("Ask about their position…"), send: t("Ask: {name}", { name: who?.title ?? "" }) },
-    branch: { label: t("What changes"), placeholder: t("What if… A new condition or fact"), send: t("Start the branch") },
+    branch: { label: t("What changes"), placeholder: castChanged ? t("What changes: a new condition or fact (optional)") : t("What if… A new condition or fact"), send: t("Start the branch") },
   }[mode];
-  const hint = mode === "ask" ? (waiting ? t("Wait for the answer to ask the next question") : who ? `${t("One turn: {name}", { name: who.title })} · ${turnCost(detail, view, who.id)}` : "") : mode === "branch" ? branchCost(detail, view, rounds) : "";
+  const hint = mode === "ask" ? (waiting ? t("Wait for the answer to ask the next question") : who ? `${t("One turn: {name}", { name: who.title })} · ${turnCost(detail, view, who.id)}` : "") : mode === "branch" ? branchCost(detail, view, rounds, seats.map((s, i) => ({ provider: s.provider, from: before[kept[i]!]?.id, keeps: keeps[i]! }))) : "";
 
   return (
     <form class="composer-wrap" style="width:100%" ref={menus.root as RefObject<HTMLFormElement>} onSubmit={(e) => void send(e)}>
@@ -946,6 +1031,13 @@ function FollowUp({ detail, meta, onStarted, view, stanceTitles, state, setState
                   {t("Round {n}", { n: r + 1 })}
                 </button>
               ))}
+              {meta && (
+                <button type="button" class={`panel-pill lineup-btn${castChanged ? " changed" : ""}`} aria-haspopup="dialog" aria-expanded={menus.open === "lineup"} onClick={() => menus.toggle("lineup")} title={t("Line-up of the branch")}>
+                  <SeatStack seats={seats} />
+                  {[tn(seats.length, "{n} participant", "{n} participants"), lineupNew && fresh ? tn(fresh, "{n} new", "{n} new") : ""].filter(Boolean).join(" · ")}
+                  <Icon name="chevronDown" size={14} stroke={2} />
+                </button>
+              )}
             </div>
           )}
         </AutoHeight>
@@ -999,6 +1091,23 @@ function FollowUp({ detail, meta, onStarted, view, stanceTitles, state, setState
           )}
         </div>
       </div>
+      {menus.open === "lineup" && mode === "branch" && meta && (
+        <PanelMenu
+          meta={meta}
+          panel={null}
+          moderator={moderator}
+          scenario={detail.scenario ?? detail.panel.scenario}
+          seats={seats}
+          branch={{ keeps, ...(nobodyStays ? { problem: t("Keep at least one participant of this chat") } : {}) }}
+          changed={castChanged}
+          space={spaces.find((x) => x.id === detail.space) ?? null}
+          models={{ "@moderator": moderatorModel }}
+          onPick={(id) => setLineup(lineupOf(meta.panels.find((p) => p.id === id)!).map(({ stance, ...s }) => ({ ...s, ...(stance && stanceTitles[stance] ? { stance } : {}) })))}
+          onReset={() => (setLineup(null), setModeratorModel(""))}
+          onSeats={(s) => setLineup(s.map(plainSeat))}
+          onModel={(_, v) => setModeratorModel(v)}
+        />
+      )}
       {menus.open === "rounds" && (
         <div class="menu up rounds-menu" role="menu" aria-label={t("Critique rounds")}>
           {BRANCH_ROUNDS.map((n) => (

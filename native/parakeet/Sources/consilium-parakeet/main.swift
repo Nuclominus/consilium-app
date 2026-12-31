@@ -45,7 +45,8 @@ guard CommandLine.arguments.count == 2 else {
 let boost: Float = 4
 
 do {
-  let models = try await AsrModels.load(from: URL(fileURLWithPath: CommandLine.arguments[1]), version: .v3)
+  // load() would download a base model of its own when a file is missing.
+  let models = try AsrModels.loadLocal(from: URL(fileURLWithPath: CommandLine.arguments[1]), version: .v3)
   let asr = AsrManager(config: .default)
   try await asr.loadModels(models)
   reply(["ready": true])

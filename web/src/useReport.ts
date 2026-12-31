@@ -32,7 +32,8 @@ export function useReport(detail: SessionDetail | null, view: SessionView, stanc
     confidence: finals[i]?.confidence ?? null,
   }));
   const seatKey = JSON.stringify(seats);
-  const body = useMemo(() => (markdown ? reportHtml(markdown, avg, hasSources, seats, !!detail?.parent || !!detail?.series) : EMPTY), [markdown, avg, hasSources, seatKey]);
+  const numbers = useMemo(() => (detail?.numbers ? { list: detail.numbers, fixes: detail.numberFixes ?? [], fixable: askable } : undefined), [detail?.numbers, detail?.numberFixes, askable]);
+  const body = useMemo(() => (markdown ? reportHtml(markdown, avg, hasSources, seats, !!detail?.parent || !!detail?.series, numbers) : EMPTY), [markdown, avg, hasSources, seatKey, numbers]);
   // When the moderator's list already names who asks each question, the participants' list only repeats it.
   const questions = useMemo(() => (body.asked || !wanted ? [] : openQuestions(view)), [body, view, wanted]);
   const ctx = useMemo(() => (detail && wanted ? contextFiles(detail, view) : { files: [], external: [] }), [detail, view, wanted]);

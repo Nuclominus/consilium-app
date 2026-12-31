@@ -9,6 +9,7 @@ import type { Space } from "../src/project/spaces.js";
 import type { ProviderRateLimits } from "../src/server/usage.js";
 import { diffPoints, reportParts } from "../src/session/diff.js";
 import { nextAfterRun, nextRun, type Schedule } from "../src/session/schedule.js";
+import type { MaterialOrigin } from "../src/materials/materials.js";
 import { materialInputs } from "../src/session/series.js";
 import type { SessionRecord } from "../src/session/store.js";
 import type { AgentFactory } from "../src/agents/factory.js";
@@ -137,6 +138,22 @@ it("finds where a session's materials came from", () => {
   });
 });
 
+it("takes the person's own folders named like the ones Consilium makes", () => {
+  const at = (p: string, source: string, origin?: MaterialOrigin) => ({ path: path.join("materials", p), source, ...(origin ? { origin } : {}) });
+  const expected = { files: ["/home/project", "/home/previous-sessions"], urls: [], uploaded: [{ path: "/s/one/materials/project", label: "project" }], previous: ["2026-old"] };
+  const old = [
+    at("project/a.md", "/home/project/a.md"),
+    at("previous-sessions/x.md", "/home/previous-sessions/x.md"),
+    at("project/up.md", "project/up.md"),
+    at("previous-sessions/2026-old.md", "Попередня сесія: q"),
+    at("project/app/PACK.md", "app: context pack"),
+    at("project/app/files/a.md", "project/a.md"),
+  ];
+  expect(materialInputs("/s/one", old)).toEqual(expected);
+  const origins: MaterialOrigin[] = ["given", "given", "given", "previous", "project", "project"];
+  expect(materialInputs("/s/one", old.map((m, i) => ({ ...m, source: i === 5 ? "/looks/like/a/file" : m.source, origin: origins[i]! })))).toEqual(expected);
+});
+
 describe("SeriesManager", () => {
   async function setup() {
     const root = await mkdtemp(path.join(os.tmpdir(), "consilium-series-"));
@@ -196,6 +213,136 @@ describe("SeriesManager", () => {
 
     await series.tick();
     expect((await series.get(s.id)).runs).toBe(2);
+  });
+
+  it.each(["the session", "a branch", "an older series", "an older branch", "an older branch of a deleted session"])("keeps a new secret out of a folder that an outside agent named: %s", async (from) => {
+    const { root, file, sessions, sessionsDir, series, settle, last, record } = await setup();
+    const dir = path.join(root, "app");
+    await mkdir(dir);
+    await writeFile(path.join(dir, "a.md"), "one");
+    const agents = await sessions.start({ question: "And now?", panel: "smoke", files: [dir], requestedBy: "Codex" });
+    await settle();
+    // The person's branch is no longer the agent's session, but its files still are the agent's choice.
+    const branch = await sessions.branch(agents, { afterRound: 0, note: "And if?", rounds: 1 });
+    await settle();
+    const first = from.includes("branch") ? (branch as { id: string }).id : agents;
+    if (from.startsWith("an older branch")) {
+      const id = (branch as { id: string }).id;
+      const { noSecrets, ...rec } = await record(id);
+      expect(noSecrets).toBe(true);
+      await writeFile(path.join(sessionsDir, id, "transcript.json"), JSON.stringify(rec));
+    }
+    if (from.endsWith("deleted session")) await rm(path.join(sessionsDir, agents), { recursive: true });
+    const s = await series.create(first, daily);
+    if (from.startsWith("an older")) {
+      const saved = JSON.parse(await readFile(file, "utf8")) as { series: { noSecrets?: true }[] };
+      expect(saved.series[0]!.noSecrets).toBe(true);
+      delete saved.series[0]!.noSecrets;
+      await writeFile(file, JSON.stringify(saved));
+    }
+    await writeFile(path.join(dir, ".env"), "TOKEN=x");
+    await series.runNow(s.id);
+    await settle();
+    expect(await readdir(path.join(sessionsDir, (await last(s.id)).id, "materials", "app"))).toEqual(["a.md"]);
+  });
+
+  describe("an older series, saved without a mark", () => {
+    async function older(requestedBy?: string) {
+      const s = await setup();
+      const dir = path.join(s.root, "app");
+      await mkdir(dir);
+      await writeFile(path.join(dir, "a.md"), "one");
+      const first = await s.sessions.start({ question: "And now?", panel: "smoke", files: [dir], ...(requestedBy ? { requestedBy } : {}) });
+      await s.settle();
+      s.clock.now = new Date();
+      const { id } = await s.series.create(first, daily);
+      await s.series.runNow(id);
+      await s.settle();
+      const run = (await s.last(id)).id;
+      const rec = await s.record(run);
+      delete rec.noSecrets;
+      await writeFile(path.join(s.sessionsDir, run, "transcript.json"), JSON.stringify(rec));
+      const saved = JSON.parse(await readFile(s.file, "utf8")) as { series: { noSecrets?: boolean }[] };
+      delete saved.series[0]!.noSecrets;
+      await writeFile(s.file, JSON.stringify(saved));
+      await writeFile(path.join(dir, ".env"), "TOKEN=x");
+      const forget = () => rm(path.join(s.sessionsDir, first), { recursive: true });
+      const next = async () => {
+        await s.series.runNow(id);
+        await s.settle();
+        return (await readdir(path.join(s.sessionsDir, (await s.last(id)).id, "materials", "app"))).sort();
+      };
+      const mark = async () => (JSON.parse(await readFile(s.file, "utf8")) as { series: { noSecrets?: boolean }[] }).series[0]!.noSecrets;
+      return { ...s, id, forget, next, mark };
+    }
+
+    it("is protected when nobody can tell who named the files", async () => {
+      const s = await older("Codex");
+      await s.forget();
+      expect(await s.next()).toEqual(["a.md"]);
+      expect(await s.mark()).toBe(true);
+    });
+
+    it("stays the person's while its first session is there, and remembers it", async () => {
+      const s = await older();
+      expect(await s.next()).toEqual([".env", "a.md"]);
+      expect(await s.mark()).toBe(false);
+      await s.forget();
+      expect(await s.next()).toEqual([".env", "a.md"]);
+    });
+
+    it.each([["Codex", true], [undefined, false]] as const)("gets its mark when the app starts, before its sessions are deleted: %s", async (by, expected) => {
+      const s = await older(by);
+      await s.open().tick();
+      expect(await s.mark()).toBe(expected);
+      await s.forget();
+      expect(await s.next()).toEqual(by ? ["a.md"] : [".env", "a.md"]);
+    });
+  });
+
+  it("keeps the person's own files whole after a branch whose source was deleted", async () => {
+    const { root, sessions, sessionsDir, series, settle, last } = await setup();
+    const dir = path.join(root, "app");
+    await mkdir(dir);
+    await writeFile(path.join(dir, ".env"), "TOKEN=x");
+    const own = await sessions.start({ question: "And now?", panel: "smoke", files: [dir] });
+    await settle();
+    const { id } = (await sessions.branch(own, { afterRound: 0, note: "And if?", rounds: 1 })) as { id: string };
+    await settle();
+    await rm(path.join(sessionsDir, own), { recursive: true });
+    const s = await series.create(id, daily);
+    await series.runNow(s.id);
+    await settle();
+    expect(await readdir(path.join(sessionsDir, (await last(s.id)).id, "materials", "app"))).toEqual([".env"]);
+  });
+
+  it("reads a folder named project again on the next run", async () => {
+    const { root, sessions, sessionsDir, series, settle, last } = await setup();
+    const dir = path.join(root, "project");
+    await mkdir(dir);
+    await writeFile(path.join(dir, "a.md"), "one");
+    const first = await sessions.start({ question: "And now?", panel: "smoke", files: [dir] });
+    await settle();
+    const s = await series.create(first, daily);
+    await writeFile(path.join(dir, "a.md"), "two");
+    await series.runNow(s.id);
+    await settle();
+    const run = await last(s.id);
+    expect(run.id).not.toBe(first);
+    expect(await readFile(path.join(sessionsDir, run.id, "materials", "project", "a.md"), "utf8")).toBe("two");
+  });
+
+  it("opens the list when the file is damaged, and keeps a copy of it before the next change", async () => {
+    const { root, file, series, first } = await setup();
+    const damaged = '{"series": [{"id": "series-1", "question": "Is it ti';
+    await writeFile(file, damaged);
+    expect(await series.list()).toEqual([]);
+    expect(await readFile(file, "utf8")).toBe(damaged);
+    await series.create(first, daily);
+    expect(await series.list()).toHaveLength(1);
+    const copies = (await readdir(root)).filter((f) => f.startsWith("schedules.json.unreadable-"));
+    expect(copies).toHaveLength(1);
+    expect(await readFile(path.join(root, copies[0]!), "utf8")).toBe(damaged);
   });
 
   it("runs once after the app was closed for several planned runs, and says so", async () => {

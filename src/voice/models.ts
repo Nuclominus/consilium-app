@@ -1,10 +1,12 @@
-export type VoiceModelId = "parakeet" | "whisper";
+export type VoiceModelId = "parakeet" | "tinyasr";
 
 export interface ModelFile {
   path: string;
   url: string;
   size: number;
   sha256: string;
+  /** The file is a .gz: this is what is kept of it. */
+  unpacked?: { path: string; size: number };
 }
 
 export interface VoiceModel {
@@ -16,8 +18,7 @@ export interface VoiceModel {
 }
 
 const PARAKEET_REVISION = "5c4bcfaca501587beaedfd23b72a678bf7194de1";
-const WHISPER_REVISION = "5359861c739e955e79d9a303bcbc70fb988958b1";
-const WHISPER_FILE = "ggml-large-v3-turbo-q5_0.bin";
+const TINYASR_REVISION = "7a22af6ecb5b28aab96afb92be6b528b079a4d7d";
 
 /** [path, size, sha256]; the folder keeps the name FluidAudio asks for. */
 const PARAKEET_FILES: [string, number, string][] = [
@@ -45,6 +46,12 @@ const PARAKEET_FILES: [string, number, string][] = [
   ["parakeet-tdt-0.6b-v3/parakeet_vocab.json", 151122, "7ec60e05f1b24480736ec0eed40900f4626bce1fa9a60fd700ec7e2a59198735"],
 ];
 
+/** [path, size of the .gz, its sha256, size unpacked] */
+const TINYASR_FILES: [string, number, string, number][] = [
+  ["en-ru-uk.tzf", 33400935, "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53", 38257705],
+  ["silero_vad.onnx", 1936861, "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13", 2204103],
+];
+
 export const VOICE_MODELS: Record<VoiceModelId, VoiceModel> = {
   parakeet: {
     id: "parakeet",
@@ -53,14 +60,17 @@ export const VOICE_MODELS: Record<VoiceModelId, VoiceModel> = {
     helper: "consilium-parakeet",
     files: PARAKEET_FILES.map(([path, size, sha256]) => ({ path, size, sha256, url: `https://huggingface.co/ihnatov-yuri/parakeet-tdt-0.6b-v3-uk/resolve/${PARAKEET_REVISION}/coreml/int8/${path}` })),
   },
-  whisper: {
-    id: "whisper",
-    revision: WHISPER_REVISION,
-    entry: WHISPER_FILE,
-    helper: "consilium-whisper",
-    files: [{ path: WHISPER_FILE, size: 574041195, sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2", url: `https://huggingface.co/ggerganov/whisper.cpp/resolve/${WHISPER_REVISION}/${WHISPER_FILE}` }],
+  tinyasr: {
+    id: "tinyasr",
+    revision: TINYASR_REVISION,
+    entry: ".",
+    helper: "consilium-tinyasr",
+    files: TINYASR_FILES.map(([path, size, sha256, unpacked]) => ({ path: `${path}.gz`, size, sha256, unpacked: { path, size: unpacked }, url: `https://huggingface.co/TelegramMessenger/TinyASR/resolve/${TINYASR_REVISION}/models/${path}.gz` })),
   },
 };
+
+/** What a model leaves in its folder. */
+export const keptFiles = (model: VoiceModel): { path: string; size: number }[] => model.files.map((f) => f.unpacked ?? f);
 
 export const modelSize = (model: VoiceModel): number => model.files.reduce((sum, f) => sum + f.size, 0);
 

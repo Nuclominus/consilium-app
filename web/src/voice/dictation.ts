@@ -1,6 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { host, type VoiceHost } from "../host.js";
-import { caretOf } from "./insert.js";
+import { caretOf, type Caret } from "./insert.js";
+import { startPreview } from "./preview.js";
 import { record, SAMPLE_RATE, type Recording, type RecordingEvents } from "./recorder.js";
 
 export type DictationNote = "inserted" | "off" | "busy" | "denied" | "allowed" | "no-microphone" | "nothing-heard" | "failed";
@@ -17,7 +18,7 @@ export interface DictationState {
 interface Tools {
   voice: Pick<VoiceHost, "begin" | "transcribe" | "end"> | undefined;
   record: (events: RecordingEvents) => Promise<Recording>;
-  caretOf: typeof caretOf;
+  caretOf: (field: HTMLElement) => Caret;
 }
 
 /** Below MAX_SECONDS in src/voice/voice.ts. */
@@ -35,7 +36,8 @@ export class Dictation {
   /** The key was let go, or the window lost focus, before the microphone opened. */
   private letGo = false;
   private recording: Recording | null = null;
-  private insert: ((text: string) => boolean) | null = null;
+  private caret: Caret | null = null;
+  private stopPreview = () => {};
   private limit: ReturnType<typeof setTimeout> | undefined;
   private readonly listeners = new Set<(state: DictationState) => void>();
 
@@ -51,7 +53,7 @@ export class Dictation {
     if (this.state.phase !== "idle" || !voice) return;
     const turn = ++this.turn;
     this.letGo = false;
-    this.insert = this.tools.caretOf(field);
+    this.caret = this.tools.caretOf(field);
     this.set({ ...IDLE, phase: "starting", field, held });
     window.addEventListener("keydown", this.onKey, true);
     try {
@@ -70,6 +72,11 @@ export class Dictation {
       this.recording = recording;
       this.limit = setTimeout(() => void this.stop(), MAX_MS);
       this.set({ ...this.state, phase: "recording", since: Date.now() });
+      this.stopPreview = startPreview({
+        since: recording.since,
+        recognize: (samples) => voice.transcribe(samples, true),
+        show: (text) => this.caret?.show(text),
+      });
     } catch (e) {
       if (turn !== this.turn) return voice.end();
       const name = e instanceof DOMException ? e.name : "";
@@ -84,6 +91,7 @@ export class Dictation {
     if (phase !== "recording" || !recording || !field) return;
     this.recording = null;
     clearTimeout(this.limit);
+    this.stopPreview();
     this.set({ ...this.state, phase: "recognizing", level: 0 });
     try {
       const samples = await recording.finish();
@@ -91,7 +99,7 @@ export class Dictation {
       if (samples.length < MIN_SAMPLES) return this.finish(null);
       const text = await this.tools.voice!.transcribe(samples, isSearch(field));
       if (turn !== this.turn) return;
-      const done = !!text && this.insert?.(text);
+      const done = !!text && this.caret?.insert(text);
       this.finish(!text ? "nothing-heard" : !done ? "failed" : isSearch(field) ? null : "inserted");
     } catch {
       if (turn === this.turn) this.finish("failed");
@@ -128,7 +136,9 @@ export class Dictation {
     clearTimeout(this.limit);
     window.removeEventListener("keydown", this.onKey, true);
     this.recording = null;
-    this.insert = null;
+    this.stopPreview();
+    this.caret?.clear();
+    this.caret = null;
     if (owned) this.tools.voice?.end();
     this.set(note ? { ...IDLE, field: this.state.field, held: this.state.held, note } : IDLE);
   }

@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Panel } from "../config/schema.js";
+import { type MaterialOrigin, originOf } from "../materials/materials.js";
+import { readJsonFile, updateJsonFile } from "../storage/json-file.js";
 import type { Schedule } from "./schedule.js";
 
 /** What a session of a series knows about its place in it. */
@@ -26,6 +27,8 @@ export interface Series {
   urls: string[];
   /** Files without an original path (uploaded in a browser): the first session's own copies. */
   uploaded: { path: string; label: string }[];
+  /** An outside agent named the files: the same limits hold for every run. Absent only in series of earlier versions. */
+  noSecrets?: boolean;
   /** Sessions the person attached as context, besides the previous report. */
   previous: string[];
   space?: string;
@@ -46,22 +49,14 @@ export interface Series {
 
 export const newSeriesId = (): string => `series-${randomBytes(6).toString("hex")}`;
 
-/** Series in one JSON file; writes go through a temp file so a crash cannot leave half a file. */
+/** Series in one JSON file. */
 export class SeriesStore {
-  private queue: Promise<unknown> = Promise.resolve();
-
   constructor(readonly file: string) {}
 
   async list(): Promise<Series[]> {
-    let raw: string;
-    try {
-      raw = await readFile(this.file, "utf8");
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw e;
-    }
-    const v = JSON.parse(raw) as { series?: Series[] };
-    return Array.isArray(v.series) ? v.series : [];
+    const r = await readJsonFile(this.file);
+    if (r.state === "failed") throw r.error;
+    return r.state === "ok" ? seriesIn(r.data) : [];
   }
 
   async get(id: string): Promise<Series | null> {
@@ -80,31 +75,26 @@ export class SeriesStore {
   }
 
   private change(edit: (all: Series[]) => Series[]): Promise<void> {
-    const run = this.queue.then(async () => {
-      const next = edit(await this.list());
-      await mkdir(path.dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.${process.pid}.tmp`;
-      await writeFile(tmp, JSON.stringify({ series: next }, null, 2) + "\n");
-      await rename(tmp, this.file);
-    });
-    this.queue = run.catch(() => {});
-    return run;
+    return updateJsonFile(this.file, (now) => ({ data: { ...now, series: edit(seriesIn(now)) }, result: undefined }));
   }
 }
+
+const seriesIn = (v: { series?: unknown }): Series[] => (Array.isArray(v.series) ? (v.series as Series[]) : []);
 
 /**
  * Where a session's materials came from, so that the next run reads them again: original paths,
  * links, and the session's own copy for uploads. A folder comes back as the folder, not its files.
  */
-export function materialInputs(dir: string, materials: { path: string; source: string }[]): Pick<Series, "files" | "urls" | "uploaded" | "previous"> {
+export function materialInputs(dir: string, materials: { path: string; source: string; origin?: MaterialOrigin }[]): Pick<Series, "files" | "urls" | "uploaded" | "previous"> {
   const files = new Set<string>();
   const urls = new Set<string>();
   const uploaded = new Map<string, string>();
   const previous = new Set<string>();
   for (const m of materials) {
     const [, top, ...rest] = m.path.split(path.sep);
-    if (!top || (top === "project" && rest.length)) continue;
-    if (top === "previous-sessions" && rest.length) {
+    const origin = originOf(m);
+    if (!top || origin === "project") continue;
+    if (origin === "previous") {
       previous.add(path.basename(m.path, ".md"));
       continue;
     }

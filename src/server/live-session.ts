@@ -6,8 +6,11 @@ import type { ContextDraft } from "../project/context.js";
 import type { Space } from "../project/spaces.js";
 import type { FollowUpEvent, LoggedEvent, SessionStatus, SessionSummary, StreamEvent } from "./session-types.js";
 import { parentField, researched, seriesField } from "./session-view.js";
+import type { Material } from "../materials/materials.js";
 import type { PreparedSession } from "../session/run.js";
 import type { SeriesRun } from "../session/series.js";
+
+export const materialView = ({ path, source, origin }: Material) => ({ name: path, source, ...(origin ? { origin } : {}) });
 
 export class LiveSession {
   readonly events: LoggedEvent[] = [];
@@ -24,6 +27,8 @@ export class LiveSession {
   finishedAt?: string;
   report: string | null = null;
   title?: string;
+  /** Its files were named by an outside agent. */
+  noSecrets?: boolean;
   /** Librarian drafts per space, while the context waits for review. */
   readonly drafts = new Map<string, { space: Space; draft?: ContextDraft }>();
   /** Settles when the run ends; null after a failure. */
@@ -38,7 +43,7 @@ export class LiveSession {
     readonly question: string,
     readonly panel: Panel,
     readonly scenario: string | undefined,
-    public materials: { name: string; source: string }[],
+    public materials: ReturnType<typeof materialView>[],
     readonly startedAt: string,
     readonly space?: string,
     readonly requestedBy?: string,

@@ -2,6 +2,7 @@ import type { RefObject } from "preact";
 import { useKept } from "../kept";
 import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
 import { api } from "../api";
+import { serverError } from "../errors";
 import { t, tn } from "../i18n";
 import { renderMarkdown } from "../markdown";
 import { chatTitle } from "../model";
@@ -98,7 +99,7 @@ export function SeriesPage({ id, stamp, devTools, onChanged }: { id: string; dev
           <div class="series-note warn enter">
             {s.missed.reason === "limit"
               ? t("The run planned {when} was skipped: the 5-hour limit was short.", { when: whenLabel(new Date(s.missed.due)) })
-              : t("The run planned {when} could not start: {error}", { when: whenLabel(new Date(s.missed.due)), error: s.missed.error ?? "" })}
+              : t("The run planned {when} could not start: {error}", { when: whenLabel(new Date(s.missed.due)), error: serverError(s.missed.error ?? "", t) })}
           </div>
         )}
         {run ? <RunResult key={run.id} r={run} date={runLabel(run.startedAt, starts)} ended={s.state === "stopped"} /> : <div class="series-note enter">{liveRun ? t("The first report is being prepared.") : t("There is no report in this series yet.")}</div>}

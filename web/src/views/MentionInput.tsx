@@ -219,7 +219,7 @@ export function MentionInput({
             document.execCommand("insertLineBreak");
             return;
           }
-          onSubmit();
+          if (!e.repeat) onSubmit();
         }
       }}
     />
